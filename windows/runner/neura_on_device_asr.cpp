@@ -514,7 +514,10 @@ class NeuraOnDeviceAsr::Impl
         callback_->capture = nullptr;
         callback_->context = nullptr;
       }
-      if (Pa_IsStreamActive(audio_stream_) == 1) Pa_AbortStream(audio_stream_);
+      if (Pa_IsStreamActive(audio_stream_) == 1 &&
+          Pa_StopStream(audio_stream_) != paNoError) {
+        Pa_AbortStream(audio_stream_);
+      }
       if (Pa_CloseStream(audio_stream_) != paNoError) {
         // A driver may still call this pointer. It is now detached from all
         // application state; keep this one inert gate until process exit.
