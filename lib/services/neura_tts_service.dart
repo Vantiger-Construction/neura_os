@@ -1,5 +1,7 @@
-import '../companion_tools/companion_privacy.dart';
 import 'dart:async';
+
+import '../companion_tools/companion_privacy.dart';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
@@ -29,7 +31,7 @@ class NeuraVoiceOption {
     required this.gender,
   });
 
-  /// Names may be shared by voices with different English variants.
+  /// Names may be shared by voices with different regional variants.
   String get id => '$accentKey:$name';
   String get accentKey => locale.replaceAll('_', '-').toLowerCase();
 
@@ -44,7 +46,19 @@ class NeuraVoiceOption {
         'en-za' => 'South African English',
         'en-sg' => 'Singaporean English',
         'en' => 'English',
-        _ => 'English ($locale)',
+        'es-es' => 'Spanish (Spain)',
+        'es-mx' => 'Spanish (Mexico)',
+        'es-us' => 'Spanish (United States)',
+        'it-it' => 'Italian (Italy)',
+        'de-de' => 'German (Germany)',
+        'de-at' => 'German (Austria)',
+        'de-ch' => 'German (Switzerland)',
+        'fr-fr' => 'French (France)',
+        'fr-ca' => 'French (Canada)',
+        'fr-be' => 'French (Belgium)',
+        'fr-ch' => 'French (Switzerland)',
+        _ =>
+          '${NeuraLanguage.fromCode(locale)?.englishName ?? 'Voice'} ($locale)',
       };
 }
 
@@ -75,6 +89,7 @@ class NeuraTtsService with WidgetsBindingObserver {
         _speechTimeout = const Duration(minutes: 2) {
     SafeBoot.instance.safeMode.addListener(_onSafeModeChanged);
     CompanionPrivacy.active.addListener(_onSafeModeChanged);
+    SafeBoot.instance.restartRequired.addListener(_onSafeModeChanged);
   }
 
   @visibleForTesting
@@ -87,6 +102,7 @@ class NeuraTtsService with WidgetsBindingObserver {
         _speechTimeout = speechTimeout {
     SafeBoot.instance.safeMode.addListener(_onSafeModeChanged);
     CompanionPrivacy.active.addListener(_onSafeModeChanged);
+    SafeBoot.instance.restartRequired.addListener(_onSafeModeChanged);
   }
 
   static final NeuraTtsService instance = NeuraTtsService._();
@@ -101,6 +117,9 @@ class NeuraTtsService with WidgetsBindingObserver {
   static const _kReplySoundOnStartupKey = 'neura.tts.sound_on_startup.v1';
   static const _kMatchMoodKey = 'neura.tts.match_mood.v1';
   static const _kVoiceForLanguagePrefix = 'neura.tts.voice_for.v1.';
+  // One atomic identity record per language; old keys are read, never overwritten.
+  static const _kVoiceV2Prefix = 'neura.tts.voice_for.v2.';
+  static const _kRateForLanguagePrefix = 'neura.tts.rate_for.v1.';
 
   FlutterTts? _tts;
   final Duration _nativeCommandTimeout;
@@ -110,6 +129,8 @@ class NeuraTtsService with WidgetsBindingObserver {
   bool enabled = true;
   String? _selectedVoiceName;
   String? _selectedVoiceLocale;
+  final _selectedVoices = <NeuraLanguage, NeuraVoiceOption>{};
+  Future<void>? _stopBarrier;
   Future<void>? _nativeTail;
   _TtsPlayback? _playing;
   bool _acceptCallbacks = false;
@@ -143,6 +164,7 @@ class NeuraTtsService with WidgetsBindingObserver {
       !_disposed &&
       _foreground &&
       !SafeBoot.instance.safeMode.value &&
+      !SafeBoot.instance.restartRequired.value &&
       !CompanionPrivacy.active.value;
 
   void _observeLifecycle() {
@@ -165,7 +187,24 @@ class NeuraTtsService with WidgetsBindingObserver {
   /// or when no voice has been explicitly selected.
   String? get selectedVoiceName => _selectedVoiceName;
   String? get selectedVoiceLocale => _selectedVoiceLocale;
-  double get speechRate => _speechRate;
+  NeuraVoiceOption? selectedVoiceForLanguage(NeuraLanguage language) =>
+      _selectedVoices[language];
+
+  static double _boundedRate(double? value, double fallback) =>
+      value != null && value.isFinite ? value.clamp(0.25, 0.75) : fallback;
+
+  double get speechRate => _boundedRate(
+      NeuraPrefsCache.prefsOrNull?.getDouble(_kSpeechRateKey), _speechRate);
+
+  bool hasSpeechRateForLanguage(NeuraLanguage language) =>
+      NeuraPrefsCache.prefsOrNull
+          ?.containsKey('$_kRateForLanguagePrefix${language.code}') ??
+      false;
+
+  double speechRateFor(NeuraLanguage language) => _boundedRate(
+      NeuraPrefsCache.prefsOrNull
+          ?.getDouble('$_kRateForLanguagePrefix${language.code}'),
+      speechRate);
   double get pitch => _pitch;
   double get volume => _volume;
 
@@ -175,10 +214,8 @@ class NeuraTtsService with WidgetsBindingObserver {
       NeuraPrefsCache.prefsOrNull?.getBool(_kReplySoundOnStartupKey) ?? true;
 
   Future<void> setReplySoundOnStartup(bool value) async {
-    final saved = await NeuraPrefsCache.prefs.setBool(
-      _kReplySoundOnStartupKey,
-      value,
-    );
+    final saved =
+        await NeuraPrefsCache.prefs.setBool(_kReplySoundOnStartupKey, value);
     if (!saved) throw StateError('Startup sound preference was not saved.');
   }
 
@@ -254,105 +291,209 @@ class NeuraTtsService with WidgetsBindingObserver {
 
   NeuraLanguage? get replyLanguage => _replyLanguage;
 
-  /// Installed voices for [language], local voices only on Android.
+  /// The same catalog policy is used by settings, samples, replies and startup.
+  /// Only the owned Windows SAPI adapter may omit locality metadata.
+  List<NeuraVoiceOption> _localVoicesFor(
+    NeuraLanguage language,
+    List<dynamic> raw,
+  ) {
+    final windows = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+    if (kIsWeb) return const [];
+    final found = <String, NeuraVoiceOption>{};
+    for (final item in raw.whereType<Map>()) {
+      if (item['name'] is! String || item['locale'] is! String) continue;
+      final name = (item['name'] as String).trim();
+      final locale = (item['locale'] as String).trim();
+      if (name.isEmpty ||
+          !RegExp(r'^[a-zA-Z]{2}([_-][a-zA-Z0-9]{2,8})*$').hasMatch(locale) ||
+          locale.replaceAll('_', '-').split('-').first.toLowerCase() !=
+              language.code) {
+        continue;
+      }
+      final network = item['network_required'];
+      final local = network == '0' || network == 0 || network == false;
+      final missing =
+          item['features']?.toString().toLowerCase().contains('notinstalled') ??
+              false;
+      final networkOnly = network == '1' || network == 1 || network == true;
+      if (missing || networkOnly || (!windows && !local)) continue;
+      final voice = NeuraVoiceOption(
+        name: name,
+        locale: locale,
+        gender: item['gender']?.toString() ?? 'unknown',
+      );
+      found.putIfAbsent(voice.id, () => voice);
+    }
+    return found.values.toList()
+      ..sort((a, b) {
+        final accent = a.accentLabel.compareTo(b.accentLabel);
+        return accent == 0 ? a.name.compareTo(b.name) : accent;
+      });
+  }
+
+  NeuraVoiceOption? _preferredVoice(
+    NeuraLanguage language,
+    List<NeuraVoiceOption> voices,
+  ) {
+    final prefs = NeuraPrefsCache.prefsOrNull;
+    String? name;
+    String? locale;
+    final record = prefs?.getString('$_kVoiceV2Prefix${language.code}');
+    if (record != null) {
+      // A corrupt v2 record must not revive an older, different preference.
+      try {
+        final data = jsonDecode(record);
+        if (data is! Map ||
+            data['name'] is! String ||
+            data['locale'] is! String) {
+          return null;
+        }
+        name = data['name'] as String;
+        locale = data['locale'] as String;
+      } catch (_) {
+        return null;
+      }
+    } else if (language == NeuraLanguage.en) {
+      name = prefs?.getString(_kVoiceNameKey);
+      locale = prefs?.getString(_kVoiceLocaleKey);
+    } else {
+      name = prefs?.getString('$_kVoiceForLanguagePrefix${language.code}');
+    }
+    if (name == null) return null;
+    final accent = locale?.replaceAll('_', '-').toLowerCase();
+    final matches = voices
+        .where(
+            (v) => v.name == name && (accent == null || v.accentKey == accent))
+        .toList();
+    // Name-only legacy preferences are usable only when unambiguous.
+    return matches.length == 1 ? matches.single : null;
+  }
+
+  NeuraVoiceOption? _chooseVoice(
+    NeuraLanguage language,
+    List<NeuraVoiceOption> voices,
+  ) {
+    final saved = _preferredVoice(language, voices);
+    if (saved != null) return saved;
+    bool female(NeuraVoiceOption v) => v.gender.toLowerCase() == 'female';
+    return voices
+            .where((v) => female(v) && v.name.toLowerCase().contains('natural'))
+            .firstOrNull ??
+        voices.where(female).firstOrNull ??
+        voices.firstOrNull;
+  }
+
   Future<List<NeuraVoiceOption>> voicesFor(NeuraLanguage language) async {
-    if (!await _ensureInit() || !playbackAllowed) return const [];
+    final cancellation = _cancelGeneration;
+    if (!await _ensureInit() || !_configurationAllowed(cancellation)) {
+      return const [];
+    }
     try {
-      return _localVoicesFor(language, await _tts!.getVoices as List<dynamic>)
-          .map(
-            (voice) => NeuraVoiceOption(
-              name: voice['name'].toString(),
-              locale: voice['locale'].toString(),
-              gender: voice['gender']?.toString() ?? 'unknown',
-            ),
-          )
-          .toList();
+      final raw = await _tts!.getVoices as List<dynamic>;
+      if (!_configurationAllowed(cancellation)) return const [];
+      final voices = _localVoicesFor(language, raw);
+      final chosen = _chooseVoice(language, voices);
+      if (chosen == null) {
+        _selectedVoices.remove(language);
+      } else {
+        _selectedVoices[language] = chosen;
+      }
+      // Refreshing a catalog also revokes the engine's cached voice choice.
+      _voiceLanguage = null;
+      return voices;
     } catch (_) {
       return const [];
     }
   }
 
-  /// The voice to use for replies in [language]; English uses [setVoice].
   Future<void> setVoiceForLanguage(
     NeuraLanguage language,
     NeuraVoiceOption voice,
   ) async {
-    if (language == NeuraLanguage.en) return setVoice(voice);
-    try {
-      await NeuraPrefsCache.prefs
-          .setString('$_kVoiceForLanguagePrefix${language.code}', voice.name);
-    } catch (_) {
-      // The automatic choice still applies.
-    }
-    if (_voiceLanguage == language) _voiceLanguage = null;
+    await chooseVoiceForLanguage(language, voice);
   }
 
-  static bool _localeIs(Object? locale, NeuraLanguage language) {
-    final value = locale?.toString().toLowerCase() ?? '';
-    return value == language.code ||
-        value.startsWith('${language.code}-') ||
-        value.startsWith('${language.code}_');
-  }
-
-  // Windows lists only Microsoft desktop voices. Elsewhere, a voice must not
-  // need the network and must be installed, as for the startup voice.
-  List<Map<dynamic, dynamic>> _localVoicesFor(
+  /// Called only for an explicit choice. A late native acknowledgement after
+  /// Stop cannot begin a save. Once an acknowledged choice begins saving,
+  /// Stop cancels playback, not that already-authorized preference commit.
+  Future<bool> chooseVoiceForLanguage(
     NeuraLanguage language,
-    List<dynamic> voices,
-  ) {
-    final windows = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
-    return voices
-        .whereType<Map<dynamic, dynamic>>()
-        .where((voice) => _localeIs(voice['locale'], language))
-        .where((voice) =>
-            windows ||
-            (voice['network_required']?.toString() != '1' &&
-                !(voice['features']?.toString().contains('notInstalled') ??
-                    false)))
-        .toList();
+    NeuraVoiceOption requested,
+  ) async {
+    final cancellation = _cancelGeneration;
+    if (!await _ensureInit() || !_configurationAllowed(cancellation)) {
+      return false;
+    }
+    bool saved = false;
+    await _queueNative(() async {
+      if (!_configurationAllowed(cancellation)) return;
+      await _stopPlayback();
+      if (!_configurationAllowed(cancellation)) return;
+      final raw = await _tts!.getVoices as List<dynamic>;
+      if (!_configurationAllowed(cancellation)) return;
+      final voice = _localVoicesFor(language, raw)
+          .where((v) => v.id == requested.id)
+          .firstOrNull;
+      if (voice == null) return;
+      final accepted =
+          await _tts!.setVoice({'name': voice.name, 'locale': voice.locale});
+      _voiceLanguage = null; // Never leave an uncommitted selection cached.
+      if (accepted != 1 || !_configurationAllowed(cancellation)) return;
+      final ok = await NeuraPrefsCache.prefs.setString(
+        '$_kVoiceV2Prefix${language.code}',
+        jsonEncode({'name': voice.name, 'locale': voice.locale}),
+      );
+      if (!ok) throw StateError('Voice preference could not be saved.');
+      _selectedVoices[language] = voice;
+      if (language == NeuraLanguage.en) {
+        _selectedVoiceName = voice.name;
+        _selectedVoiceLocale = voice.locale;
+      }
+      saved = true;
+    });
+    return saved;
   }
 
-  /// Puts a voice for the reply language on the engine. False means there is
-  /// no local voice for it, and the utterance is skipped.
-  Future<bool> _applyLanguage(int? cancellation) async {
-    final tts = _tts;
-    if (tts == null) return true;
-    final wanted = _replyLanguage;
-    if (wanted == _voiceLanguage) return true;
-    if (wanted == null) {
-      await _applySavedOrDefaultVoice(cancellation);
-      _voiceLanguage = null;
-      return true;
-    }
-    final voices =
-        _localVoicesFor(wanted, await tts.getVoices as List<dynamic>);
-    if (voices.isEmpty) {
-      missingVoice.value = wanted;
-      return false;
-    }
-    final saved = NeuraPrefsCache.prefsOrNull
-        ?.getString('$_kVoiceForLanguagePrefix${wanted.code}');
-    bool female(Map<dynamic, dynamic> voice) =>
-        voice['gender']?.toString().toLowerCase() == 'female';
-    bool natural(Map<dynamic, dynamic> voice) =>
-        voice['name']?.toString().toLowerCase().contains('natural') ?? false;
-    final ranked = [
-      ...voices.where((voice) => voice['name'] == saved),
-      ...voices.where((voice) => female(voice) && natural(voice)),
-      ...voices.where(female),
-      ...voices,
-    ];
+  /// False means text-only output; never use another language's voice.
+  Future<bool> _applyLanguage(
+    int? cancellation, {
+    NeuraLanguage? language,
+    NeuraVoiceOption? preview,
+  }) async {
+    final wanted = language ?? _replyLanguage ?? NeuraLanguage.en;
+    if (!_configurationAllowed(cancellation) || _tts == null) return false;
+    if (preview == null && _voiceLanguage == wanted) return true;
+    final raw = await _tts!.getVoices as List<dynamic>;
     if (!_configurationAllowed(cancellation)) return false;
-    final voice = ranked.first;
-    final result = await tts.setVoice({
-      'name': voice['name'].toString(),
-      'locale': voice['locale'].toString(),
-    });
-    if (result == 0) {
-      missingVoice.value = wanted;
+    final voices = _localVoicesFor(wanted, raw);
+    final voice = preview == null
+        ? _chooseVoice(wanted, voices)
+        : voices.where((v) => v.id == preview.id).firstOrNull;
+    if (voice == null) {
+      _voiceLanguage = null;
+      if (preview == null) missingVoice.value = wanted;
       return false;
     }
-    _voiceLanguage = wanted;
+    final accepted =
+        await _tts!.setVoice({'name': voice.name, 'locale': voice.locale});
+    if (!_configurationAllowed(cancellation)) return false;
+    if (accepted != 1) {
+      _voiceLanguage = null;
+      if (preview == null) missingVoice.value = wanted;
+      return false;
+    }
+    _appliedRate = null;
+    _appliedPitch = null;
+    // Preview identity must never satisfy a later reply's cached choice.
+    _voiceLanguage = preview == null ? wanted : null;
+    if (preview == null) {
+      _selectedVoices[wanted] = voice;
+      if (wanted == NeuraLanguage.en) {
+        _selectedVoiceName = voice.name;
+        _selectedVoiceLocale = voice.locale;
+      }
+      missingVoice.value = null;
+    }
     return true;
   }
 
@@ -360,18 +501,27 @@ class NeuraTtsService with WidgetsBindingObserver {
   /// [matchMood]. The next user message's mood read replaces it.
   void useTone(NeuraVoiceTone tone) => _tone = tone;
 
-  /// Tells the engine the user's rate and pitch leaned by the current tone.
-  Future<void> _applyTone() async {
+  /// A request snapshots its base rate and tone; mood never changes preferences.
+  Future<void> _applyTone(
+    double baseRate,
+    NeuraVoiceTone tone,
+    bool Function() current,
+  ) async {
     final tts = _tts;
-    if (tts == null) return;
-    final rate = (_speechRate * _tone.rate).clamp(0.2, 0.8);
-    final pitch = (_pitch * _tone.pitch).clamp(0.5, 2.0);
+    if (tts == null || !current()) return;
+    final rate = (baseRate * tone.rate).clamp(0.2, 0.8);
+    final pitch = (_pitch * tone.pitch).clamp(0.5, 2.0);
     if (rate != _appliedRate) {
-      await tts.setSpeechRate(rate);
+      final accepted = await tts.setSpeechRate(rate);
+      if (!current()) return;
+      if (accepted != 1) throw StateError('Speaking speed was rejected.');
       _appliedRate = rate;
     }
+    if (!current()) return;
     if (pitch != _appliedPitch) {
-      await tts.setPitch(pitch);
+      final accepted = await tts.setPitch(pitch);
+      if (!current()) return;
+      if (accepted != 1) throw StateError('Voice pitch was rejected.');
       _appliedPitch = pitch;
     }
   }
@@ -403,48 +553,26 @@ class NeuraTtsService with WidgetsBindingObserver {
     await _ensureInit();
   }
 
-  /// Startup speech must not select an Android network voice implicitly.
-  /// Windows already restricts its owned SAPI catalog to Microsoft desktop
-  /// voices. Unsupported/missing local voices leave voice startup unavailable.
+  /// The existing startup greeting is English and needs a local English voice.
   Future<void> prepareLocalStartupVoice() async {
     if (kIsWeb ||
         (defaultTargetPlatform != TargetPlatform.windows &&
             defaultTargetPlatform != TargetPlatform.android)) {
       throw UnsupportedError('Local startup voice is unavailable.');
     }
-    if (!await _ensureInit() || !playbackAllowed) {
+    final cancellation = _cancelGeneration;
+    if (!await _ensureInit() || !_configurationAllowed(cancellation)) {
       throw StateError('Local startup voice is unavailable.');
     }
-    if (defaultTargetPlatform == TargetPlatform.windows) return;
-    final voices = await _tts!.getVoices as List<dynamic>;
-    final local = voices.whereType<Map>().where(
-          (voice) =>
-              voice['network_required']?.toString() == '0' &&
-              !(voice['features']?.toString().contains('notInstalled') ??
-                  false),
-        );
-    if (local.isEmpty) throw StateError('No installed on-device voice.');
-    final selected = local.firstWhere(
-      (v) =>
-          v['name'] == _selectedVoiceName &&
-          v['locale'] == _selectedVoiceLocale,
-      orElse: () => local.firstWhere(
-        (v) => v['locale']?.toString().toLowerCase().startsWith('en') ?? false,
-        orElse: () => local.first,
-      ),
-    );
-    if (!playbackAllowed) return;
-    final result = await _tts!.setVoice({
-      'name': selected['name'].toString(),
-      'locale': selected['locale'].toString(),
+    bool ready = false;
+    await _queueNative(() async {
+      if (!_configurationAllowed(cancellation)) return;
+      _voiceLanguage = null;
+      ready = await _applyLanguage(cancellation, language: NeuraLanguage.en);
     });
-    if (result == 0) {
-      throw StateError('Local startup voice could not be selected.');
+    if (!ready || !_configurationAllowed(cancellation)) {
+      throw StateError('No installed local English startup voice.');
     }
-    _selectedVoiceName = selected['name'].toString();
-    _selectedVoiceLocale = selected['locale'].toString();
-    // The engine now has the default voice, not a reply-language one.
-    _voiceLanguage = null;
   }
 
   Future<bool> _ensureInit() {
@@ -499,7 +627,7 @@ class NeuraTtsService with WidgetsBindingObserver {
     // Physical Windows crash acceptance remains unverified.
     // See docs/WINDOWS_TTS_RELIABILITY.md.
     final prefs = NeuraPrefsCache.prefsOrNull;
-    _speechRate = (prefs?.getDouble(_kSpeechRateKey) ?? 0.5).clamp(0.25, 0.75);
+    _speechRate = _boundedRate(prefs?.getDouble(_kSpeechRateKey), 0.5);
     _pitch = (prefs?.getDouble(_kPitchKey) ?? 1.05).clamp(0.5, 2.0);
     _volume = (prefs?.getDouble(_kVolumeKey) ?? 1.0).clamp(0.0, 1.0);
     await tts.setSpeechRate(_speechRate);
@@ -523,12 +651,8 @@ class NeuraTtsService with WidgetsBindingObserver {
     }
   }
 
-  void _finish(
-    _TtsPlayback? playback, {
-    Object? error,
-    StackTrace? stack,
-    bool completed = false,
-  }) {
+  void _finish(_TtsPlayback? playback,
+      {Object? error, StackTrace? stack, bool completed = false}) {
     if (playback == null || playback.done.isCompleted) return;
     if (error == null && playback.requireCompletion && !completed) {
       error = StateError('Local startup greeting did not complete.');
@@ -556,6 +680,8 @@ class NeuraTtsService with WidgetsBindingObserver {
     // Create an idle tail in the caller's zone. A constructor-created future
     // can retain an unrelated scheduler, including a previous widget clock.
     final next = (_nativeTail ?? Future<void>.value()).then((_) async {
+      final stopping = _stopBarrier;
+      if (stopping != null) await stopping;
       if (_nativeUncertain) {
         throw StateError('Local speech requires an application restart.');
       }
@@ -601,83 +727,30 @@ class NeuraTtsService with WidgetsBindingObserver {
     }
   }
 
-  /// Installed English voices for the picker. Android must explicitly report
-  /// a voice as local and installed; never offer a network/download voice.
-  Future<List<NeuraVoiceOption>> availableVoices() async {
-    if (!await _ensureInit()) return const [];
-    if (!playbackAllowed) return const [];
+  Future<List<NeuraVoiceOption>> availableVoices() =>
+      voicesFor(NeuraLanguage.en);
 
-    final cancellation = _cancelGeneration;
-    try {
-      final voices = await _tts!.getVoices as List<dynamic>;
-      if (!_configurationAllowed(cancellation)) return const [];
-      final options = <String, NeuraVoiceOption>{};
-      for (final voice in voices.whereType<Map>()) {
-        final name = voice['name']?.toString().trim() ?? '';
-        final locale = voice['locale']?.toString().trim() ?? '';
-        if (name.isEmpty ||
-            locale.replaceAll('_', '-').split('-').first.toLowerCase() !=
-                'en') {
-          continue;
-        }
-        if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-          final network = voice['network_required'];
-          final local = network == '0' || network == 0 || network == false;
-          final missing = voice['features']?.toString().toLowerCase().contains(
-                    'notinstalled',
-                  ) ??
-              false;
-          if (!local || missing) continue;
-        }
-        final option = NeuraVoiceOption(
-          name: name,
-          locale: locale,
-          gender: voice['gender']?.toString() ?? 'unknown',
-        );
-        options.putIfAbsent(option.id, () => option);
-      }
-      return options.values.toList()
-        ..sort((a, b) {
-          final accent = a.accentLabel.compareTo(b.accentLabel);
-          return accent != 0 ? accent : a.name.compareTo(b.name);
-        });
-    } catch (_) {
-      return const [];
-    }
-  }
+  Future<void> setVoice(NeuraVoiceOption voice) =>
+      setVoiceForLanguage(NeuraLanguage.en, voice);
 
-  /// Persists and immediately applies the chosen voice.
-  Future<void> setVoice(NeuraVoiceOption voice) async {
-    if (!await _ensureInit()) return;
-    if (!playbackAllowed) return;
-
-    final cancellation = _cancelGeneration;
-    final result = await _tts!.setVoice({
-      'name': voice.name,
-      'locale': voice.locale,
-    });
-    if (result == 0 || !_configurationAllowed(cancellation)) return;
-    _selectedVoiceName = voice.name;
-    _selectedVoiceLocale = voice.locale;
-    _voiceLanguage = null;
-    try {
-      final prefs = NeuraPrefsCache.prefs;
-      await prefs.setString(_kVoiceNameKey, voice.name);
-      await prefs.setString(_kVoiceLocaleKey, voice.locale);
-    } catch (_) {
-      // Selection still applies for this session even if persistence fails.
-    }
-  }
-
+  /// Base speed is independent of the voice, language and temporary mood.
+  /// Changes apply to the next utterance, never a partly spoken sample/reply.
   Future<void> setSpeechRate(double value) async {
-    _speechRate = value.clamp(0.25, 0.75);
-    try {
-      await NeuraPrefsCache.prefs.setDouble(_kSpeechRateKey, _speechRate);
-    } catch (_) {}
-    if (await _ensureInit()) {
-      await _tts!.setSpeechRate(_speechRate);
-      _appliedRate = _speechRate;
+    final rate = _boundedRate(value, 0.5);
+    if (!await NeuraPrefsCache.prefs.setDouble(_kSpeechRateKey, rate)) {
+      throw StateError('Speaking speed could not be saved.');
     }
+    _speechRate = rate;
+  }
+
+  Future<void> setSpeechRateForLanguage(
+      NeuraLanguage language, double? value) async {
+    final prefs = NeuraPrefsCache.prefs;
+    final key = '$_kRateForLanguagePrefix${language.code}';
+    final ok = value == null
+        ? await prefs.remove(key)
+        : await prefs.setDouble(key, _boundedRate(value, speechRate));
+    if (!ok) throw StateError('Language speed could not be saved.');
   }
 
   Future<void> setPitch(double value) async {
@@ -699,39 +772,39 @@ class NeuraTtsService with WidgetsBindingObserver {
     if (await _ensureInit()) await _tts!.setVolume(_volume);
   }
 
-  /// Speaks [sampleText] in [voice] without persisting it as the chosen voice.
+  /// Samples snapshot the language and base speed without changing any
+  /// conversation language, reply tone or persisted voice preference.
   Future<void> previewVoice(NeuraVoiceOption voice, String sampleText) async {
-    final generation = ++_speechGeneration;
-    final cancellation = _cancelGeneration;
-    bool current() =>
-        generation == _speechGeneration && _configurationAllowed(cancellation);
-    if (!await _ensureInit()) return;
-    if (!current() || sampleText.trim().isEmpty) return;
-
-    final result = await _tts!.setVoice({
-      'name': voice.name,
-      'locale': voice.locale,
-    });
-    if (result == 0) return;
-    if (!current()) return;
-    // A preview plays the saved settings exactly, without a mood lean, in
-    // the voice being previewed rather than a reply-language voice.
-    _tone = NeuraVoiceTone.neutral;
-    final language = _replyLanguage;
-    _replyLanguage = null;
-    _voiceLanguage = null;
+    final language = NeuraLanguage.fromCode(voice.locale);
+    if (language == null) return;
+    final generation = _speechGeneration + 1;
     try {
-      await speak(sampleText);
+      await _speak(sampleText,
+          language: language,
+          preview: voice,
+          tone: NeuraVoiceTone.neutral,
+          baseRate: speechRateFor(language));
     } finally {
-      _replyLanguage = language;
+      if (generation == _speechGeneration && _engineUsable) {
+        await restoreSelectedVoice();
+      }
     }
   }
 
-  /// Re-applies the persisted/selected voice after a preview.
   Future<void> restoreSelectedVoice() async {
-    if (!await _ensureInit()) return;
-    await _applySavedOrDefaultVoice();
-    _voiceLanguage = null;
+    if (!_initialized || !_engineUsable) return;
+    final generation = _speechGeneration;
+    final cancellation = _cancelGeneration;
+    await _queueNative(() async {
+      if (!_configurationAllowed(cancellation) ||
+          generation != _speechGeneration ||
+          _playing != null) {
+        return;
+      }
+      _voiceLanguage = null;
+      await _applyLanguage(cancellation,
+          language: _replyLanguage ?? NeuraLanguage.en);
+    });
   }
 
   bool _configurationAllowed(int? cancellation) =>
@@ -739,68 +812,7 @@ class NeuraTtsService with WidgetsBindingObserver {
       (cancellation == null || cancellation == _cancelGeneration);
 
   Future<void> _applySavedOrDefaultVoice([int? cancellation]) async {
-    final tts = _tts;
-    if (!_configurationAllowed(cancellation) || tts == null) return;
-
-    try {
-      final prefs = NeuraPrefsCache.prefsOrNull;
-      final savedName = prefs?.getString(_kVoiceNameKey);
-      final savedLocale = prefs?.getString(_kVoiceLocaleKey);
-      if (savedName != null && savedLocale != null) {
-        if (!_configurationAllowed(cancellation)) return;
-        final result = await tts.setVoice({
-          'name': savedName,
-          'locale': savedLocale,
-        });
-        if (result != 0) {
-          _selectedVoiceName = savedName;
-          _selectedVoiceLocale = savedLocale;
-          return;
-        }
-      }
-    } catch (_) {
-      // Fall through to the default picker.
-    }
-
-    await _selectFemaleVoice(cancellation);
-  }
-
-  /// Picks the best available female English voice on this system.
-  Future<void> _selectFemaleVoice(int? cancellation) async {
-    final tts = _tts;
-    if (!_configurationAllowed(cancellation) || tts == null) return;
-
-    try {
-      final voices = await tts.getVoices as List<dynamic>;
-      final female = voices
-          .cast<Map<dynamic, dynamic>>()
-          .where(
-            (voice) =>
-                voice['gender']?.toString().toLowerCase() == 'female' &&
-                (voice['locale']?.toString().toLowerCase().startsWith('en') ??
-                    false),
-          )
-          .toList();
-      if (female.isEmpty) return;
-
-      final natural = female.firstWhere(
-        (voice) =>
-            voice['name']?.toString().toLowerCase().contains('natural') ??
-            false,
-        orElse: () => female.first,
-      );
-      if (!_configurationAllowed(cancellation)) return;
-      final result = await tts.setVoice({
-        'name': natural['name'].toString(),
-        'locale': natural['locale'].toString(),
-      });
-      if (result != 0) {
-        _selectedVoiceName = natural['name'].toString();
-        _selectedVoiceLocale = natural['locale'].toString();
-      }
-    } catch (_) {
-      // Fall back silently to the system default voice.
-    }
+    await _applyLanguage(cancellation, language: NeuraLanguage.en);
   }
 
   /// Waits for completion, cancellation or a bounded failure in Dart.
@@ -808,6 +820,22 @@ class NeuraTtsService with WidgetsBindingObserver {
   /// With [requireCompletion], skipped, rejected or cancelled speech fails
   /// instead of authorizing the startup microphone to open.
   Future<void> speak(String text, {bool requireCompletion = false}) {
+    final language = _replyLanguage ?? NeuraLanguage.en;
+    return _speak(text,
+        requireCompletion: requireCompletion,
+        language: language,
+        tone: _tone,
+        baseRate: speechRateFor(language));
+  }
+
+  Future<void> _speak(
+    String text, {
+    bool requireCompletion = false,
+    required NeuraLanguage language,
+    required NeuraVoiceTone tone,
+    required double baseRate,
+    NeuraVoiceOption? preview,
+  }) {
     // Say words, not markdown or emoji; the displayed reply is unchanged.
     text = NeuraSpokenText.clean(text);
     if (!playbackAllowed || !enabled || text.trim().isEmpty) {
@@ -825,9 +853,12 @@ class NeuraTtsService with WidgetsBindingObserver {
     }
 
     final generation = ++_speechGeneration;
+    final cancellation = _cancelGeneration;
     final playback = _TtsPlayback(requireCompletion: requireCompletion);
     bool current() =>
-        generation == _speechGeneration && _engineUsable && enabled;
+        generation == _speechGeneration &&
+        _configurationAllowed(cancellation) &&
+        enabled;
     final dispatch = _queueNative(() async {
       if (!current() || !await _ensureInit() || !current()) {
         _finish(playback);
@@ -839,6 +870,20 @@ class NeuraTtsService with WidgetsBindingObserver {
         return;
       }
 
+      final ready = await _applyLanguage(cancellation,
+          language: language, preview: preview);
+      if (!current() || !ready) {
+        _finish(playback,
+            error: current() && preview != null && !ready
+                ? StateError('Voice sample is unavailable.')
+                : null);
+        return;
+      }
+      await _applyTone(baseRate, tone, current);
+      if (!current()) {
+        _finish(playback);
+        return;
+      }
       final presence = NeuraCompanionPresence.instance.acquireSpeaking();
       if (presence == null) {
         _finish(playback);
@@ -871,15 +916,6 @@ class NeuraTtsService with WidgetsBindingObserver {
           }),
         );
       });
-      await _applyTone();
-      if (!current()) {
-        _finish(playback);
-        return;
-      }
-      if (!await _applyLanguage(null) || !current()) {
-        _finish(playback);
-        return;
-      }
       // Body language follows her speech rhythm (punctuation only).
       NeuraSpeechBeats.instance.begin(text);
       final result = await _tts!.speak(text);
@@ -912,7 +948,22 @@ class NeuraTtsService with WidgetsBindingObserver {
     if (_tts == null && _initialization == null && _playing == null) {
       return Future<void>.value();
     }
-    return _queueNative(_stopPlayback);
+    // Dispatch Stop immediately, including while catalog/selection is awaiting
+    // a native acknowledgement. Future dispatch waits for this bounded barrier.
+    _voiceLanguage = null;
+    final existing = _stopBarrier;
+    if (existing != null) return existing;
+    late final Future<void> barrier;
+    barrier = _stopPlayback().timeout(_nativeCommandTimeout, onTimeout: () {
+      _nativeUncertain = true;
+      final error = TimeoutException('Local speech stop timed out.');
+      _finish(_playing, error: error);
+      throw error;
+    }).whenComplete(() {
+      if (identical(_stopBarrier, barrier)) _stopBarrier = null;
+    });
+    _stopBarrier = barrier;
+    return barrier;
   }
 
   /// The singleton normally lives for the process. Owners of an isolated
@@ -923,6 +974,7 @@ class NeuraTtsService with WidgetsBindingObserver {
     if (_observingLifecycle) WidgetsBinding.instance.removeObserver(this);
     SafeBoot.instance.safeMode.removeListener(_onSafeModeChanged);
     CompanionPrivacy.active.removeListener(_onSafeModeChanged);
+    SafeBoot.instance.restartRequired.removeListener(_onSafeModeChanged);
     return _disposal = stop();
   }
 

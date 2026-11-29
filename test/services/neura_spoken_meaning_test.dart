@@ -1,5 +1,7 @@
+import '../helpers/synthetic_device_key.dart';
 import 'dart:convert';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neuro_companion/services/neura_spoken_lexicon_store.dart';
 import 'package:neuro_companion/services/neura_spoken_meaning.dart';
@@ -7,6 +9,8 @@ import 'package:neuro_companion/startup/neura_prefs_cache.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   group('NeuraSpokenText.normalize', () {
     test('turns streaming-model capitals into sentence case', () {
       expect(
@@ -161,7 +165,7 @@ void main() {
     setUp(() async {
       SharedPreferences.setMockInitialValues({});
       await NeuraPrefsCache.init();
-      await NeuraPrefsCache.prefs.clear();
+      await resetSyntheticDeviceKey();
       NeuraSpokenLexiconStore.instance.resetForTest();
     });
 
