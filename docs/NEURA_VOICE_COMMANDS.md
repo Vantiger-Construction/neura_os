@@ -1,12 +1,29 @@
 # Neura chat voice commands
 
 Open **Talk to Neura**, tap the microphone, and say a complete phrase beginning
-with **Neura** or **Hey Neura**. Find all **39 commands**, grouped by purpose and
+with **Neura** or **Hey Neura**. Find all **40 commands**, grouped by purpose and
 with short descriptions, under **Chat options → Voice commands**. Each
 recognized command ends the current listening session; tap the
-mic again to continue. Commands use the existing chat speech recognizer, currently
-the native Windows speech bridge. Other platforms must provide that speech
-channel before these microphone controls are available.
+mic again to continue. Commands use the selected local chat recognizer. The
+recognizer must support the requested listening language; this command catalog
+does not install language packs or enable cloud recognition.
+
+All 40 controls have aliases and help text in English, Spanish, Italian, German
+and French. Help opens in the language of the help request. For a manual opening,
+it uses the saved listening language, current conversation language, supported
+interface locale, then English. The help language selector is temporary: changing
+it does not change recognition, the selected voice, accent, rate or preferences.
+
+| Language | Home | Voice settings | Stop speaking | Voice help |
+| --- | --- | --- | --- | --- |
+| English | Neura, take me home | Neura, open voice settings | Neura, stop speaking | Neura, voice help |
+| Español | Neura, llévame a casa | Neura, abre los ajustes de voz | Neura, deja de hablar | Neura, ayuda |
+| Italiano | Neura, portami a casa | Neura, apri le impostazioni vocali | Neura, smetti di parlare | Neura, aiuto |
+| Deutsch | Neura, bring mich nach hause | Neura, öffne die stimmeinstellungen | Neura, hör auf zu reden | Neura, hilfe |
+| Français | Neura, ramène-moi à la maison | Neura, ouvre les réglages de la voix | Neura, arrête de parler | Neura, aide |
+
+These are written examples, not measured microphone results. All exact aliases
+and localized descriptions live in `lib/services/neura_voice_command_catalog.dart`.
 
 ## Chat controls
 
@@ -56,6 +73,7 @@ channel before these microphone controls are available.
 | Neura, open focus | Open Focus Office without changing the selected mode. |
 | Neura, open quests | View quests without marking any complete. |
 | Neura, open timeline | View the local life timeline without exporting it. |
+| Neura, open my notes | View the notes you asked Neura to take. |
 | Neura, open settings | Open Settings. |
 | Neura, open voice settings | Open voice and reply-speech settings. |
 | Neura, open accessibility | Open comfort and readability settings. |
@@ -77,11 +95,24 @@ Natural alternatives include **page up**, **page down**, **go to first message**
 **open appearance**, **remove selected file**, and **don't use memories**.
 Guided support also accepts **open guided support** and **I need a moment**.
 These still need the Neura prefix. Adding “please” at the start or end works.
+The corresponding courtesy phrases are “por favor”, “per favore”, “bitte”,
+“s'il te plaît” and “s'il vous plaît”. They do not permit a second action.
+
+General Stop Listening, Stop Speaking and Mute cancel the reply and pause active
+notes without saving. Unsaved notes remain available for Save or Discard. The
+existing explicit “stop taking notes” request still stops and saves; starting
+note-taking still requires its on-screen confirmation. Pause notes before using
+other controls: navigation-like phrases during active note-taking remain note
+content rather than opening screens.
 
 ## Recognition and privacy
 
 Controls match complete phrases from final recognition results. Partial speech,
 quoted mentions, and longer compound requests do not trigger a local command.
+Stop and Mute revoke the active session before native shutdown can wait. This
+does not provide an always-listening interrupt or a measured shutdown latency;
+the on-screen Stop control remains available. Speech rate and voice changes
+continue to use Voice settings; no new device actions are introduced.
 Unrecognized speech continues through the normal chat path and its existing
 cloud preview and approval rules.
 
