@@ -9,6 +9,7 @@ on:
       - 'test/avatar/sapi_viseme_map_test.dart'
       - 'test/services/neura_native_viseme_lifecycle_test.dart'
       - 'lib/services/neura_tts_service.dart'
+      - 'windows/cmake/NeuraSpeechPins.cmake'
       - 'tools/Test-NeuraEnabledSpeechBuild.ps1'
       - 'tools/Install-NeuraOfflineSpeech.ps1'
       - 'tools/asr_harness/**'
