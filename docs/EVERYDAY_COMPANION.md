@@ -84,6 +84,13 @@ requested. Nighttime avoidance moves proposed reminders between 10 pm and 8 am t
 8 am and shows that time before saving. Device battery settings, permissions and
 clock changes still require physical acceptance.
 
+Android dependency validation records the intentional additional boot permission
+with an exact old/new source-manifest SHA-256 pair and a single-permission delta
+in `tools/android_validation/everyday_companion_permissions.json`. The notification
+plugin already declares notification permission. Unexpected additions, removals,
+different manifests, application identity, SDK or ABI changes still fail; the
+receipt identifies the reviewed transition instead of claiming unchanged permissions.
+
 Safe Mode, recovery, profile and privacy transitions cancel notification work.
 Startup in a restricted state cleans up prior schedules. Full wipe suspends and
 drains tool, locale and notification operations before deletion. Failed reminder
