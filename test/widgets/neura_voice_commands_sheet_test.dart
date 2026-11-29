@@ -43,19 +43,37 @@ void main() {
             matching: find.byType(Scrollable),
           )
           .first;
-      await tester.scrollUntilVisible(find.text(copy.safety), 200,
-          scrollable: scrollable);
+      Future<void> reveal(Finder target, String reason) async {
+        final position = tester.state<ScrollableState>(scrollable).position;
+        // Start at the top so lookups do not depend on which lazy rows the
+        // previous scroll retained. Overlapping jumps cannot skip a row.
+        position.jumpTo(position.minScrollExtent);
+        await tester.pump();
+        for (var attempt = 0;
+            attempt < 100 && target.evaluate().isEmpty;
+            attempt++) {
+          final previous = position.pixels;
+          final minimum = position.minScrollExtent;
+          final maximum = position.maxScrollExtent;
+          position.jumpTo((previous + 100).clamp(minimum, maximum));
+          await tester.pump();
+        }
+        expect(target, findsOneWidget, reason: reason);
+        await tester.ensureVisible(target);
+        await tester.pump();
+      }
+
+      await reveal(find.text(copy.safety), '${language.code}: safety');
       expect(find.text(copy.safety), findsOneWidget);
       for (final command in NeuraVoiceCommand.values) {
         final entry = NeuraVoiceLexicon.entry(language, command);
-        await tester.scrollUntilVisible(
-            find.text('“Neura, ${entry.phrase}”'), 200,
-            scrollable: scrollable);
+        await reveal(find.text('“Neura, ${entry.phrase}”'),
+            '${language.code}: ${command.name}');
         expect(find.text('“Neura, ${entry.phrase}”'), findsOneWidget);
         expect(NeuraVoiceCommand.parse('Neura, ${entry.phrase}'), command);
       }
-      await tester.scrollUntilVisible(find.text(copy.noteStartDescription), 200,
-          scrollable: scrollable);
+      await reveal(find.text(copy.noteStartDescription),
+          '${language.code}: note consent and stop instructions');
       expect(find.text(copy.noteStartDescription), findsOneWidget);
       expect(audioCalls, isEmpty);
     });
