@@ -634,6 +634,10 @@ void NeuraOnDeviceAsr::HandleMethodCall(
     const flutter::MethodCall<flutter::EncodableValue>& call,
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
   if (call.method_name() == "isAvailable") {
+    if (impl_->CaptureUncertain()) {
+      result->Error("capture_unconfirmed");
+      return;
+    }
     result->Success(flutter::EncodableValue(
         impl_->IsAvailable(LanguageArgument(call.arguments()))));
     return;

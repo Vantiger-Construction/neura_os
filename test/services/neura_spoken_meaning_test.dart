@@ -184,6 +184,26 @@ void main() {
       expect(store.apply('check camera hock'), 'check camera hock');
     });
 
+    test('legacy corrections migrate before use and survive a cold reload',
+        () async {
+      const key = 'neura.voice.spoken_lexicon.v1';
+      final prefs = NeuraPrefsCache.prefs;
+      final pair = NeuraSpokenCorrection(
+          heard: 'fictional bell', meant: 'Fictional Belle');
+      await prefs.setString(key, jsonEncode([pair.toJson()]));
+      final store = NeuraSpokenLexiconStore.instance;
+      await store.load();
+      expect(prefs.getString(key), isNot(contains('fictional bell')));
+      expect(jsonDecode(prefs.getString(key)!) as Map, contains('m'));
+      store.resetForTest();
+      await store.load();
+      expect(store.apply(pair.heard), pair.meant);
+      await store.setEnabled(false);
+      expect(store.apply(pair.heard), pair.heard);
+      await store.clear();
+      expect(prefs.containsKey(key), isFalse);
+    });
+
     test('forget removes a single correction', () async {
       final store = NeuraSpokenLexiconStore.instance;
       await store.remember(

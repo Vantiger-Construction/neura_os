@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:neuro_companion/startup/neura_prefs_cache.dart';
 import '../helpers/synthetic_device_key.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -70,6 +72,23 @@ void main() {
       expect(scheduler.schedules, 0);
     });
   }
+  test('legacy commitments migrate in place with the exact wording and ID',
+      () async {
+    const key = 'neura_promises';
+    const phrase = 'Synthetic prior commitment';
+    final record = NeuraPromise(
+        id: 'fictional-1', description: phrase, createdAt: DateTime.utc(2026));
+    final prefs = NeuraPrefsCache.prefs;
+    await prefs.setString(key, jsonEncode([record.toJson()]));
+    final service = PromiseService.forTesting(scheduler: _Scheduler());
+    final result = await service.openPromises();
+    expect(result.single.id, record.id);
+    expect(result.single.description, phrase);
+    expect(prefs.getString(key), isNot(contains(phrase)));
+    final reopened = PromiseService.forTesting(scheduler: _Scheduler());
+    expect((await reopened.openPromises()).single.description, phrase);
+  });
+
   test('legacy and unknown language metadata remain unknown', () {
     final legacy = NeuraPromise(
         id: 'fictional-id',

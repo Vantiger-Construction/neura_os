@@ -88,6 +88,9 @@ final class NeuraOnnxInt4SpeechEngine implements NeuraSpeechEngine {
       return listeningAllowed && available == true;
     } on MissingPluginException {
       return false;
+    } on PlatformException catch (error) {
+      if (error.code == 'capture_unconfirmed') _closureUnconfirmed = true;
+      return false;
     } catch (error, stack) {
       await AppLog.instance.caught(
         'onnx_speech_availability_failed',

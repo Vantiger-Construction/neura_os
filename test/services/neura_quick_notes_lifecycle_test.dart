@@ -99,9 +99,9 @@ void main() {
     gate.complete();
     await writing;
     await NeuraQuickNotes.drainAllForDataWipe();
-    expect(f.preferences.data.containsKey(nativeKey), isTrue,
+    expect(f.preferences.data.containsKey(nativeKey), isFalse,
         reason:
-            'Already submitted native work can settle; deletion must follow its drain.');
+            'A revoked native write must finish its rollback before drain returns.');
   });
 
   test('queued ordinary saves preserve both notes in order', () async {
@@ -243,8 +243,7 @@ void main() {
     await old;
     expect((await newer)!.text, 'FICTIONAL newer');
     expect(session.hasUnsaved, isFalse);
-    expect((await store.list()).map((n) => n.text),
-        ['FICTIONAL newer', 'FICTIONAL already submitted']);
+    expect((await store.list()).map((n) => n.text), ['FICTIONAL newer']);
   });
 
   for (final failure in ['rejected', 'thrown', 'unconfirmed']) {
