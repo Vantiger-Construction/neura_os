@@ -1,3 +1,4 @@
+import '../companion_tools/companion_privacy.dart';
 import 'dart:async';
 import '../profiles/local_profile_service.dart';
 
@@ -26,6 +27,7 @@ class NeuraLocalSpeechInput
         _foreground = foreground,
         _language = language ?? _preferredLanguage {
     SafeBoot.instance.safeMode.addListener(_onSafetyChanged);
+    CompanionPrivacy.active.addListener(_onSafetyChanged);
     SafeBoot.instance.restartRequired.addListener(_onSafetyChanged);
   }
 
@@ -102,6 +104,7 @@ class NeuraLocalSpeechInput
 
   String? get _blockedReason {
     if (_disposed) return 'disposed';
+    if (CompanionPrivacy.active.value) return 'privacy_curtain';
     if (_quarantined) return 'shutdown_unconfirmed';
     if (LocalProfileService.instance.enabled) return 'profile_mode';
     if (SafeBoot.instance.safeMode.value) return 'safe_mode';
@@ -354,6 +357,7 @@ class NeuraLocalSpeechInput
   Future<void> dispose() async {
     _disposed = true;
     SafeBoot.instance.safeMode.removeListener(_onSafetyChanged);
+    CompanionPrivacy.active.removeListener(_onSafetyChanged);
     SafeBoot.instance.restartRequired.removeListener(_onSafetyChanged);
     await stopRecording();
     await _starting;

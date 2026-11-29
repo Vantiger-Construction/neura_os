@@ -1,3 +1,5 @@
+import 'package:neuro_companion/companion_tools/companion_tools_screen.dart';
+import 'package:neuro_companion/companion_tools/companion_privacy.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -119,6 +121,7 @@ void main() {
   });
 
   setUp(() async {
+    CompanionPrivacy.reveal();
     SafeBoot.instance.safeMode.value = false;
     WakeWordPrefsController.instance.enabled.value = false;
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -255,6 +258,7 @@ void main() {
   });
 
   tearDown(() async {
+    CompanionPrivacy.reveal();
     for (final gate in [asrStop, speechStop]) {
       if (gate != null && !gate.isCompleted) gate.complete();
     }
@@ -380,6 +384,121 @@ void main() {
       }
     });
   }
+
+  conversationTest(
+      'spoken repair stops a pending reply and restores an editable sentence without resending',
+      (tester) async {
+    await chat(tester);
+    await tester.tap(find.byTooltip('Talk freely (hands-free)'));
+    await tester.runAsync(() async {});
+    await tester.pumpAndSettle();
+    await native(tester, 'onFinal', 'I chose the blue notebook.');
+    await drain(tester);
+    await tester.pump(NeuraTurnPatience.settled);
+    await drain(tester);
+    expect(payloads, hasLength(1));
+    await tester.tap(find.text('That’s not what I meant'));
+    await drain(tester);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'I chose the blue notebook.');
+    expect(payloads, hasLength(1));
+    expect(find.byTooltip('End hands-free conversation'), findsNothing);
+    expect(nativeCalls.where((c) => c == 'asr:start'), hasLength(1));
+    await tester.enterText(
+        find.byType(TextField), 'I chose the green notebook.');
+    await tester.tap(find.byTooltip('Send'));
+    await drain(tester);
+    expect(payloads, hasLength(2));
+    final messages = payloads.last['messages'] as List;
+    expect(messages.last['content'], 'I chose the green notebook.');
+    expect(messages.any((m) => m['content'] == 'I chose the blue notebook.'),
+        isFalse);
+    expect(NeuraPrefsCache.prefs.containsKey('neura.voice.spoken_lexicon.v1'),
+        isFalse);
+  });
+
+  conversationTest('privacy stops active speech and reveal never replays it',
+      (tester) async {
+    await chat(tester);
+    await ask(tester);
+    await answer(tester);
+    expect(tts.playbackAllowed, isTrue);
+    final spoken = nativeCalls.where((c) => c == 'sapi:speak').length;
+    CompanionPrivacy.hide();
+    await drain(tester);
+    expect(tts.playbackAllowed, isFalse);
+    await tts.speak('This fictional sentence must stay silent.');
+    await drain(tester);
+    CompanionPrivacy.reveal();
+    await drain(tester);
+    expect(nativeCalls.where((c) => c == 'sapi:speak').length, spoken);
+    expect(avatar.signals.isTalking, isFalse);
+  });
+
+  conversationTest(
+      'teaching through chat opens an unsaved routine draft without requesting a reply',
+      (tester) async {
+    await chat(tester);
+    await tester.enterText(find.byType(TextField),
+        'Neura, when I say prepare my bag, guide me through choose a book then pack a notebook.');
+    await tester.tap(find.byTooltip('Send'));
+    await drain(tester);
+    expect(find.byType(CompanionToolsScreen), findsOneWidget);
+    await tester.pumpAndSettle();
+    final fields = tester
+        .widgetList<TextField>(find.descendant(
+            of: find.byType(CompanionToolsScreen),
+            matching: find.byType(TextField)))
+        .toList();
+    expect(fields[0].controller!.text, 'prepare my bag');
+    expect(fields[1].controller!.text, 'prepare my bag');
+    expect(fields[2].controller!.text, 'choose a book\npack a notebook.');
+    expect(payloads, isEmpty);
+    expect(
+        NeuraPrefsCache.prefs.containsKey('neura.companion_tools.authored.v1'),
+        isFalse);
+  });
+
+  conversationTest(
+      'reviewed bookmark draft does not request a model or start voice',
+      (tester) async {
+    final shell = NeuraShellState();
+    addTearDown(shell.dispose);
+    await tester.pumpWidget(NeuraShellScope(
+        notifier: shell,
+        child: MaterialApp(
+            home: NeuraChatScreen(
+                aiService: ai,
+                ttsService: tts,
+                initialDraft:
+                    'Continue the fictional project after choosing a sample.'))));
+    await drain(tester);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'Continue the fictional project after choosing a sample.');
+    expect(payloads, isEmpty);
+    expect(warmups, isEmpty);
+    expect(nativeCalls, isNot(contains('asr:start')));
+    expect(nativeCalls, isNot(contains('sapi:speak')));
+  });
+
+  conversationTest(
+      'privacy cancels local capture and rejects late phrases without restarting on reveal',
+      (tester) async {
+    await chat(tester);
+    await tester.tap(find.byTooltip('Talk freely (hands-free)'));
+    await tester.runAsync(() async {});
+    await tester.pumpAndSettle();
+    CompanionPrivacy.hide();
+    await drain(tester);
+    await native(tester, 'onFinal', 'Neura, open dream room');
+    await drain(tester);
+    CompanionPrivacy.reveal();
+    await drain(tester);
+    expect(asrListening, isFalse);
+    expect(nativeCalls.where((c) => c == 'asr:start'), hasLength(1));
+    expect(payloads, isEmpty);
+    expect(find.byTooltip('End hands-free conversation'), findsNothing);
+  });
 
   for (final save in [false, true]) {
     conversationTest('caught commitment requires exact review (save: $save)',

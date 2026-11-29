@@ -1,3 +1,4 @@
+import 'package:neuro_companion/companion_tools/companion_privacy.dart';
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -20,6 +21,7 @@ void main() {
   late DataWipeFixture fixture;
 
   setUp(() async {
+    CompanionPrivacy.reveal();
     fixture = await DataWipeFixture.create();
     original = RecordPlatform.instance;
     platform = ControlledRecorder();
@@ -32,6 +34,7 @@ void main() {
   });
 
   tearDown(() {
+    CompanionPrivacy.reveal();
     RecordPlatform.instance = original;
     AmbientListeningPrefsController.instance.enabled.value = false;
     SafeBoot.instance.safeMode.value = false;
@@ -40,7 +43,7 @@ void main() {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   });
 
-  for (final reason in ['Safe Mode', 'restart', 'background']) {
+  for (final reason in ['Safe Mode', 'restart', 'background', 'privacy']) {
     test('voice asset loading stays revoked after $reason is cleared',
         () async {
       await fixture.run(() async {
@@ -72,6 +75,9 @@ void main() {
             case 'restart':
               SafeBoot.instance.restartRequired.value = true;
               SafeBoot.instance.restartRequired.value = false;
+            case 'privacy':
+              CompanionPrivacy.hide();
+              CompanionPrivacy.reveal();
             case 'background':
               binding
                   .handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -129,6 +135,7 @@ void main() {
       'restart',
       'recovery',
       'background',
+      'privacy',
       'Stop'
     ]) {
       test(
@@ -151,6 +158,9 @@ void main() {
               NeuraErrorPipeline.instance.fatalError.value =
                   const NeuraFatalError(source: 'synthetic', phase: 'test');
               NeuraErrorPipeline.instance.fatalError.value = null;
+            case 'privacy':
+              CompanionPrivacy.hide();
+              CompanionPrivacy.reveal();
             case 'background':
               binding
                   .handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -166,6 +176,24 @@ void main() {
         });
       });
     }
+
+    test(
+        '$consumer: privacy stops live capture and reveal requires a fresh request',
+        () async {
+      await run((start, stop) async {
+        await start();
+        expect(platform.starts, 1);
+        expect(platform.live, isNotEmpty);
+        CompanionPrivacy.hide();
+        await drainRecorderEvents();
+        expect(platform.live, isEmpty);
+        CompanionPrivacy.reveal();
+        await drainRecorderEvents();
+        expect(platform.starts, 1);
+        await start();
+        expect(platform.starts, 2);
+      });
+    });
 
     for (final terminal in [
       'stream close',

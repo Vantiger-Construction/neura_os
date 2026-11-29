@@ -18,6 +18,10 @@ boundaries and validation commands are in [AGENTS.md](AGENTS.md).
 - Dream Visualizer + Dream Calendar + Monthly Dream Show
 - Settings + Diagnostics
 - **Voice Lab** (offline voice clips + live microphone visemes)
+- **[Companion Tools](docs/COMPANION_TOOLS.md)**: personal routines, speech repair,
+  practice, document checklists, decision comparisons, restart bookmarks,
+  memory receipts, a manual privacy curtain, home-scene rehearsal and
+  optional animation performance controls.
 
 ## Neura Engine direction
 

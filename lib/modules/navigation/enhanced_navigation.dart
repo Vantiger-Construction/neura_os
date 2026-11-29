@@ -1,4 +1,6 @@
+import '../../companion_tools/companion_privacy.dart';
 import '../../day_companion/day_companion_screen.dart';
+import '../../companion_tools/companion_tools_screen.dart';
 import '../../planning/neura_daily_plan_screen.dart';
 
 import 'dart:async';
@@ -87,7 +89,8 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
   Stream<dynamic>? _authStateChanges;
   late final List<PresenceCommand> _commandCatalog;
 
-  bool get _optionalHooksAllowed => !SafeBoot.instance.safeMode.value;
+  bool get _optionalHooksAllowed =>
+      !SafeBoot.instance.safeMode.value && !CompanionPrivacy.active.value;
 
   @override
   void initState() {
@@ -373,6 +376,24 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
   }
 
   List<PresenceCommand> _buildCommandCatalog() => <PresenceCommand>[
+        PresenceCommand(
+            id: 'companion-tools',
+            title: 'Companion Tools',
+            subtitle:
+                'Routines, speech repair, paperwork, practice, decisions and more.',
+            icon: Icons.handyman_outlined,
+            pinned: true,
+            keywords: const [
+              'routine',
+              'practice',
+              'bookmark',
+              'paperwork',
+              'decision',
+              'privacy',
+              'performance'
+            ],
+            onSelected: () => _openRoute(
+                '/companion-tools', (_) => const CompanionToolsScreen())),
         PresenceCommand(
           id: 'camera-hawk',
           title: 'Camera Hawk',

@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../companion_tools/companion_privacy.dart';
 import '../profiles/local_profile_service.dart';
 
 import 'package:flutter/foundation.dart';
@@ -21,6 +22,7 @@ class VoiceJournalService {
   VoiceJournalService() {
     _owners.add(this);
     SafeBoot.instance.safeMode.addListener(_onSafeModeChanged);
+    CompanionPrivacy.active.addListener(_onSafeModeChanged);
   }
 
   static final Set<VoiceJournalService> _owners = {};
@@ -81,6 +83,7 @@ class VoiceJournalService {
 
   bool get listeningAllowed =>
       !SafeBoot.instance.safeMode.value &&
+      !CompanionPrivacy.active.value &&
       !LocalProfileService.instance.enabled;
 
   StreamController<String> _nativeStatusController() {
@@ -293,6 +296,7 @@ class VoiceJournalService {
     _disposed = true;
     _startGeneration++;
     SafeBoot.instance.safeMode.removeListener(_onSafeModeChanged);
+    CompanionPrivacy.active.removeListener(_onSafeModeChanged);
     _markRecordingStopped();
 
     if (_usesNativeWindows) {

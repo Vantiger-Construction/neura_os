@@ -1,3 +1,5 @@
+import '../companion_tools/companion_home_scene_editor.dart';
+import '../companion_tools/companion_privacy.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -45,6 +47,7 @@ class _DayCompanionScreenState extends State<DayCompanionScreen>
   final _actions = <HomeAction>[];
   final _gates = Listenable.merge([
     SafeBoot.instance.safeMode,
+    CompanionPrivacy.active,
     SafeBoot.instance.restartRequired,
     NeuraErrorPipeline.instance.fatalError,
     LocalProfileService.instance,
@@ -77,6 +80,7 @@ class _DayCompanionScreenState extends State<DayCompanionScreen>
       _foreground &&
       _route?.isCurrent == true &&
       !SafeBoot.instance.safeMode.value &&
+      !CompanionPrivacy.active.value &&
       !SafeBoot.instance.restartRequired.value &&
       !LocalProfileService.instance.enabled &&
       NeuraErrorPipeline.instance.fatalError.value == null;
@@ -426,6 +430,13 @@ class _DayCompanionScreenState extends State<DayCompanionScreen>
                           'Run “${action.label}” on ${action.endpoint.authority}?'),
                       const Text(
                           'Home Assistant runs the automation assigned to this link. Alexa and other cloud-connected devices may send the command to their provider.'),
+                      ExpansionTile(
+                          title: const Text('Rehearse a virtual scene first'),
+                          children: [
+                            CompanionHomeSceneEditor(
+                                key: ObjectKey(action),
+                                actionLabel: action.label)
+                          ]),
                       Wrap(children: [
                         TextButton(
                             onPressed: () => setState(() => _proposal = null),

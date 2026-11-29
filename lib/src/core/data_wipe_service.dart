@@ -1,4 +1,6 @@
 import '../../teaching/neura_teaching_service.dart';
+import '../../companion_tools/companion_tools_service.dart';
+import '../../companion_tools/companion_performance.dart';
 import 'dart:io';
 import '../../profiles/local_profile_service.dart';
 
@@ -139,6 +141,7 @@ class NeuraDataWipeService {
     WeeklySummaristService.instance.suspendForDataWipe();
     final profileDrain = LocalProfileService.suspendAllForDataWipe();
     NeuraTeachingService.suspendAllForDataWipe();
+    CompanionToolsService.suspendAllForDataWipe();
     MemoryVaultStore.instance.suspendForDataWipe();
     PortableVaultBackupService.suspendForDataWipe();
     LegacyVaultService.suspendForDataWipe();
@@ -186,6 +189,15 @@ class NeuraDataWipeService {
       'sleep recording shutdown',
       SleepListenerService.resetAllAfterDataWipe,
     );
+    var toolsDrained = false;
+    await _attempt(failures, 'companion tools writer drain', () async {
+      await CompanionToolsService.drainAllForDataWipe();
+      toolsDrained = true;
+    });
+    if (!toolsDrained) {
+      throw NeuraDataWipeException(List<String>.unmodifiable(failures));
+    }
+    CompanionPerformance.instance.resetAfterDataWipe();
     var teachingDrained = false;
     await _attempt(failures, 'teaching preference storage drain', () async {
       await NeuraTeachingService.drainAllForDataWipe();

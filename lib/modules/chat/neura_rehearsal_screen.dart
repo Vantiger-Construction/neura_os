@@ -1,5 +1,11 @@
 import 'dart:async';
+import '../../companion_tools/companion_privacy.dart';
+import '../../profiles/local_profile_service.dart';
+import '../../reliability/safe_boot.dart';
+import '../../services/neura_generation_cancel.dart';
+import '../../teaching/teach_neura_screen.dart';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../relationships/services/crisis_text_scan.dart';
@@ -25,7 +31,8 @@ class NeuraRehearsalScreen extends StatefulWidget {
   State<NeuraRehearsalScreen> createState() => _NeuraRehearsalScreenState();
 }
 
-class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen> {
+class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen>
+    with WidgetsBindingObserver {
   final _who = TextEditingController();
   final _goal = TextEditingController();
   final _message = TextEditingController();
@@ -36,11 +43,115 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen> {
   String? _feedback;
   bool _busy = false;
   bool _stopped = false;
+  bool _guided = false;
+  bool _choosingSetup = false;
+  static const _scenarios = {
+    'Job interview': (
+      'An interviewer',
+      'Explain my experience and ask about the role.'
+    ),
+    'Appointment': (
+      'The person at my appointment',
+      'Explain my questions clearly and ask what happens next.'
+    ),
+    'Difficult conversation': (
+      'Someone I know',
+      'Say what I need clearly and listen to their perspective.'
+    ),
+  };
+  bool get _localModelSupported =>
+      widget.aiService != null ||
+      (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows);
+  int _epoch = 0;
+  bool _foreground = true;
+  Route<dynamic>? _route;
+  NeuraGenerationCancel? _cancel;
+  bool get _allowed =>
+      mounted &&
+      _foreground &&
+      _route?.isCurrent == true &&
+      !CompanionPrivacy.active.value &&
+      !SafeBoot.instance.safeMode.value &&
+      !SafeBoot.instance.restartRequired.value &&
+      !LocalProfileService.instance.enabled;
+
+  @override
+  void initState() {
+    super.initState();
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    _guided = widget.localOllama && !_localModelSupported;
+    WidgetsBinding.instance.addObserver(this);
+    SafeBoot.instance.safeMode.addListener(_boundary);
+    SafeBoot.instance.restartRequired.addListener(_boundary);
+    LocalProfileService.instance.addListener(_boundary);
+    CompanionPrivacy.active.addListener(_boundary);
+    teachNeuraRouteObserver.addListener(_topChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
+  }
+
+  void _topChanged(Route<dynamic> top) {
+    if (_choosingSetup && top is PopupRoute && _rehearsal == null) return;
+    if (_route != null && !identical(_route, top)) _clearPrivatePractice();
+  }
+
+  void _boundary() {
+    if (!_allowed) {
+      _clearPrivatePractice();
+    } else if (mounted) {
+      setState(() {});
+    }
+  }
+
+  void _clearPrivatePractice() {
+    _epoch++;
+    _cancel?.cancel();
+    _lines.clear();
+    _who.clear();
+    _goal.clear();
+    _message.clear();
+    _rehearsal = null;
+    _feedback = null;
+    _busy = false;
+    _stopped = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (!_foreground) _clearPrivatePractice();
+    if (mounted) setState(() {});
+  }
+
+  void _stop() {
+    _epoch++;
+    _cancel?.cancel();
+    setState(() {
+      _busy = false;
+      _stopped = true;
+    });
+  }
 
   NeuraAiService get _ai => widget.aiService ?? NeuraAiService.instance;
 
   @override
   void dispose() {
+    _epoch++;
+    _cancel?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    SafeBoot.instance.safeMode.removeListener(_boundary);
+    SafeBoot.instance.restartRequired.removeListener(_boundary);
+    LocalProfileService.instance.removeListener(_boundary);
+    CompanionPrivacy.active.removeListener(_boundary);
+    teachNeuraRouteObserver.removeListener(_topChanged);
     _who.dispose();
     _goal.dispose();
     _message.dispose();
@@ -48,9 +159,12 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen> {
     super.dispose();
   }
 
+  int _turnSerial = 0;
+
   int get _userTurns => _lines.where((line) => line.fromUser).length;
 
   void _start() {
+    if (!_allowed) return;
     try {
       setState(() {
         _rehearsal = NeuraRehearsal(
@@ -69,17 +183,38 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen> {
     String system,
     List<Map<String, String>> messages,
   ) async {
+    if (!_allowed) return null;
+    if (_guided) {
+      if (CrisisTextScan.of(messages.last['content'] ?? '').crisis) {
+        return const NeuraRehearsalTurn(
+            'Let’s pause the practice. You can open guided support from chat if that would help.',
+            blocked: true);
+      }
+      if (system.startsWith('You are Neura')) {
+        return const NeuraRehearsalTurn(
+            'Use these self-review questions: Did I say what I need clearly? Did I make room for a question? What one sentence would I change before the real conversation?');
+      }
+      const prompts = [
+        'What would you like the other person to understand?',
+        'What might they ask you next? Practise answering that question.',
+        'Try stating one concrete next step you could agree on.'
+      ];
+      return NeuraRehearsalTurn(prompts[(_userTurns - 1) % prompts.length]);
+    }
+    final cancel = NeuraGenerationCancel('practice-${++_turnSerial}');
+    _cancel = cancel;
     try {
       return await _ai.rehearsalTurn(
         system: system,
         messages: messages,
         localOllama: widget.localOllama,
+        cancellation: cancel,
         requestCloudApproval: (preview) => mounted
             ? showNeuraCloudRequestPreview(context, preview)
             : Future.value(false),
       );
     } catch (error) {
-      if (mounted) {
+      if (_allowed && !cancel.isCancelled) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(widget.localOllama
               ? 'Offline practice is unavailable. Check that Ollama is open.'
@@ -93,7 +228,10 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen> {
   Future<void> _say() async {
     final rehearsal = _rehearsal;
     final text = _message.text.trim();
-    if (rehearsal == null || text.isEmpty || _busy || _stopped) return;
+    if (!_allowed || rehearsal == null || text.isEmpty || _busy || _stopped) {
+      return;
+    }
+    final epoch = _epoch;
     setState(() {
       _lines.add(NeuraRehearsalLine(fromUser: true, text: text));
       _message.clear();
@@ -108,7 +246,7 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen> {
       rehearsal.characterPrompt,
       rehearsal.characterMessages(_lines),
     );
-    if (!mounted) return;
+    if (!_allowed || epoch != _epoch) return;
     setState(() {
       _busy = false;
       if (turn == null) return;
@@ -120,7 +258,8 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen> {
 
   Future<void> _finish() async {
     final rehearsal = _rehearsal;
-    if (rehearsal == null || _busy || _userTurns == 0) return;
+    if (!_allowed || rehearsal == null || _busy || _userTurns == 0) return;
+    final epoch = _epoch;
     setState(() => _busy = true);
     final turn = await _turn(
       'You are Neura, a warm and encouraging companion.',
@@ -128,7 +267,7 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen> {
         {'role': 'user', 'content': rehearsal.feedbackPrompt(_lines)},
       ],
     );
-    if (!mounted) return;
+    if (!_allowed || epoch != _epoch) return;
     setState(() {
       _busy = false;
       if (turn != null) {
@@ -140,6 +279,8 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen> {
   }
 
   void _restart() => setState(() {
+        _epoch++;
+        _cancel?.cancel();
         _lines.clear();
         _feedback = null;
         _stopped = false;
@@ -162,8 +303,50 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen> {
     final rehearsal = _rehearsal;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Rehearse a hard talk'),
+        title: const Text('Practice Room'),
         actions: [
+          if (rehearsal == null)
+            PopupMenuButton<String>(
+                tooltip: 'Practice scenario',
+                icon: const Icon(Icons.assignment_ind_outlined),
+                onOpened: () => _choosingSetup = true,
+                onCanceled: () => _choosingSetup = false,
+                onSelected: (name) {
+                  _choosingSetup = false;
+                  final scenario = _scenarios[name]!;
+                  setState(() {
+                    _who.text = scenario.$1;
+                    _goal.text = scenario.$2;
+                  });
+                },
+                itemBuilder: (_) => [
+                      for (final name in _scenarios.keys)
+                        PopupMenuItem(value: name, child: Text(name))
+                    ]),
+          if (rehearsal == null && widget.localOllama)
+            PopupMenuButton<bool>(
+                tooltip: 'Practice engine',
+                icon: const Icon(Icons.offline_bolt_outlined),
+                onOpened: () => _choosingSetup = true,
+                onCanceled: () => _choosingSetup = false,
+                onSelected: (guided) {
+                  _choosingSetup = false;
+                  setState(() => _guided = guided);
+                },
+                itemBuilder: (_) => [
+                      const PopupMenuItem(
+                          value: true,
+                          child: Text('Guided prompts — no model')),
+                      PopupMenuItem(
+                          value: false,
+                          enabled: _localModelSupported,
+                          child: const Text('Installed local model')),
+                    ]),
+          if (_busy || (rehearsal != null && !_stopped))
+            IconButton(
+                tooltip: 'Stop practice immediately',
+                onPressed: _stop,
+                icon: const Icon(Icons.stop_circle_outlined)),
           if (rehearsal != null)
             TextButton(
               onPressed: _busy || _userTurns == 0 || _feedback != null
@@ -174,7 +357,13 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen> {
         ],
       ),
       body: SafeArea(
-        child: rehearsal == null ? _setup(context) : _practice(rehearsal),
+        child: !_allowed
+            ? const Center(
+                child: Text(
+                    'Practice is paused. Return outside Safe Mode and profile sessions.'))
+            : rehearsal == null
+                ? KeyedSubtree(key: ValueKey(_epoch), child: _setup(context))
+                : _practice(rehearsal),
       ),
     );
   }
@@ -226,9 +415,11 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            widget.localOllama
-                ? 'Runs on this computer with Ollama.'
-                : 'Uses your cloud provider; each request asks first.',
+            _guided
+                ? 'Guided prompts — no model. Practise with questions and self-review on this device.'
+                : widget.localOllama
+                    ? 'Runs on this computer with Ollama.'
+                    : 'Uses your cloud provider; each request asks first.',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 16),
@@ -277,7 +468,11 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          line.fromUser ? 'You' : rehearsal.who,
+                          line.fromUser
+                              ? 'You'
+                              : _guided
+                                  ? 'Practice prompt'
+                                  : rehearsal.who,
                           style: theme.textTheme.labelSmall,
                         ),
                         const SizedBox(height: 2),
@@ -295,7 +490,8 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('From Neura', style: theme.textTheme.titleSmall),
+                        Text(_guided ? 'Self-review prompts' : 'From Neura',
+                            style: theme.textTheme.titleSmall),
                         const SizedBox(height: 8),
                         SelectableText(_feedback!),
                       ],

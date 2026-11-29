@@ -1,4 +1,5 @@
 import '../teaching/teach_neura_screen.dart';
+import '../companion_tools/companion_privacy_shell.dart';
 import 'package:flutter/material.dart';
 import '../profiles/local_profile_gate.dart';
 import '../profiles/local_profile_service.dart';
@@ -77,7 +78,8 @@ class _OwnerApp extends StatelessWidget {
               MediaQuery.of(context),
               prefs,
             );
-            return NeuraShellRoot(
+            return CompanionPrivacyShell(
+                child: NeuraShellRoot(
               child: MediaQuery(
                 data: mediaQuery,
                 child: ListenableBuilder(
@@ -87,7 +89,7 @@ class _OwnerApp extends StatelessWidget {
                           child: child ?? const SizedBox.shrink(),
                         ))),
               ),
-            );
+            ));
           },
           // NeuraBootScreen owns startup sequencing and fades into EnhancedNavigation.
           home: NeuraBootScreen(hasOwnerPassword: hasPassword),
