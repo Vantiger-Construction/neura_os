@@ -596,6 +596,51 @@ class _CompanionToolsScreenState extends State<CompanionToolsScreen>
         unknowns: _unknowns.text));
   }
 
+  Widget _ratingMenu(CompanionDecision decision, int option, int criterion) {
+    final epoch = _epoch;
+    void choose(int? value) {
+      if (!_allowed ||
+          _working ||
+          _service.busy ||
+          epoch != _epoch ||
+          !identical(_decision, decision)) {
+        return;
+      }
+      _rate(option, criterion, value);
+    }
+
+    return Semantics(
+        label:
+            '${decision.options[option]}, ${decision.criteria[criterion].label}',
+        child: MenuAnchor(
+            consumeOutsideTap: true,
+            builder: (context, controller, child) => OutlinedButton(
+                onPressed: !_allowed || _working || _service.busy
+                    ? null
+                    : () {
+                        if (controller.isOpen) {
+                          controller.close();
+                        } else {
+                          controller.open();
+                        }
+                      },
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text(decision.ratings[option][criterion] == null
+                      ? ct('Unknown')
+                      : ct('{p0} / 5',
+                          {'p0': decision.ratings[option][criterion]})),
+                  const Icon(Icons.arrow_drop_down, size: 18),
+                ])),
+            menuChildren: [
+              MenuItemButton(
+                  onPressed: () => choose(null), child: Text(ct('Unknown'))),
+              for (var n = 0; n <= 5; n++)
+                MenuItemButton(
+                    onPressed: () => choose(n),
+                    child: Text(ct('{p0} / 5', {'p0': n}))),
+            ]));
+  }
+
   List<Widget> _decisions() => [
         Text(ct(
             "Your ratings drive this comparison. Higher means a better fit. Unknown ratings stay unknown; scores are not predictions.")),
@@ -641,18 +686,7 @@ class _CompanionToolsScreenState extends State<CompanionToolsScreen>
                       for (var c = 0; c < d.criteria.length; c++)
                         Row(children: [
                           Expanded(child: Text(d.criteria[c].label)),
-                          DropdownButton<int>(
-                              value: d.ratings[o][c] ?? -1,
-                              items: [
-                                DropdownMenuItem(
-                                    value: -1, child: Text(ct("Unknown"))),
-                                for (var n = 0; n <= 5; n++)
-                                  DropdownMenuItem(
-                                      value: n,
-                                      child: Text(ct("{p0} / 5", {"p0": n})))
-                              ],
-                              onChanged: (n) =>
-                                  _rate(o, c, n == -1 ? null : n)),
+                          _ratingMenu(d, o, c),
                         ]),
                       Text(d.score(o) == null
                           ? ct("Fill every rating to compare fairly.")

@@ -96,23 +96,34 @@ String ct(String english, [Map<String, Object?> arguments = const {}]) {
 class CompanionLanguagePicker extends StatelessWidget {
   const CompanionLanguagePicker({super.key});
   @override
-  Widget build(BuildContext context) => PopupMenuButton<NeuraLanguage>(
-      tooltip: ct('Tool language'),
-      icon: const Icon(Icons.translate),
-      initialValue: CompanionLocale.language,
-      onSelected: (language) async {
-        try {
-          await CompanionLocale.select(language);
-        } catch (_) {
-          if (context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(ct('Language save unconfirmed.'))));
-          }
-        }
-      },
-      itemBuilder: (_) => [
+  Widget build(BuildContext context) => MenuAnchor(
+          // An owned overlay leaves the private editor's route current. Foreign
+          // routes and safety transitions still revoke and clear its drafts.
+          consumeOutsideTap: true,
+          builder: (context, controller, child) => IconButton(
+              tooltip: ct('Tool language'),
+              icon: const Icon(Icons.translate),
+              onPressed: () {
+                if (controller.isOpen) {
+                  controller.close();
+                } else {
+                  controller.open();
+                }
+              }),
+          menuChildren: [
             for (final language in NeuraLanguage.values)
-              PopupMenuItem(value: language, child: Text(language.nativeName))
+              MenuItemButton(
+                  onPressed: () async {
+                    try {
+                      await CompanionLocale.select(language);
+                    } catch (_) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                            content: Text(ct('Language save unconfirmed.'))));
+                      }
+                    }
+                  },
+                  child: Text(language.nativeName))
           ]);
 }
 

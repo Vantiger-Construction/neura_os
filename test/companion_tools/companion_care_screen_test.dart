@@ -97,6 +97,26 @@ void main() {
         isEmpty);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets('changing tool language keeps an unsaved chapter',
+      (tester) async {
+    final service = CompanionToolsService(
+        store: _Store(), requirePreferences: false, profileMode: () => false);
+    addTearDown(service.dispose);
+    await tester.pumpWidget(app(CompanionCareScreen(service: service)));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(field('Chapter title'));
+    await tester.enterText(field('Chapter title'), 'Fictional private chapter');
+    await tester.tap(find.byTooltip('Tool language'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Español'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(field(ct('Chapter title')));
+    expect(
+        tester.widget<TextField>(field(ct('Chapter title'))).controller!.text,
+        'Fictional private chapter');
+    expect(CompanionLocale.language, NeuraLanguage.es);
+    await tester.pumpWidget(const SizedBox());
+  });
   for (final language in NeuraLanguage.values) {
     testWidgets(
         'care controls render in ${language.code} on a narrow enlarged-text screen',
