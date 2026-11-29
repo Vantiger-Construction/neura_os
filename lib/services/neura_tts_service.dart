@@ -1,3 +1,4 @@
+import '../companion_tools/companion_privacy.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -73,6 +74,7 @@ class NeuraTtsService with WidgetsBindingObserver {
       : _nativeCommandTimeout = const Duration(seconds: 10),
         _speechTimeout = const Duration(minutes: 2) {
     SafeBoot.instance.safeMode.addListener(_onSafeModeChanged);
+    CompanionPrivacy.active.addListener(_onSafeModeChanged);
   }
 
   @visibleForTesting
@@ -84,6 +86,7 @@ class NeuraTtsService with WidgetsBindingObserver {
         _nativeCommandTimeout = nativeCommandTimeout,
         _speechTimeout = speechTimeout {
     SafeBoot.instance.safeMode.addListener(_onSafeModeChanged);
+    CompanionPrivacy.active.addListener(_onSafeModeChanged);
   }
 
   static final NeuraTtsService instance = NeuraTtsService._();
@@ -137,7 +140,10 @@ class NeuraTtsService with WidgetsBindingObserver {
   NeuraReplySpeechMode _replySpeechMode = NeuraReplySpeechMode.off;
 
   bool get playbackAllowed =>
-      !_disposed && _foreground && !SafeBoot.instance.safeMode.value;
+      !_disposed &&
+      _foreground &&
+      !SafeBoot.instance.safeMode.value &&
+      !CompanionPrivacy.active.value;
 
   void _observeLifecycle() {
     if (_observingLifecycle) return;
@@ -916,6 +922,7 @@ class NeuraTtsService with WidgetsBindingObserver {
     _disposed = true;
     if (_observingLifecycle) WidgetsBinding.instance.removeObserver(this);
     SafeBoot.instance.safeMode.removeListener(_onSafeModeChanged);
+    CompanionPrivacy.active.removeListener(_onSafeModeChanged);
     return _disposal = stop();
   }
 

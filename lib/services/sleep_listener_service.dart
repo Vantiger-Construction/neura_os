@@ -1,3 +1,4 @@
+import '../companion_tools/companion_privacy.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -15,6 +16,7 @@ class SleepListenerService with WidgetsBindingObserver {
     _liveInstances.add(this);
     WidgetsBinding.instance.addObserver(this);
     SafeBoot.instance.safeMode.addListener(_onSafetyChanged);
+    CompanionPrivacy.active.addListener(_onSafetyChanged);
     SafeBoot.instance.restartRequired.addListener(_onSafetyChanged);
     NeuraErrorPipeline.instance.fatalError.addListener(_onSafetyChanged);
   }
@@ -45,6 +47,7 @@ class SleepListenerService with WidgetsBindingObserver {
       !_suspendedForDataWipe &&
       !LocalProfileService.instance.enabled &&
       !SafeBoot.instance.safeMode.value &&
+      !CompanionPrivacy.active.value &&
       !SafeBoot.instance.restartRequired.value &&
       NeuraErrorPipeline.instance.fatalError.value == null &&
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
@@ -253,6 +256,7 @@ class SleepListenerService with WidgetsBindingObserver {
       _disposed = true;
       WidgetsBinding.instance.removeObserver(this);
       SafeBoot.instance.safeMode.removeListener(_onSafetyChanged);
+      CompanionPrivacy.active.removeListener(_onSafetyChanged);
       SafeBoot.instance.restartRequired.removeListener(_onSafetyChanged);
       NeuraErrorPipeline.instance.fatalError.removeListener(_onSafetyChanged);
     }

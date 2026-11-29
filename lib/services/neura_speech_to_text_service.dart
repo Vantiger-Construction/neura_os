@@ -1,3 +1,4 @@
+import '../companion_tools/companion_privacy.dart';
 import 'dart:async';
 import '../profiles/local_profile_service.dart';
 
@@ -63,11 +64,13 @@ class NeuraSpeechToTextService implements NeuraSpeechInput {
   bool get isListening => _listening;
   bool get listeningAllowed =>
       !SafeBoot.instance.safeMode.value &&
+      !CompanionPrivacy.active.value &&
       !LocalProfileService.instance.enabled;
 
   NeuraSpeechToTextService._() {
     _channel.setMethodCallHandler(_handleNativeCall);
     SafeBoot.instance.safeMode.addListener(_onSafeModeChanged);
+    CompanionPrivacy.active.addListener(_onSafeModeChanged);
   }
 
   Future<void> _handleNativeCall(MethodCall call) async {

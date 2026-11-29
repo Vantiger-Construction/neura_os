@@ -1,4 +1,8 @@
+import '../../companion_tools/companion_tools_models.dart';
 import '../../day_companion/day_companion_screen.dart';
+import '../../companion_tools/companion_tools_screen.dart';
+import '../../companion_tools/companion_tools_service.dart';
+import '../../companion_tools/companion_privacy.dart';
 import '../../teaching/teach_neura_screen.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -105,6 +109,7 @@ class NeuraChatScreen extends StatefulWidget {
     this.startWithVoice = false,
     this.listenNow = false,
     this.speechInput,
+    this.initialDraft,
   });
 
   /// Requires the saved startup-voice opt-in; never uses online OS dictation.
@@ -116,6 +121,9 @@ class NeuraChatScreen extends StatefulWidget {
   /// restart and the usual foreground checks still apply.
   final bool listenNow;
   final NeuraSpeechInput? speechInput;
+
+  /// A reviewed bookmark or correction. Never sent or spoken automatically.
+  final String? initialDraft;
 
   /// Optional test seam. The screen owns and disposes the supplied session.
   final LocalConversationSession? localSession;
@@ -208,6 +216,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   /// Lets [_send] tell the model the message was spoken, and lets the person
   /// teach Neura a word she keeps mishearing when they fix it before sending.
   String? _heardText;
+  String? _lastSpokenForRepair;
 
   // "Talk freely" mode: once started via the mic, Neura automatically starts
   // listening again after each spoken reply, so the conversation keeps going
@@ -297,6 +306,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   @override
   void initState() {
     super.initState();
+    if (widget.initialDraft != null) _controller.text = widget.initialDraft!;
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
@@ -371,6 +381,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _localSession = widget.localSession ?? LocalConversationSession();
     _localSession.addListener(_onLocalChanged);
     SafeBoot.instance.safeMode.addListener(_stopForSafeMode);
+    CompanionPrivacy.active.addListener(_stopForSafeMode);
     SafeBoot.instance.restartRequired.addListener(_stopForSafeMode);
     unawaited(_initAgent());
     WakeWordListenerService.instance.pause();
@@ -611,11 +622,13 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   }
 
   void _stopForSafeMode() {
-    if (!SafeBoot.instance.safeMode.value &&
+    if (!CompanionPrivacy.active.value &&
+        !SafeBoot.instance.safeMode.value &&
         !SafeBoot.instance.restartRequired.value) {
       return;
     }
     _clearThread();
+    _notes.pause();
     _memoryPermission?.revoke();
     _memoryPermission = null;
     _includeMemory = false;
@@ -736,6 +749,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _continuousMode = false;
     WidgetsBinding.instance.removeObserver(this);
     SafeBoot.instance.safeMode.removeListener(_stopForSafeMode);
+    CompanionPrivacy.active.removeListener(_stopForSafeMode);
     SafeBoot.instance.restartRequired.removeListener(_stopForSafeMode);
     _voiceStatusSub?.cancel();
     if (widget.startWithVoice) {
@@ -778,6 +792,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   }
 
   void _clearThread() {
+    _lastSpokenForRepair = null;
     _threadEpoch++;
     _thread.clear();
     for (final editor in _threadEditors) {
@@ -1188,6 +1203,36 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
 
   /// Offers to remember a word the person corrected in a transcript. Nothing
   /// is stored unless they tap Remember; the entry stays on this device.
+  Future<void> _repairLastSpoken() async {
+    final text = _lastSpokenForRepair;
+    if (text == null ||
+        CompanionPrivacy.active.value ||
+        !_foreground ||
+        !_routeVisible ||
+        SafeBoot.instance.safeMode.value) {
+      _showVoiceNotice('There is no recent spoken sentence to correct.');
+      return;
+    }
+    await _endConversation();
+    if (!mounted ||
+        !_foreground ||
+        !_routeVisible ||
+        CompanionPrivacy.active.value ||
+        SafeBoot.instance.safeMode.value) {
+      return;
+    }
+    setState(() {
+      final lastUser =
+          _lines.lastIndexWhere((line) => line.isUser && line.text == text);
+      if (lastUser >= 1) _lines.removeRange(lastUser, _lines.length);
+      _heardText = text;
+      _controller.text = text;
+      _controller.selection = TextSelection.collapsed(offset: text.length);
+    });
+    _showVoiceNotice(
+        'Edit the sentence, then send when it says what you meant. No action will be repeated.');
+  }
+
   void _offerSpokenCorrection(NeuraSpokenCorrection correction) {
     if (!mounted ||
         SafeBoot.instance.safeMode.value ||
@@ -1593,14 +1638,48 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   }
 
   Future<void> _send({String? imageBase64, String? imageMediaType}) async {
-    if (!_foreground || !_routeVisible || SafeBoot.instance.safeMode.value) {
+    if (CompanionPrivacy.active.value ||
+        !_foreground ||
+        !_routeVisible ||
+        SafeBoot.instance.safeMode.value) {
       return;
     }
     final text = _controller.text.trim();
     final hasImage = imageBase64 != null;
     if (text.isEmpty && !hasImage) return;
+    final repairRequest = text
+        .toLowerCase()
+        .replaceAll('’', "'")
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .replaceFirst(RegExp(r'^(?:hey )?neura[, ]+'), '')
+        .replaceFirst(RegExp(r'[.!?]+$'), '');
+    if (RegExp(r'^(?:hey )?neura[, ]+', caseSensitive: false).hasMatch(text) &&
+        const {
+          "that's not what i meant",
+          'that is not what i meant',
+          'no es lo que quise decir',
+          'non è quello che intendevo',
+          'das habe ich nicht gemeint',
+          "ce n'est pas ce que je voulais dire",
+        }.contains(repairRequest)) {
+      await _repairLastSpoken();
+      return;
+    }
+    final teaching = hasImage ? null : CompanionRoutine.teachingRequest(text);
+    if (teaching != null) {
+      await _openCompanionTool(CompanionToolsScreen(
+          tool: CompanionTool.routines, routineProposal: teaching));
+      return;
+    }
+    final routine = CompanionToolsService.instance.matchRoutine(text);
+    if (routine != null) {
+      await _openCompanionTool(
+          CompanionToolsScreen(tool: CompanionTool.routines, routine: routine));
+      return;
+    }
     final heard = _heardText?.trim();
     _heardText = null;
+    _lastSpokenForRepair = heard != null && heard.isNotEmpty ? text : null;
     final heardLanguage = _heardLanguageCode;
     _heardLanguageCode = null;
     final spoken = heard != null && heard.isNotEmpty && heard == text;
@@ -3113,7 +3192,17 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
             tooltip: 'Chat options',
             icon: const Icon(Icons.more_vert),
             onSelected: (option) {
-              if (option == 'daily_plan') {
+              if (option == 'companion_upgrades') {
+                unawaited(_openCompanionTool(const CompanionToolsScreen()));
+              } else if (option == 'repair_spoken') {
+                unawaited(_repairLastSpoken());
+              } else if (option == 'save_bookmark') {
+                final lastUser =
+                    _lines.where((l) => l.isUser).lastOrNull?.text ?? '';
+                unawaited(_openCompanionTool(CompanionToolsScreen(
+                    tool: CompanionTool.bookmarks,
+                    draftProgress: lastUser.length <= 1000 ? lastUser : '')));
+              } else if (option == 'daily_plan') {
                 unawaited(_openDailyPlan());
               } else if (option == 'day_companion') {
                 unawaited(_openCompanionTool(const DayCompanionScreen()));
@@ -3203,6 +3292,12 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
                 value: 'diagnostics',
                 child: Text('AI diagnostics'),
               ),
+              const PopupMenuItem(
+                  value: 'companion_upgrades',
+                  child: Text('Companion Tools — routines and more')),
+              const PopupMenuItem(
+                  value: 'save_bookmark',
+                  child: Text('Save a conversation bookmark…')),
             ],
           ),
           if (_continuousMode)
@@ -3444,6 +3539,11 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
                 ? null
                 : (value) => _setMemoryForNextReply(value ?? false),
           ),
+          if (_lastSpokenForRepair != null)
+            TextButton.icon(
+                onPressed: _repairLastSpoken,
+                icon: const Icon(Icons.hearing),
+                label: const Text('That’s not what I meant')),
           SafeArea(
             top: false,
             child: Padding(
