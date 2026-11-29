@@ -1,3 +1,4 @@
+import '../../companion_tools/companion_locale.dart';
 import 'dart:async';
 import '../../companion_tools/companion_privacy.dart';
 import '../../profiles/local_profile_service.dart';
@@ -75,9 +76,14 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen>
       !SafeBoot.instance.restartRequired.value &&
       !LocalProfileService.instance.enabled;
 
+  void _localeChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
+    CompanionLocale.changes.addListener(_localeChanged);
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     _guided = widget.localOllama && !_localModelSupported;
@@ -156,6 +162,7 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen>
     _goal.dispose();
     _message.dispose();
     _scroll.dispose();
+    CompanionLocale.changes.removeListener(_localeChanged);
     super.dispose();
   }
 
@@ -174,8 +181,8 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen>
         );
       });
     } on ArgumentError catch (error) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('${error.message}')));
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(ct("{p0}", {"p0": error.message}))));
     }
   }
 
@@ -186,26 +193,26 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen>
     if (!_allowed) return null;
     if (_guided) {
       if (CrisisTextScan.of(messages.last['content'] ?? '').crisis) {
-        return const NeuraRehearsalTurn(
-            'Let’s pause the practice. You can open guided support from chat if that would help.',
+        return NeuraRehearsalTurn(
+            ct('Let’s pause the practice. You can open guided support from chat if that would help.'),
             blocked: true);
       }
       if (system.startsWith('You are Neura')) {
-        return const NeuraRehearsalTurn(
-            'Use these self-review questions: Did I say what I need clearly? Did I make room for a question? What one sentence would I change before the real conversation?');
+        return NeuraRehearsalTurn(ct(
+            'Use these self-review questions: Did I say what I need clearly? Did I make room for a question? What one sentence would I change before the real conversation?'));
       }
       const prompts = [
         'What would you like the other person to understand?',
         'What might they ask you next? Practise answering that question.',
         'Try stating one concrete next step you could agree on.'
       ];
-      return NeuraRehearsalTurn(prompts[(_userTurns - 1) % prompts.length]);
+      return NeuraRehearsalTurn(ct(prompts[(_userTurns - 1) % prompts.length]));
     }
     final cancel = NeuraGenerationCancel('practice-${++_turnSerial}');
     _cancel = cancel;
     try {
       return await _ai.rehearsalTurn(
-        system: system,
+        system: '$system\nReply in ${CompanionLocale.language.englishName}.',
         messages: messages,
         localOllama: widget.localOllama,
         cancellation: cancel,
@@ -217,8 +224,9 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen>
       if (_allowed && !cancel.isCancelled) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(widget.localOllama
-              ? 'Offline practice is unavailable. Check that Ollama is open.'
-              : 'Practice reply unavailable: $error'),
+              ? ct(
+                  "Offline practice is unavailable. Check that Ollama is open.")
+              : ct("Practice reply unavailable: {p0}", {"p0": error})),
         ));
       }
       return null;
@@ -303,11 +311,12 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen>
     final rehearsal = _rehearsal;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Practice Room'),
+        title: Text(ct("Practice Room")),
         actions: [
+          const CompanionLanguagePicker(),
           if (rehearsal == null)
             PopupMenuButton<String>(
-                tooltip: 'Practice scenario',
+                tooltip: ct("Practice scenario"),
                 icon: const Icon(Icons.assignment_ind_outlined),
                 onOpened: () => _choosingSetup = true,
                 onCanceled: () => _choosingSetup = false,
@@ -315,17 +324,17 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen>
                   _choosingSetup = false;
                   final scenario = _scenarios[name]!;
                   setState(() {
-                    _who.text = scenario.$1;
-                    _goal.text = scenario.$2;
+                    _who.text = ct(scenario.$1);
+                    _goal.text = ct(scenario.$2);
                   });
                 },
                 itemBuilder: (_) => [
                       for (final name in _scenarios.keys)
-                        PopupMenuItem(value: name, child: Text(name))
+                        PopupMenuItem(value: name, child: Text(ct(name)))
                     ]),
           if (rehearsal == null && widget.localOllama)
             PopupMenuButton<bool>(
-                tooltip: 'Practice engine',
+                tooltip: ct("Practice engine"),
                 icon: const Icon(Icons.offline_bolt_outlined),
                 onOpened: () => _choosingSetup = true,
                 onCanceled: () => _choosingSetup = false,
@@ -334,17 +343,17 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen>
                   setState(() => _guided = guided);
                 },
                 itemBuilder: (_) => [
-                      const PopupMenuItem(
+                      PopupMenuItem(
                           value: true,
-                          child: Text('Guided prompts — no model')),
+                          child: Text(ct("Guided prompts — no model"))),
                       PopupMenuItem(
                           value: false,
                           enabled: _localModelSupported,
-                          child: const Text('Installed local model')),
+                          child: Text(ct("Installed local model"))),
                     ]),
           if (_busy || (rehearsal != null && !_stopped))
             IconButton(
-                tooltip: 'Stop practice immediately',
+                tooltip: ct("Stop practice immediately"),
                 onPressed: _stop,
                 icon: const Icon(Icons.stop_circle_outlined)),
           if (rehearsal != null)
@@ -352,15 +361,15 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen>
               onPressed: _busy || _userTurns == 0 || _feedback != null
                   ? null
                   : _finish,
-              child: const Text('How did I do?'),
+              child: Text(ct("How did I do?")),
             ),
         ],
       ),
       body: SafeArea(
         child: !_allowed
-            ? const Center(
-                child: Text(
-                    'Practice is paused. Return outside Safe Mode and profile sessions.'))
+            ? Center(
+                child: Text(ct(
+                    "Practice is paused. Return outside Safe Mode and profile sessions.")))
             : rehearsal == null
                 ? KeyedSubtree(key: ValueKey(_epoch), child: _setup(context))
                 : _practice(rehearsal),
@@ -372,8 +381,7 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen>
         padding: const EdgeInsets.all(16),
         children: [
           Text(
-            "Practise what you want to say. I'll play the other person, then "
-            'tell you what went well. Nothing here is saved.',
+            ct("Practise what you want to say. I'll play the other person, then tell you what went well. Nothing here is saved."),
             style: Theme.of(context).textTheme.bodyLarge,
           ),
           const SizedBox(height: 16),
@@ -381,9 +389,9 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen>
             key: const Key('rehearsal-who'),
             controller: _who,
             maxLength: NeuraRehearsal.maxWhoLength,
-            decoration: const InputDecoration(
-              labelText: 'Who is the talk with?',
-              hintText: 'My manager, my brother, my landlord…',
+            decoration: InputDecoration(
+              labelText: ct("Who is the talk with?"),
+              hintText: ct("My manager, my brother, my landlord…"),
               border: OutlineInputBorder(),
             ),
           ),
@@ -394,20 +402,20 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen>
             maxLength: NeuraRehearsal.maxGoalLength,
             minLines: 2,
             maxLines: 4,
-            decoration: const InputDecoration(
-              labelText: 'What do you want to say or ask?',
-              hintText: 'I need to ask for a day off for my mental health.',
+            decoration: InputDecoration(
+              labelText: ct("What do you want to say or ask?"),
+              hintText: ct("I need to ask for a day off for my mental health."),
               border: OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: 8),
-          Text('How might they react?',
+          Text(ct("How might they react?"),
               style: Theme.of(context).textTheme.titleSmall),
           const SizedBox(height: 8),
           SegmentedButton<NeuraRehearsalReaction>(
             segments: [
               for (final reaction in NeuraRehearsalReaction.values)
-                ButtonSegment(value: reaction, label: Text(reaction.label)),
+                ButtonSegment(value: reaction, label: Text(ct(reaction.label))),
             ],
             selected: {_reaction},
             onSelectionChanged: (value) =>
@@ -416,10 +424,11 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen>
           const SizedBox(height: 8),
           Text(
             _guided
-                ? 'Guided prompts — no model. Practise with questions and self-review on this device.'
+                ? ct(
+                    "Guided prompts — no model. Practise with questions and self-review on this device.")
                 : widget.localOllama
-                    ? 'Runs on this computer with Ollama.'
-                    : 'Uses your cloud provider; each request asks first.',
+                    ? ct("Runs on this computer with Ollama.")
+                    : ct("Uses your cloud provider; each request asks first."),
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 16),
@@ -427,7 +436,7 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen>
             key: const Key('rehearsal-start'),
             onPressed: _start,
             icon: const Icon(Icons.record_voice_over_outlined),
-            label: const Text('Start practising'),
+            label: Text(ct("Start practising")),
           ),
         ],
       );
@@ -440,7 +449,8 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen>
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
           child: Text(
-            'Practising with ${rehearsal.who}. Start whenever you are ready.',
+            ct("Practising with {p0}. Start whenever you are ready.",
+                {"p0": rehearsal.who}),
             style: theme.textTheme.bodySmall,
           ),
         ),
@@ -469,9 +479,9 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen>
                       children: [
                         Text(
                           line.fromUser
-                              ? 'You'
+                              ? ct("You")
                               : _guided
-                                  ? 'Practice prompt'
+                                  ? ct("Practice prompt")
                                   : rehearsal.who,
                           style: theme.textTheme.labelSmall,
                         ),
@@ -490,7 +500,10 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(_guided ? 'Self-review prompts' : 'From Neura',
+                        Text(
+                            _guided
+                                ? ct("Self-review prompts")
+                                : ct("From Neura"),
                             style: theme.textTheme.titleSmall),
                         const SizedBox(height: 8),
                         SelectableText(_feedback!),
@@ -504,11 +517,11 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen>
                   child: Wrap(spacing: 8, children: [
                     OutlinedButton(
                       onPressed: _busy ? null : _restart,
-                      child: const Text('Practise again'),
+                      child: Text(ct("Practise again")),
                     ),
                     OutlinedButton(
                       onPressed: () => setState(() => _rehearsal = null),
-                      child: const Text('Change the setup'),
+                      child: Text(ct("Change the setup")),
                     ),
                   ]),
                 ),
@@ -521,8 +534,7 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen>
             child: atLimit
                 ? FilledButton(
                     onPressed: _busy ? null : _finish,
-                    child:
-                        const Text('That was a good practice. How did I do?'),
+                    child: Text(ct("That was a good practice. How did I do?")),
                   )
                 : Row(children: [
                     Expanded(
@@ -532,7 +544,8 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen>
                         enabled: !_busy,
                         onSubmitted: (_) => _say(),
                         decoration: InputDecoration(
-                          hintText: 'Say it to ${rehearsal.who}…',
+                          hintText:
+                              ct("Say it to {p0}…", {"p0": rehearsal.who}),
                           border: const OutlineInputBorder(),
                         ),
                       ),
@@ -540,7 +553,7 @@ class _NeuraRehearsalScreenState extends State<NeuraRehearsalScreen>
                     IconButton(
                       onPressed: _busy ? null : _say,
                       icon: const Icon(Icons.send),
-                      tooltip: 'Send',
+                      tooltip: ct("Send"),
                     ),
                   ]),
           ),

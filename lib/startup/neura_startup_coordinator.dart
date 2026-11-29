@@ -1,3 +1,4 @@
+import '../companion_tools/companion_followup_notifications.dart';
 import 'dart:async';
 import '../profiles/local_profile_service.dart';
 
@@ -281,6 +282,8 @@ class NeuraStartupCoordinator {
         'NotificationsPrefs',
       ),
     ]);
+    await _safe(CompanionFollowupNotifications.instance.startupSafetyCleanup,
+        'FollowupSafetyCleanup');
     if (SafeBoot.instance.safeMode.value) {
       ModuleHealthMonitor.instance.skipped(
         'NotificationsService',
