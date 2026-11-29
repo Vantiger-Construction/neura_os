@@ -19,6 +19,7 @@ import '../../services/neura_voice_tone.dart';
 import '../../services/neura_turn_patience.dart';
 import '../../services/neura_future_notes.dart';
 import '../../services/neura_language.dart';
+import '../../services/neura_language_prefs.dart';
 import '../../services/neura_note_command.dart';
 import '../../services/neura_quick_notes.dart';
 import '../../screens/neura_notes_screen.dart';
@@ -66,6 +67,7 @@ import '../../services/neura_ollama_chat.dart';
 import '../../services/neura_offline_budget.dart';
 import '../../services/neura_companion_presence.dart';
 import '../../widgets/neura_offline_controls.dart';
+import '../../widgets/neura_voice_commands_sheet.dart';
 import '../../widgets/neura_activity_badge.dart';
 import '../../planning/neura_daily_plan_screen.dart';
 import '../../services/neura_reply_batch.dart';
@@ -246,8 +248,15 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _heard = _withHeard(phrase);
     _patienceTimer?.cancel();
     // Commands ("stop", "scroll up") act at once.
-    if (NeuraVoiceCommand.parse(_heard) != null) {
-      unawaited(_stopListeningAndSend());
+    final command = NeuraVoiceCommand.match(_heard);
+    if (command != null) {
+      if (command.command.isImmediateStop) {
+        // Revoke the reply/session before native capture shutdown can wait.
+        unawaited(
+            _handleVoiceCommand(command.command, language: command.language));
+      } else {
+        unawaited(_stopListeningAndSend());
+      }
       return;
     }
     final read = const EmotionAnalysisService().read(_heard);
@@ -940,9 +949,9 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
           .apply(_heard.isNotEmpty ? _heard : last);
       _clearPatience();
       if (!_voiceSessionActive(session)) return;
-      final command = NeuraVoiceCommand.parse(text);
+      final command = NeuraVoiceCommand.match(text);
       if (command != null) {
-        await _handleVoiceCommand(command);
+        await _handleVoiceCommand(command.command, language: command.language);
         return;
       }
       // "Neura, take a note ..." in any of her languages. Crisis language is
@@ -1219,13 +1228,17 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
       );
   }
 
-  Future<void> _handleVoiceCommand(NeuraVoiceCommand command) async {
+  Future<void> _handleVoiceCommand(NeuraVoiceCommand command,
+      {NeuraLanguage? language}) async {
     // Stop capture and invalidate late native callbacks before acting. A
     // command is never appended to model history or persistent memory.
     final session = _voiceSession;
     await _endConversation(revokePendingMemory: false);
     if (!mounted ||
+        !_foreground ||
+        !_routeVisible ||
         SafeBoot.instance.safeMode.value ||
+        SafeBoot.instance.restartRequired.value ||
         _voiceSession != session + 1 ||
         !(ModalRoute.of(context)?.isCurrent ?? true)) {
       return;
@@ -1252,7 +1265,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
 
     switch (command) {
       case NeuraVoiceCommand.help:
-        await _showVoiceCommands();
+        await _showVoiceCommands(language: language);
         return;
       case NeuraVoiceCommand.stopListening:
         _showVoiceNotice('Chat listening stopped.');
@@ -1426,85 +1439,19 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     }
   }
 
-  Future<void> _showVoiceCommands() async {
+  Future<void> _showVoiceCommands({NeuraLanguage? language}) async {
     await _endConversation();
     if (!mounted) return;
+    final initialLanguage = language ??
+        NeuraLanguagePrefs.instance.listeningLanguage ??
+        _conversationLanguage ??
+        NeuraLanguage.fromCode(
+            Localizations.localeOf(context).toLanguageTag()) ??
+        NeuraLanguage.en;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (context) => SafeArea(
-        child: FractionallySizedBox(
-          heightFactor: 0.75,
-          child: ListView(
-            padding: const EdgeInsets.all(20),
-            children: [
-              Text(
-                'Voice commands',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'Tap the chat mic, then say “Neura” followed by a command. '
-                'These controls run on this device. Tap the mic again after '
-                'a command. Ordinary speech remains a chat message.',
-              ),
-              const SizedBox(height: 12),
-              for (final group in NeuraVoiceCommandGroup.values) ...[
-                Padding(
-                  padding: const EdgeInsets.only(top: 16, bottom: 8),
-                  child: Text(
-                    group.label,
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-                for (final command in NeuraVoiceCommand.values.where(
-                  (command) => command.group == group,
-                ))
-                  ListTile(
-                    dense: true,
-                    title: Text('“Neura, ${command.phrase}”'),
-                    subtitle: Text(command.description),
-                  ),
-              ],
-              Padding(
-                padding: const EdgeInsets.only(top: 16, bottom: 8),
-                child: Text(
-                  'Notes',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-              const ListTile(
-                dense: true,
-                title: Text('“Neura, take a note …”'),
-                subtitle: Text(
-                  'Saves what follows as a note on this device. Also '
-                  '“toma nota”, “prendi nota”, “notiere”, “prends note”.',
-                ),
-              ),
-              const ListTile(
-                dense: true,
-                title: Text('“Neura, start taking notes”'),
-                subtitle: Text(
-                  'Writes down a conversation, after you confirm on screen '
-                  'that everyone knows. Say “Neura, stop taking notes” or tap '
-                  'the mic to save.',
-                ),
-              ),
-              const Text(
-                'Neura listens and replies in English, Spanish, Italian, '
-                'German and French. Choose a listening language in Voice '
-                'settings, or leave it on Automatic.',
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'Voice commands cannot approve cloud requests, save journal '
-                'entries, or turn on background listening. Safe Mode keeps '
-                'the microphone off.',
-              ),
-            ],
-          ),
-        ),
-      ),
+      builder: (_) => NeuraVoiceCommandsSheet(initialLanguage: initialLanguage),
     );
   }
 
@@ -2503,9 +2450,16 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   void _onNotePhrase(String phrase, int session) {
     final heard = NeuraSpokenLexiconStore.instance.apply(phrase.trim());
     if (heard.isEmpty) return;
+    final command = NeuraVoiceCommand.match(heard);
+    if (command != null && command.command.isImmediateStop) {
+      // General Stop/Mute only pauses notes. Saving needs the existing
+      // explicit note-stop request or the on-screen Save control.
+      unawaited(
+          _handleVoiceCommand(command.command, language: command.language));
+      return;
+    }
     final stop =
-        NeuraNoteCommand.parse(heard)?.action == NeuraNoteAction.stopTaking ||
-            NeuraVoiceCommand.parse(heard) == NeuraVoiceCommand.stopListening;
+        NeuraNoteCommand.parse(heard)?.action == NeuraNoteAction.stopTaking;
     if (stop) {
       unawaited(_finishNoteTaking());
       return;
