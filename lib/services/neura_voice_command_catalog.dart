@@ -13,11 +13,13 @@ final class NeuraVoiceCommandMatch {
       : languages = Set<NeuraLanguage>.unmodifiable(languages);
   final NeuraVoiceCommand command;
   final Set<NeuraLanguage> languages;
-  NeuraLanguage? get language => languages.length == 1 ? languages.single : null;
+  NeuraLanguage? get language =>
+      languages.length == 1 ? languages.single : null;
 }
 
 abstract final class NeuraVoiceLexicon {
-  static NeuraVoiceText entry(NeuraLanguage language, NeuraVoiceCommand command) =>
+  static NeuraVoiceText entry(
+          NeuraLanguage language, NeuraVoiceCommand command) =>
       entries[language]![command]!;
 
   /// A cross-command collision is a programming error and must fail CI.
@@ -31,9 +33,11 @@ abstract final class NeuraVoiceLexicon {
         throw StateError('Conflicting static voice-command alias');
       }
       index[key] = NeuraVoiceCommandMatch(command, {
-        if (old != null) ...old.languages, language,
+        if (old != null) ...old.languages,
+        language,
       });
     }
+
     for (final language in NeuraLanguage.values) {
       for (final command in NeuraVoiceCommand.values) {
         for (final phrase in entry(language, command).phrases) {
@@ -53,7 +57,8 @@ abstract final class NeuraVoiceLexicon {
     return Map<String, NeuraVoiceCommandMatch>.unmodifiable(index);
   }
 
-  static const entries = <NeuraLanguage, Map<NeuraVoiceCommand, NeuraVoiceText>>{
+  static const entries =
+      <NeuraLanguage, Map<NeuraVoiceCommand, NeuraVoiceText>>{
     NeuraLanguage.en: {
       NeuraVoiceCommand.help: NeuraVoiceText(
         ["voice help"],
@@ -218,7 +223,12 @@ abstract final class NeuraVoiceLexicon {
     },
     NeuraLanguage.es: {
       NeuraVoiceCommand.help: NeuraVoiceText(
-        ["ayuda de voz", "ayuda", "qué puedo decir", "muéstrame los comandos de voz"],
+        [
+          "ayuda de voz",
+          "ayuda",
+          "qué puedo decir",
+          "muéstrame los comandos de voz"
+        ],
         "Muestra los comandos de voz.",
       ),
       NeuraVoiceCommand.stopListening: NeuraVoiceText(
@@ -234,7 +244,10 @@ abstract final class NeuraVoiceLexicon {
         "Silencia las respuestas de este chat y detiene la escucha.",
       ),
       NeuraVoiceCommand.unmuteReplies: NeuraVoiceText(
-        ["activa el sonido de las respuestas", "reactiva el sonido de las respuestas"],
+        [
+          "activa el sonido de las respuestas",
+          "reactiva el sonido de las respuestas"
+        ],
         "Activa el sonido de este chat solo si la voz está habilitada en Ajustes.",
       ),
       NeuraVoiceCommand.chooseCompanion: NeuraVoiceText(
@@ -290,7 +303,10 @@ abstract final class NeuraVoiceLexicon {
         "Va a Joy Lounge.",
       ),
       NeuraVoiceCommand.openMoodDen: NeuraVoiceText(
-        ["abre el rincón de las emociones", "llévame al rincón de las emociones"],
+        [
+          "abre el rincón de las emociones",
+          "llévame al rincón de las emociones"
+        ],
         "Va a Mood Den.",
       ),
       NeuraVoiceCommand.openDreamAtrium: NeuraVoiceText(
@@ -444,7 +460,10 @@ abstract final class NeuraVoiceLexicon {
         "Va al Penthouse di Neura.",
       ),
       NeuraVoiceCommand.openReflectionBay: NeuraVoiceText(
-        ["apri la baia della riflessione", "portami alla baia della riflessione"],
+        [
+          "apri la baia della riflessione",
+          "portami alla baia della riflessione"
+        ],
         "Va a Reflection Bay.",
       ),
       NeuraVoiceCommand.openJoyLounge: NeuraVoiceText(
@@ -528,7 +547,11 @@ abstract final class NeuraVoiceLexicon {
         "Apre la guida per iniziare.",
       ),
       NeuraVoiceCommand.guidedSupport: NeuraVoiceText(
-        ["aiutami ad affrontare questo", "ho bisogno di un momento", "apri il supporto guidato"],
+        [
+          "aiutami ad affrontare questo",
+          "ho bisogno di un momento",
+          "apri il supporto guidato"
+        ],
         "Apre il supporto guidato; scegli un'attività sullo schermo.",
       ),
       NeuraVoiceCommand.removeSelectedContext: NeuraVoiceText(
@@ -542,11 +565,22 @@ abstract final class NeuraVoiceLexicon {
     },
     NeuraLanguage.de: {
       NeuraVoiceCommand.help: NeuraVoiceText(
-        ["sprachhilfe", "hilfe", "was kann ich sagen", "zeige die sprachbefehle"],
+        [
+          "sprachhilfe",
+          "hilfe",
+          "was kann ich sagen",
+          "zeige die sprachbefehle"
+        ],
         "Zeigt die Sprachbefehle an.",
       ),
       NeuraVoiceCommand.stopListening: NeuraVoiceText(
-        ["hör auf zuzuhören", "stopp", "hör auf", "beende das gespräch", "hoer auf zuzuhoeren"],
+        [
+          "hör auf zuzuhören",
+          "stopp",
+          "hör auf",
+          "beende das gespräch",
+          "hoer auf zuzuhoeren"
+        ],
         "Beendet Zuhören und Antwort; pausiert Notizen, ohne sie zu speichern.",
       ),
       NeuraVoiceCommand.stopSpeaking: NeuraVoiceText(
@@ -622,7 +656,10 @@ abstract final class NeuraVoiceLexicon {
         "Wechselt zu Dream Atrium; öffnet kein Tagebuch.",
       ),
       NeuraVoiceCommand.openLegacyVault: NeuraVoiceText(
-        ["öffne den tresor des vermächtnisses", "bring mich zum tresor des vermächtnisses"],
+        [
+          "öffne den tresor des vermächtnisses",
+          "bring mich zum tresor des vermächtnisses"
+        ],
         "Wechselt zu Legacy Vault; entsperrt und exportiert keine Inhalte.",
       ),
       NeuraVoiceCommand.openJournal: NeuraVoiceText(
@@ -682,7 +719,10 @@ abstract final class NeuraVoiceLexicon {
         "Öffnet Datenschutz und Sicherheit, ohne Berechtigungen zu ändern.",
       ),
       NeuraVoiceCommand.openNotifications: NeuraVoiceText(
-        ["öffne die benachrichtigungen", "öffne die benachrichtigungseinstellungen"],
+        [
+          "öffne die benachrichtigungen",
+          "öffne die benachrichtigungseinstellungen"
+        ],
         "Öffnet Benachrichtigungseinstellungen, ohne sie einzuschalten.",
       ),
       NeuraVoiceCommand.openHelp: NeuraVoiceText(
@@ -690,7 +730,11 @@ abstract final class NeuraVoiceLexicon {
         "Öffnet die Anleitung für den Einstieg.",
       ),
       NeuraVoiceCommand.guidedSupport: NeuraVoiceText(
-        ["hilf mir dabei", "ich brauche einen moment", "öffne die begleitete unterstützung"],
+        [
+          "hilf mir dabei",
+          "ich brauche einen moment",
+          "öffne die begleitete unterstützung"
+        ],
         "Öffnet begleitete Unterstützung; wähle eine Aktivität auf dem Bildschirm.",
       ),
       NeuraVoiceCommand.removeSelectedContext: NeuraVoiceText(
@@ -704,11 +748,21 @@ abstract final class NeuraVoiceLexicon {
     },
     NeuraLanguage.fr: {
       NeuraVoiceCommand.help: NeuraVoiceText(
-        ["aide vocale", "aide", "que puis-je dire", "montre les commandes vocales"],
+        [
+          "aide vocale",
+          "aide",
+          "que puis-je dire",
+          "montre les commandes vocales"
+        ],
         "Affiche les commandes vocales.",
       ),
       NeuraVoiceCommand.stopListening: NeuraVoiceText(
-        ["arrête d'écouter", "arrête", "arrete d'ecouter", "termine la conversation"],
+        [
+          "arrête d'écouter",
+          "arrête",
+          "arrete d'ecouter",
+          "termine la conversation"
+        ],
         "Arrête l'écoute et la réponse ; met les notes en pause sans les enregistrer.",
       ),
       NeuraVoiceCommand.stopSpeaking: NeuraVoiceText(
@@ -764,7 +818,11 @@ abstract final class NeuraVoiceLexicon {
         "Affiche la pièce actuelle de Neura.",
       ),
       NeuraVoiceCommand.openPenthouse: NeuraVoiceText(
-        ["ramène-moi à la maison", "ramène moi à la maison", "ouvre le penthouse"],
+        [
+          "ramène-moi à la maison",
+          "ramène moi à la maison",
+          "ouvre le penthouse"
+        ],
         "Va au Penthouse de Neura.",
       ),
       NeuraVoiceCommand.openReflectionBay: NeuraVoiceText(
@@ -852,7 +910,11 @@ abstract final class NeuraVoiceLexicon {
         "Ouvre le guide pour commencer.",
       ),
       NeuraVoiceCommand.guidedSupport: NeuraVoiceText(
-        ["aide-moi à traverser ça", "j'ai besoin d'un moment", "ouvre le soutien guidé"],
+        [
+          "aide-moi à traverser ça",
+          "j'ai besoin d'un moment",
+          "ouvre le soutien guidé"
+        ],
         "Ouvre le soutien guidé ; choisis une activité à l'écran.",
       ),
       NeuraVoiceCommand.removeSelectedContext: NeuraVoiceText(

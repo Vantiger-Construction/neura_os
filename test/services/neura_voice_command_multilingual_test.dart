@@ -6,18 +6,23 @@ import 'package:neuro_companion/services/neura_voice_help_copy.dart';
 
 void main() {
   const compoundSuffix = {
-    NeuraLanguage.en: ' and send it', NeuraLanguage.es: ' y envíalo',
-    NeuraLanguage.it: ' e invialo', NeuraLanguage.de: ' und sende es',
+    NeuraLanguage.en: ' and send it',
+    NeuraLanguage.es: ' y envíalo',
+    NeuraLanguage.it: ' e invialo',
+    NeuraLanguage.de: ' und sende es',
     NeuraLanguage.fr: ' et envoie-le',
   };
   const polite = {
-    NeuraLanguage.en: 'please', NeuraLanguage.es: 'por favor',
-    NeuraLanguage.it: 'per favore', NeuraLanguage.de: 'bitte',
+    NeuraLanguage.en: 'please',
+    NeuraLanguage.es: 'por favor',
+    NeuraLanguage.it: 'per favore',
+    NeuraLanguage.de: 'bitte',
     NeuraLanguage.fr: "s'il te plaît",
   };
   test('exactly the existing 40 controls in all five languages', () {
     expect(NeuraVoiceCommand.values, hasLength(40));
-    expect(NeuraVoiceLexicon.entries.keys, unorderedEquals(NeuraLanguage.values));
+    expect(
+        NeuraVoiceLexicon.entries.keys, unorderedEquals(NeuraLanguage.values));
     for (final language in NeuraLanguage.values) {
       expect(NeuraVoiceLexicon.entries[language]!.keys,
           unorderedEquals(NeuraVoiceCommand.values));
@@ -30,7 +35,8 @@ void main() {
 
   for (final language in NeuraLanguage.values) {
     for (final command in NeuraVoiceCommand.values) {
-      test('${language.code}: ${command.name} exact, bounded and addressed', () {
+      test('${language.code}: ${command.name} exact, bounded and addressed',
+          () {
         final text = NeuraVoiceLexicon.entry(language, command);
         expect(text.phrases, isNotEmpty);
         expect(text.description, isNotEmpty);
@@ -38,10 +44,16 @@ void main() {
           expect(NeuraVoiceCommand.parse('Neura, $phrase'), command);
           expect(NeuraVoiceCommand.parse(phrase), isNull);
           expect(NeuraVoiceCommand.parse('“Neura, $phrase”'), isNull);
-          expect(NeuraVoiceCommand.parse('Neura, $phrase${compoundSuffix[language]}'), isNull);
+          expect(
+              NeuraVoiceCommand.parse(
+                  'Neura, $phrase${compoundSuffix[language]}'),
+              isNull);
           expect(NeuraVoiceCommand.parse('Neura, $phrase. $phrase'), isNull);
-          expect(NeuraVoiceCommand.parse('Neura, ${polite[language]}, $phrase'), command);
-          expect(NeuraVoiceCommand.parse('Neura, $phrase, ${polite[language]}!'), command);
+          expect(NeuraVoiceCommand.parse('Neura, ${polite[language]}, $phrase'),
+              command);
+          expect(
+              NeuraVoiceCommand.parse('Neura, $phrase, ${polite[language]}!'),
+              command);
         }
       });
     }
@@ -70,7 +82,8 @@ void main() {
     "Neura, para": NeuraVoiceCommand.stopListening,
     "Neura, cancela la respuesta": NeuraVoiceCommand.stopSpeaking,
     "Neura, silencia tus respuestas": NeuraVoiceCommand.muteReplies,
-    "Neura, reactiva el sonido de las respuestas": NeuraVoiceCommand.unmuteReplies,
+    "Neura, reactiva el sonido de las respuestas":
+        NeuraVoiceCommand.unmuteReplies,
     "Neura, ayuda": NeuraVoiceCommand.help,
     "Neura, ¿dónde estoy?": NeuraVoiceCommand.whereAmI,
     "Ehi Neura, portami a casa per favore!": NeuraVoiceCommand.openPenthouse,
@@ -80,13 +93,15 @@ void main() {
     "Neura, modalità equilibrata": NeuraVoiceCommand.balancedMode,
     "Neura, modalità compagnia": NeuraVoiceCommand.companionMode,
     "Neura, passa alla modalità guida": NeuraVoiceCommand.coachMode,
-    "Neura, apri le impostazioni della voce": NeuraVoiceCommand.openVoiceSettings,
+    "Neura, apri le impostazioni della voce":
+        NeuraVoiceCommand.openVoiceSettings,
     "Neura, basta": NeuraVoiceCommand.stopListening,
     "Neura, smetti di parlare": NeuraVoiceCommand.stopSpeaking,
     "Neura, silenzio": NeuraVoiceCommand.muteReplies,
     "Neura, riattiva le risposte vocali": NeuraVoiceCommand.unmuteReplies,
     "Neura, aiuto": NeuraVoiceCommand.help,
-    "Hallo Neura, bitte bring mich nach hause.": NeuraVoiceCommand.openPenthouse,
+    "Hallo Neura, bitte bring mich nach hause.":
+        NeuraVoiceCommand.openPenthouse,
     "Neura, öffne den raum der gefühle": NeuraVoiceCommand.openMoodDen,
     "Neura, wechsle in den kurzen modus": NeuraVoiceCommand.quietMode,
     "Neura, ausgewogener modus": NeuraVoiceCommand.balancedMode,
@@ -98,7 +113,8 @@ void main() {
     "Neura, stumm": NeuraVoiceCommand.muteReplies,
     "Neura, hebe die stummschaltung auf": NeuraVoiceCommand.unmuteReplies,
     "Neura, hilfe": NeuraVoiceCommand.help,
-    "Dis Neura, ramène-moi à la maison s'il te plaît.": NeuraVoiceCommand.openPenthouse,
+    "Dis Neura, ramène-moi à la maison s'il te plaît.":
+        NeuraVoiceCommand.openPenthouse,
     "Neura, ouvre le coffre du patrimoine": NeuraVoiceCommand.openLegacyVault,
     "Neura, passe en mode bref": NeuraVoiceCommand.quietMode,
     "Neura, mode équilibré": NeuraVoiceCommand.balancedMode,
@@ -209,8 +225,10 @@ void main() {
 
   test('help metadata follows the exact alias, not a language guess', () {
     const phrases = {
-      NeuraLanguage.en: 'Neura, voice help', NeuraLanguage.es: 'Neura, ayuda',
-      NeuraLanguage.it: 'Neura, aiuto', NeuraLanguage.de: 'Neura, hilfe',
+      NeuraLanguage.en: 'Neura, voice help',
+      NeuraLanguage.es: 'Neura, ayuda',
+      NeuraLanguage.it: 'Neura, aiuto',
+      NeuraLanguage.de: 'Neura, hilfe',
       NeuraLanguage.fr: 'Neura, aide',
     };
     for (final example in phrases.entries) {
@@ -220,10 +238,13 @@ void main() {
     }
   });
 
-  test('conflicting developer aliases are rejected rather than overwritten', () {
-    expect(() => NeuraVoiceLexicon.buildIndex({
-      'abre los ajustes': NeuraVoiceCommand.openPenthouse,
-    }), throwsStateError);
+  test('conflicting developer aliases are rejected rather than overwritten',
+      () {
+    expect(
+        () => NeuraVoiceLexicon.buildIndex({
+              'abre los ajustes': NeuraVoiceCommand.openPenthouse,
+            }),
+        throwsStateError);
   });
 
   test('stop, mute and unmute remain separate controls', () {
@@ -236,12 +257,15 @@ void main() {
 
   test('explicit note-stop stays separate from general Stop', () {
     for (final phrase in [
-      'Neura, stop taking notes', 'Neura, deja de tomar notas',
-      'Neura, smetti di prendere appunti', 'Neura, hör auf mitzuschreiben',
+      'Neura, stop taking notes',
+      'Neura, deja de tomar notas',
+      'Neura, smetti di prendere appunti',
+      'Neura, hör auf mitzuschreiben',
       'Neura, arrête de prendre des notes',
     ]) {
       expect(NeuraVoiceCommand.parse(phrase), isNull);
-      expect(NeuraNoteCommand.parse(phrase)?.action, NeuraNoteAction.stopTaking);
+      expect(
+          NeuraNoteCommand.parse(phrase)?.action, NeuraNoteAction.stopTaking);
     }
   });
 

@@ -9,7 +9,8 @@ class NeuraVoiceCommandsSheet extends StatefulWidget {
   const NeuraVoiceCommandsSheet({super.key, required this.initialLanguage});
   final NeuraLanguage initialLanguage;
   @override
-  State<NeuraVoiceCommandsSheet> createState() => _NeuraVoiceCommandsSheetState();
+  State<NeuraVoiceCommandsSheet> createState() =>
+      _NeuraVoiceCommandsSheetState();
 }
 
 class _NeuraVoiceCommandsSheetState extends State<NeuraVoiceCommandsSheet> {
@@ -37,7 +38,8 @@ class _NeuraVoiceCommandsSheetState extends State<NeuraVoiceCommandsSheet> {
               isExpanded: true,
               items: [
                 for (final language in NeuraLanguage.values)
-                  DropdownMenuItem(value: language, child: Text(language.nativeName)),
+                  DropdownMenuItem(
+                      value: language, child: Text(language.nativeName)),
               ],
               onChanged: (language) {
                 if (language != null) setState(() => _language = language);
@@ -49,21 +51,32 @@ class _NeuraVoiceCommandsSheetState extends State<NeuraVoiceCommandsSheet> {
             for (final group in NeuraVoiceCommandGroup.values) ...[
               Padding(
                 padding: const EdgeInsets.only(top: 16, bottom: 8),
-                child: Text(copy.group(group), style: Theme.of(context).textTheme.titleMedium),
+                child: Text(copy.group(group),
+                    style: Theme.of(context).textTheme.titleMedium),
               ),
-              for (final command in NeuraVoiceCommand.values.where((c) => c.group == group))
+              for (final command
+                  in NeuraVoiceCommand.values.where((c) => c.group == group))
                 ListTile(
                   dense: true,
-                  title: Text('“Neura, ${NeuraVoiceLexicon.entry(_language, command).phrase}”'),
-                  subtitle: Text(NeuraVoiceLexicon.entry(_language, command).description),
+                  title: Text(
+                      '“Neura, ${NeuraVoiceLexicon.entry(_language, command).phrase}”'),
+                  subtitle: Text(
+                      NeuraVoiceLexicon.entry(_language, command).description),
                 ),
             ],
             Padding(
               padding: const EdgeInsets.only(top: 16, bottom: 8),
-              child: Text(copy.notesTitle, style: Theme.of(context).textTheme.titleMedium),
+              child: Text(copy.notesTitle,
+                  style: Theme.of(context).textTheme.titleMedium),
             ),
-            ListTile(dense: true, title: Text(copy.noteOne), subtitle: Text(copy.noteOneDescription)),
-            ListTile(dense: true, title: Text(copy.noteStart), subtitle: Text(copy.noteStartDescription)),
+            ListTile(
+                dense: true,
+                title: Text(copy.noteOne),
+                subtitle: Text(copy.noteOneDescription)),
+            ListTile(
+                dense: true,
+                title: Text(copy.noteStart),
+                subtitle: Text(copy.noteStartDescription)),
             Text(copy.languages),
           ],
         ),

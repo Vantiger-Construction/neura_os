@@ -206,24 +206,46 @@ enum NeuraVoiceCommand {
   static final _spaces = RegExp(r'\s+');
   static final _trailingPunctuation = RegExp(r'[.!?]+$');
   static const _polite = [
-    'please', 'por favor', 'per favore', 'bitte',
-    "s'il te plaît", "s'il vous plaît", "s'il te plait", "s'il vous plait",
+    'please',
+    'por favor',
+    'per favore',
+    'bitte',
+    "s'il te plaît",
+    "s'il vous plaît",
+    "s'il te plait",
+    "s'il vous plait",
   ];
 
   // Only these written decompositions are equivalent; no accent deletion,
   // transliteration, substring search or fuzzy command inference.
   static const _composed = {
-    'a\u0301': 'á', 'a\u0300': 'à', 'a\u0302': 'â', 'a\u0308': 'ä',
-    'e\u0301': 'é', 'e\u0300': 'è', 'e\u0302': 'ê', 'e\u0308': 'ë',
-    'i\u0301': 'í', 'i\u0300': 'ì', 'i\u0302': 'î', 'i\u0308': 'ï',
-    'o\u0301': 'ó', 'o\u0300': 'ò', 'o\u0302': 'ô', 'o\u0308': 'ö',
-    'u\u0301': 'ú', 'u\u0300': 'ù', 'u\u0302': 'û', 'u\u0308': 'ü',
-    'n\u0303': 'ñ', 'c\u0327': 'ç',
+    'a\u0301': 'á',
+    'a\u0300': 'à',
+    'a\u0302': 'â',
+    'a\u0308': 'ä',
+    'e\u0301': 'é',
+    'e\u0300': 'è',
+    'e\u0302': 'ê',
+    'e\u0308': 'ë',
+    'i\u0301': 'í',
+    'i\u0300': 'ì',
+    'i\u0302': 'î',
+    'i\u0308': 'ï',
+    'o\u0301': 'ó',
+    'o\u0300': 'ò',
+    'o\u0302': 'ô',
+    'o\u0308': 'ö',
+    'u\u0301': 'ú',
+    'u\u0300': 'ù',
+    'u\u0302': 'û',
+    'u\u0308': 'ü',
+    'n\u0303': 'ñ',
+    'c\u0327': 'ç',
   };
 
   static String _normalize(String text) {
-    var value = text.trim().toLowerCase()
-        .replaceAll(_spaces, ' ').replaceAll('’', "'");
+    var value =
+        text.trim().toLowerCase().replaceAll(_spaces, ' ').replaceAll('’', "'");
     for (final entry in _composed.entries) {
       value = value.replaceAll(entry.key, entry.value);
     }
@@ -234,11 +256,12 @@ enum NeuraVoiceCommand {
       NeuraVoiceLexicon.buildIndex(_legacyCommandsByPhrase);
 
   /// These existing controls reduce activity; they never grant permission.
-  bool get isImmediateStop => this == stopListening ||
-      this == stopSpeaking || this == muteReplies;
+  bool get isImmediateStop =>
+      this == stopListening || this == stopSpeaking || this == muteReplies;
 
   /// Backwards-compatible API for existing consumers.
-  static NeuraVoiceCommand? parse(String transcript) => match(transcript)?.command;
+  static NeuraVoiceCommand? parse(String transcript) =>
+      match(transcript)?.command;
 
   /// Completed, addressed phrases only. Language is help-display metadata.
   static NeuraVoiceCommandMatch? match(String transcript) {
@@ -267,7 +290,6 @@ enum NeuraVoiceCommand {
     }
     return _commandsByPhrase[phrase];
   }
-
 }
 
 enum NeuraVoiceCommandGroup {

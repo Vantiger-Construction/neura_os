@@ -252,7 +252,8 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     if (command != null) {
       if (command.command.isImmediateStop) {
         // Revoke the reply/session before native capture shutdown can wait.
-        unawaited(_handleVoiceCommand(command.command, language: command.language));
+        unawaited(
+            _handleVoiceCommand(command.command, language: command.language));
       } else {
         unawaited(_stopListeningAndSend());
       }
@@ -1233,7 +1234,9 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     // command is never appended to model history or persistent memory.
     final session = _voiceSession;
     await _endConversation(revokePendingMemory: false);
-    if (!mounted || !_foreground || !_routeVisible ||
+    if (!mounted ||
+        !_foreground ||
+        !_routeVisible ||
         SafeBoot.instance.safeMode.value ||
         SafeBoot.instance.restartRequired.value ||
         _voiceSession != session + 1 ||
@@ -1442,7 +1445,8 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     final initialLanguage = language ??
         NeuraLanguagePrefs.instance.listeningLanguage ??
         _conversationLanguage ??
-        NeuraLanguage.fromCode(Localizations.localeOf(context).toLanguageTag()) ??
+        NeuraLanguage.fromCode(
+            Localizations.localeOf(context).toLanguageTag()) ??
         NeuraLanguage.en;
     await showModalBottomSheet<void>(
       context: context,
@@ -2450,7 +2454,8 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     if (command != null && command.command.isImmediateStop) {
       // General Stop/Mute only pauses notes. Saving needs the existing
       // explicit note-stop request or the on-screen Save control.
-      unawaited(_handleVoiceCommand(command.command, language: command.language));
+      unawaited(
+          _handleVoiceCommand(command.command, language: command.language));
       return;
     }
     final stop =
