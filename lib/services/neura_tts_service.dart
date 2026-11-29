@@ -436,6 +436,7 @@ class NeuraTtsService with WidgetsBindingObserver {
       throw StateError('Local startup voice could not be selected.');
     }
     _selectedVoiceName = selected['name'].toString();
+    _selectedVoiceLocale = selected['locale'].toString();
     // The engine now has the default voice, not a reply-language one.
     _voiceLanguage = null;
   }
@@ -651,6 +652,7 @@ class NeuraTtsService with WidgetsBindingObserver {
     });
     if (result == 0 || !_configurationAllowed(cancellation)) return;
     _selectedVoiceName = voice.name;
+    _selectedVoiceLocale = voice.locale;
     _voiceLanguage = null;
     try {
       final prefs = NeuraPrefsCache.prefs;

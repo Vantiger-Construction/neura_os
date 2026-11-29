@@ -49,7 +49,7 @@ class _NeuraVoiceSettingsScreenState extends State<NeuraVoiceSettingsScreen>
 
   Future<void> _loadLanguageVoices() async {
     if (_languageVoices != null) return;
-    final service = NeuraTtsService.instance;
+    final service = _service;
     final found = <NeuraLanguage, List<NeuraVoiceOption>>{};
     for (final language in NeuraLanguage.values) {
       found[language] = await service.voicesFor(language);
@@ -689,41 +689,7 @@ class _NeuraVoiceSettingsScreenState extends State<NeuraVoiceSettingsScreen>
                     ],
                   ),
                 ),
-                if (_voices.isEmpty)
-                  const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Text(
-                        'No voices found on this system. Windows Speech may not be installed.',
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  )
-                else
-                  RadioGroup<String>(
-                    groupValue: _selected,
-                    onChanged: _select,
-                    child: Column(
-                      children: [
-                        for (final voice in _voices)
-                          RadioListTile<String>(
-                            value: voice.name,
-                            title: Text(voice.name),
-                            subtitle: Text(
-                              '${voice.locale} · ${voice.gender}',
-                            ),
-                            secondary: IconButton(
-                              icon: const Icon(Icons.play_arrow),
-                              tooltip: 'Play a sample',
-                              onPressed: () => service.previewVoice(
-                                voice,
-                                _sampleText,
-                              ),
-                            ),
-                          )
-                      ],
-                    ),
-                  ),
+                _voiceChoices(),
                 const Divider(),
                 _languageSection(),
               ],
