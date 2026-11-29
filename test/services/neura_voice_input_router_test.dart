@@ -13,6 +13,7 @@ final class _FakeEngine implements NeuraSpeechEngine {
   bool available = true;
   bool startResult = true;
   String stopText = '';
+  bool failStop = false;
   int starts = 0;
   int stops = 0;
   bool _listening = false;
@@ -61,6 +62,7 @@ final class _FakeEngine implements NeuraSpeechEngine {
   @override
   Future<String> stop() async {
     stops++;
+    if (failStop) throw StateError('synthetic stop failed');
     _listening = false;
     return stopText;
   }
@@ -116,6 +118,21 @@ void main() {
     SafeBoot.instance.safeMode.value = false;
     SafeBoot.instance.restartRequired.value = false;
     binding.defaultBinaryMessenger.setMockMethodCallHandler(sapi, null);
+  });
+
+  test(
+      'a failed native close blocks both engines and the wipe until acknowledged',
+      () async {
+    expect(await router.startRecording(), isTrue);
+    engine.failStop = true;
+    expect(await router.stopRecording(), isEmpty);
+    expect(router.lastFailure, 'capture_unconfirmed');
+    engine.available = false;
+    expect(await router.startRecording(), isFalse);
+    await expectLater(router.shutdownOnDeviceForDataWipe(), throwsStateError);
+    engine.failStop = false;
+    await router.shutdownOnDeviceForDataWipe();
+    expect(engine.stops, greaterThanOrEqualTo(3));
   });
 
   test('uses the offline streaming engine whenever it reports available',

@@ -3,6 +3,11 @@ project(neura_asr_harness LANGUAGES CXX)
 
 # Standalone: no Flutter, PortAudio, Sherpa SDK, model, download, or microphone.
 find_package(Threads REQUIRED)
+# Exercise the exact production catalog before any SDK or model is installed.
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../windows/cmake/NeuraSpeechPins.cmake")
+neura_generate_speech_pins(
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../windows/runner/neura_asr_pins.csv"
+  "${CMAKE_CURRENT_BINARY_DIR}/neura_asr_pins.inc")
 add_executable(neura_asr_session_test neura_asr_session_test.cpp)
 target_compile_features(neura_asr_session_test PRIVATE cxx_std_20)
 target_link_libraries(neura_asr_session_test PRIVATE Threads::Threads)

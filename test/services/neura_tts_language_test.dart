@@ -31,16 +31,36 @@ class _VoicesTts extends FlutterTts {
 
   @override
   Future<dynamic> get getVoices async => <dynamic>[
-        {'name': 'Synthetic Aria', 'locale': 'en-US', 'gender': 'female'},
-        {'name': 'Synthetic Pablo', 'locale': 'es-ES', 'gender': 'male'},
-        {'name': 'Synthetic Helena', 'locale': 'es-ES', 'gender': 'female'},
+        {
+          'name': 'Synthetic Aria',
+          'locale': 'en-US',
+          'gender': 'female',
+          'network_required': '0'
+        },
+        {
+          'name': 'Synthetic Pablo',
+          'locale': 'es-ES',
+          'gender': 'male',
+          'network_required': '0'
+        },
+        {
+          'name': 'Synthetic Helena',
+          'locale': 'es-ES',
+          'gender': 'female',
+          'network_required': '0'
+        },
         {
           'name': 'Synthetic Online Elsa',
           'locale': 'it-IT',
           'gender': 'female',
           'network_required': '1',
         },
-        {'name': 'Synthetic Hedda', 'locale': 'de_DE', 'gender': 'female'},
+        {
+          'name': 'Synthetic Hedda',
+          'locale': 'de_DE',
+          'gender': 'female',
+          'network_required': '0'
+        },
       ];
 
   @override

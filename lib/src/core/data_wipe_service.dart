@@ -139,6 +139,9 @@ class NeuraDataWipeService {
     WellbeingCheckService.suspendAllForDataWipe();
     PromiseService.instance.suspendForDataWipe();
     WeeklySummaristService.instance.suspendForDataWipe();
+    NeuraSpokenLexiconStore.instance.suspendForDataWipe();
+    NeuraQuickNotes.suspendAllForDataWipe();
+    NeuraNoteSession.instance.resetAfterDataWipe();
     final profileDrain = LocalProfileService.suspendAllForDataWipe();
     NeuraTeachingService.suspendAllForDataWipe();
     CompanionToolsService.suspendAllForDataWipe();
@@ -198,6 +201,22 @@ class NeuraDataWipeService {
       throw NeuraDataWipeException(List<String>.unmodifiable(failures));
     }
     CompanionPerformance.instance.resetAfterDataWipe();
+    try {
+      await NeuraSpokenLexiconStore.instance.drain();
+    } catch (_) {
+      throw NeuraDataWipeException(
+          [...failures, 'spoken correction storage drain']);
+    }
+    var notesDrained = false;
+    await _attempt(failures, 'quick-note storage drain', () async {
+      await NeuraQuickNotes.drainAllForDataWipe();
+      notesDrained = true;
+    });
+    if (!notesDrained) {
+      // A submitted preference write cannot be cancelled. Do not remove
+      // preferences or keys while it can still recreate a note blob.
+      throw NeuraDataWipeException(List<String>.unmodifiable(failures));
+    }
     var teachingDrained = false;
     await _attempt(failures, 'teaching preference storage drain', () async {
       await NeuraTeachingService.drainAllForDataWipe();
@@ -352,7 +371,6 @@ class NeuraDataWipeService {
     // back after SharedPreferences.clear() but before its own reset.
     FocusController.instance.resetAfterDataWipe();
     NeuraSpokenLexiconStore.instance.resetAfterDataWipe();
-    NeuraNoteSession.instance.resetAfterDataWipe();
     NeuraLanguagePrefs.instance.resetAfterDataWipe();
     HumanPrefsController.instance.resetAfterDataWipe();
     AppLockPrefsController.instance.resetAfterDataWipe();

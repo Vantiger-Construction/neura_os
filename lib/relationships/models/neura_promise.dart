@@ -8,6 +8,9 @@ class NeuraPromise {
   final String id;
   final String? profileId;
   final String description;
+
+  /// Language detected at capture; null for legacy/manual entries.
+  final String? sourceLanguageCode;
   final DateTime createdAt;
   final DateTime? dueAt;
   final PromiseStatus status;
@@ -17,6 +20,7 @@ class NeuraPromise {
     required this.description,
     required this.createdAt,
     this.profileId,
+    this.sourceLanguageCode,
     this.dueAt,
     this.status = PromiseStatus.pending,
   });
@@ -33,6 +37,7 @@ class NeuraPromise {
       description: description ?? this.description,
       createdAt: createdAt ?? this.createdAt,
       profileId: profileId ?? this.profileId,
+      sourceLanguageCode: sourceLanguageCode,
       dueAt: dueAt ?? this.dueAt,
       status: status ?? this.status,
     );
@@ -42,6 +47,8 @@ class NeuraPromise {
         'id': id,
         'profileId': profileId,
         'description': description,
+        if (sourceLanguageCode != null)
+          'sourceLanguageCode': sourceLanguageCode,
         'createdAt': createdAt.toIso8601String(),
         'dueAt': dueAt?.toIso8601String(),
         'status': status.name,
@@ -52,6 +59,10 @@ class NeuraPromise {
       id: json['id'] as String,
       profileId: json['profileId'] as String?,
       description: json['description'] as String? ?? '',
+      sourceLanguageCode: const {'en', 'es', 'it', 'de', 'fr'}
+              .contains(json['sourceLanguageCode'])
+          ? json['sourceLanguageCode'] as String
+          : null,
       createdAt: DateTime.parse(json['createdAt'] as String),
       dueAt: (json['dueAt'] as String?) != null
           ? DateTime.parse(json['dueAt'] as String)

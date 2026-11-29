@@ -118,18 +118,20 @@ final class NeuraSpokenLexicon {
     if (_entries.isEmpty || text.isEmpty) return text;
     final ordered = [..._entries]
       ..sort((a, b) => b.heard.length.compareTo(a.heard.length));
-    var result = text;
-    for (final entry in ordered) {
-      // Letters of every language count as word characters, so "café"
-      // is not matched inside "cafés" and "über" stays whole.
-      final pattern = RegExp(
-        '(?<![\\p{L}\\p{N}])${RegExp.escape(entry.heard)}(?![\\p{L}\\p{N}])',
+    final alternatives =
+        ordered.map((entry) => RegExp.escape(entry.heard)).join('|');
+    final pattern = RegExp(
+        '(?<![\\p{L}\\p{N}])(?:$alternatives)(?![\\p{L}\\p{N}])',
         caseSensitive: false,
-        unicode: true,
-      );
-      result = result.replaceAll(pattern, entry.meant);
-    }
-    return result;
+        unicode: true);
+    return text.replaceAllMapped(pattern, (match) {
+      final heard = match.group(0)!.toLowerCase();
+      return ordered
+          .firstWhere((entry) => entry.heard.toLowerCase() == heard,
+              orElse: () =>
+                  NeuraSpokenCorrection(heard: heard, meant: match.group(0)!))
+          .meant;
+    });
   }
 
   String encode() => jsonEncode([for (final entry in _entries) entry.toJson()]);

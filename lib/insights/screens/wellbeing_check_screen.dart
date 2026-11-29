@@ -44,8 +44,9 @@ class _WellbeingCheckScreenState extends State<WellbeingCheckScreen> {
       _error = null;
       _answering = true;
       _saving = false;
-      _loading = false;
+      _loading = _service.available;
     });
+    if (_service.available) _load();
   }
 
   @override
