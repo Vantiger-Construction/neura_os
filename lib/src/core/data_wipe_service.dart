@@ -1,3 +1,5 @@
+import '../../companion_tools/companion_followup_notifications.dart';
+import '../../companion_tools/companion_locale.dart';
 import '../../teaching/neura_teaching_service.dart';
 import '../../companion_tools/companion_tools_service.dart';
 import '../../companion_tools/companion_performance.dart';
@@ -142,6 +144,8 @@ class NeuraDataWipeService {
     final profileDrain = LocalProfileService.suspendAllForDataWipe();
     NeuraTeachingService.suspendAllForDataWipe();
     CompanionToolsService.suspendAllForDataWipe();
+    CompanionFollowupNotifications.suspendForDataWipe();
+    CompanionLocale.suspendForDataWipe();
     MemoryVaultStore.instance.suspendForDataWipe();
     PortableVaultBackupService.suspendForDataWipe();
     LegacyVaultService.suspendForDataWipe();
@@ -239,6 +243,25 @@ class NeuraDataWipeService {
     if (!vaultWritesDrained) {
       throw NeuraDataWipeException(List<String>.unmodifiable(failures));
     }
+    var careWritersDrained = false;
+    await _attempt(failures, 'companion-care writer drain', () async {
+      await CompanionLocale.drainForDataWipe();
+      await CompanionFollowupNotifications.drainForDataWipe();
+      careWritersDrained = true;
+    });
+    if (!careWritersDrained) {
+      throw NeuraDataWipeException(List<String>.unmodifiable(failures));
+    }
+    var followupsRemoved = false;
+    await _attempt(failures, 'follow-up notification removal', () async {
+      await CompanionFollowupNotifications.instance.cancelAll();
+      followupsRemoved = true;
+    });
+    if (!followupsRemoved) {
+      // Preserve both the cleanup marker and encrypted records for retry.
+      throw NeuraDataWipeException(List<String>.unmodifiable(failures));
+    }
+    CompanionLocale.resetAfterDataWipe();
     await _attempt(
       failures,
       'scheduled notification removal',

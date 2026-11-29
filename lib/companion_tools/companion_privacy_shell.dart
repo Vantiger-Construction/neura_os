@@ -1,3 +1,4 @@
+import 'companion_locale.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -63,7 +64,7 @@ class _CompanionPrivacyShellState extends State<CompanionPrivacyShell> {
                               onPressed: CompanionPrivacy.hide,
                               icon: const Icon(Icons.privacy_tip_outlined,
                                   size: 18),
-                              label: const Text("Someone’s here")))))),
+                              label: Text(ct("Someone’s here"))))))),
       Expanded(
           child: Stack(fit: StackFit.expand, children: [
         TickerMode(
@@ -85,18 +86,18 @@ class _CompanionPrivacyShellState extends State<CompanionPrivacyShell> {
                               Column(mainAxisSize: MainAxisSize.min, children: [
                             const Icon(Icons.privacy_tip_outlined, size: 56),
                             const SizedBox(height: 16),
-                            const Text('Someone’s here',
+                            Text(ct("Someone’s here"),
                                 style: TextStyle(fontSize: 26)),
                             const SizedBox(height: 12),
-                            const Text(
-                                'Personal content is hidden. New voice requests are blocked and active replies are stopping.',
+                            Text(
+                                ct("Personal content is hidden. New voice requests are blocked and active replies are stopping."),
                                 textAlign: TextAlign.center),
                             const SizedBox(height: 20),
                             FilledButton(
                                 onPressed: CompanionPrivacy.reveal,
-                                child: const Text('Show my workspace')),
-                            const Text(
-                                'Listening stays paused until you start it again.'),
+                                child: Text(ct("Show my workspace"))),
+                            Text(ct(
+                                "Listening stays paused until you start it again.")),
                           ]))))),
       ])),
     ]);

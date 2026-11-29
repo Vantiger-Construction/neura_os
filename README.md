@@ -22,6 +22,10 @@ boundaries and validation commands are in [AGENTS.md](AGENTS.md).
   practice, document checklists, decision comparisons, restart bookmarks,
   memory receipts, a manual privacy curtain, home-scene rehearsal and
   optional animation performance controls.
+- **[Everyday Companion](docs/EVERYDAY_COMPANION.md)**: understanding and support
+  choices, temporary life chapters, energy-aware plans, private follow-ups,
+  helpfulness feedback, reflection, low-demand chat, memory comparisons and
+  five-language companion tools.
 
 ## Neura Engine direction
 

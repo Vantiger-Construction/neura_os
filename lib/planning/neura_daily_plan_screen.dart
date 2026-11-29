@@ -1,3 +1,6 @@
+import '../companion_tools/companion_care_models.dart';
+import '../companion_tools/companion_locale.dart';
+import '../companion_tools/companion_privacy.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -33,11 +36,13 @@ class _NeuraDailyPlanScreenState extends State<NeuraDailyPlanScreen>
   Object? _transferRequest;
   TextEditingController? _adjustment;
   bool _focusNext = false;
+  CompanionEnergyPreview? _energyPreview;
   late final NeuraTeachingService _teaching;
 
   bool get _allowed =>
       mounted &&
       ModalRoute.of(context)?.isCurrent != false &&
+      !CompanionPrivacy.active.value &&
       !SafeBoot.instance.safeMode.value &&
       !SafeBoot.instance.restartRequired.value &&
       (WidgetsBinding.instance.lifecycleState == null ||
@@ -46,12 +51,14 @@ class _NeuraDailyPlanScreenState extends State<NeuraDailyPlanScreen>
   @override
   void initState() {
     super.initState();
+    CompanionLocale.changes.addListener(_onTeaching);
     _plan.addListener(_invalidateSuggestions);
     teachNeuraRouteObserver.addListener(_onRouteChanged);
     _teaching = widget.teachingService ?? NeuraTeachingService.instance;
     _teaching.addListener(_onTeaching);
     unawaited(_loadTeaching());
     WidgetsBinding.instance.addObserver(this);
+    CompanionPrivacy.active.addListener(_onSafety);
     SafeBoot.instance.safeMode.addListener(_onSafety);
     SafeBoot.instance.restartRequired.addListener(_onSafety);
   }
@@ -101,12 +108,14 @@ class _NeuraDailyPlanScreenState extends State<NeuraDailyPlanScreen>
         steps != _steps.text) {
       return;
     }
-    _steps.text = neuraStarterSteps(_teaching.current.planSize).join('\n');
+    _steps.text =
+        neuraStarterSteps(_teaching.current.planSize).map(ct).join('\n');
     _plan.clear();
   }
 
   void _clear({bool preserveTransfer = false}) {
     _epoch++;
+    _energyPreview = null;
     if (!preserveTransfer) _transferRequest = null;
     _adjustment?.clear();
     _goal.clear();
@@ -121,7 +130,8 @@ class _NeuraDailyPlanScreenState extends State<NeuraDailyPlanScreen>
   }
 
   void _onSafety() {
-    if (SafeBoot.instance.safeMode.value ||
+    if (CompanionPrivacy.active.value ||
+        SafeBoot.instance.safeMode.value ||
         SafeBoot.instance.restartRequired.value) {
       _clear();
     }
@@ -141,6 +151,7 @@ class _NeuraDailyPlanScreenState extends State<NeuraDailyPlanScreen>
     _teaching.removeListener(_onTeaching);
     _transferRequest = null;
     WidgetsBinding.instance.removeObserver(this);
+    CompanionPrivacy.active.removeListener(_onSafety);
     SafeBoot.instance.safeMode.removeListener(_onSafety);
     SafeBoot.instance.restartRequired.removeListener(_onSafety);
     _plan.removeListener(_invalidateSuggestions);
@@ -148,6 +159,7 @@ class _NeuraDailyPlanScreenState extends State<NeuraDailyPlanScreen>
     _plan.dispose();
     _goal.dispose();
     _steps.dispose();
+    CompanionLocale.changes.removeListener(_onTeaching);
     super.dispose();
   }
 
@@ -184,22 +196,22 @@ class _NeuraDailyPlanScreenState extends State<NeuraDailyPlanScreen>
       final replace = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
-                  title: const Text('Replace this plan?'),
-                  content: const Text(
-                      'The template replaces this draft and its progress.'),
+                  title: Text(ct("Replace this plan?")),
+                  content: Text(
+                      ct("The template replaces this draft and its progress.")),
                   actions: [
                     TextButton(
                         onPressed: () => Navigator.pop(context, false),
-                        child: const Text('Keep my plan')),
+                        child: Text(ct("Keep my plan"))),
                     FilledButton(
                         onPressed: () => Navigator.pop(context, true),
-                        child: const Text('Use template')),
+                        child: Text(ct("Use template"))),
                   ]));
       if (replace != true || !_allowed || epoch != _epoch) return;
     }
     _clear();
-    _goal.text = template.goal;
-    _steps.text = template.steps.join('\n');
+    _goal.text = ct(template.goal);
+    _steps.text = template.steps.map(ct).join('\n');
   }
 
   Future<void> _editStep(int? index) async {
@@ -212,19 +224,19 @@ class _NeuraDailyPlanScreenState extends State<NeuraDailyPlanScreen>
     final route = DialogRoute<bool>(
         context: context,
         builder: (context) => AlertDialog(
-              title: Text(index == null ? 'Add a step' : 'Edit step'),
+              title: Text(index == null ? ct("Add a step") : ct("Edit step")),
               content: TextField(
                   controller: controller,
                   maxLength: 160,
                   autofocus: true,
-                  decoration: const InputDecoration(labelText: 'Step')),
+                  decoration: InputDecoration(labelText: ct("Step"))),
               actions: [
                 TextButton(
                     onPressed: () => Navigator.pop(context, false),
-                    child: const Text('Cancel')),
+                    child: Text(ct("Cancel"))),
                 FilledButton(
                     onPressed: () => Navigator.pop(context, true),
-                    child: const Text('Preview change')),
+                    child: Text(ct("Preview change"))),
               ],
             ));
     final accepted = await Navigator.of(context).push(route);
@@ -245,20 +257,21 @@ class _NeuraDailyPlanScreenState extends State<NeuraDailyPlanScreen>
     final route = DialogRoute<bool>(
         context: context,
         builder: (context) => AlertDialog(
-                title: const Text('Make the next step easier'),
+                title: Text(ct("Make the next step easier")),
                 content: TextField(
                     controller: controller,
                     maxLength: 160,
-                    decoration: const InputDecoration(
-                        labelText: 'A smaller step',
-                        hintText: 'Something you can start in two minutes')),
+                    decoration: InputDecoration(
+                        labelText: ct("A smaller step"),
+                        hintText:
+                            ct("Something you can start in two minutes"))),
                 actions: [
                   TextButton(
                       onPressed: () => Navigator.pop(context, false),
-                      child: const Text('Cancel')),
+                      child: Text(ct("Cancel"))),
                   FilledButton(
                       onPressed: () => Navigator.pop(context, true),
-                      child: const Text('Preview smaller step'))
+                      child: Text(ct("Preview smaller step")))
                 ]));
     final accepted = await Navigator.of(context).push(route);
     await route.completed;
@@ -283,7 +296,10 @@ class _NeuraDailyPlanScreenState extends State<NeuraDailyPlanScreen>
     final request = Object();
     _transferRequest = request;
     final snapshot = _plan.approved
-        ? NeuraTaskSnapshot(goal: _plan.goal, steps: _plan.steps, completed: {
+        ? NeuraTaskSnapshot(goal: _plan.goal, steps: [
+            ..._plan.steps,
+            ..._plan.postponed
+          ], completed: {
             for (var i = 0; i < _plan.steps.length; i++)
               if (_plan.isComplete(i)) i
           })
@@ -311,17 +327,18 @@ class _NeuraDailyPlanScreenState extends State<NeuraDailyPlanScreen>
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Plan my day'), actions: [
+        appBar: AppBar(title: Text(ct("Plan my day")), actions: [
+          const CompanionLanguagePicker(),
           if (_teaching.available)
             IconButton(
-                tooltip: 'Teach Neura',
+                tooltip: ct("Teach Neura"),
                 onPressed: () async {
                   await Navigator.of(context).push(MaterialPageRoute<void>(
                       builder: (_) => NeuraTeachScreen(service: _teaching)));
                 },
                 icon: const Icon(Icons.school_outlined)),
           IconButton(
-              tooltip: 'Continue on another device',
+              tooltip: ct("Continue on another device"),
               onPressed: _transfer,
               icon: const Icon(Icons.devices)),
         ]),
@@ -330,28 +347,27 @@ class _NeuraDailyPlanScreenState extends State<NeuraDailyPlanScreen>
           builder: (context, _) => ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              const Text(
-                'Choose one goal and a few manageable steps. '
-                'This checklist stays in RAM and clears when you leave the app, '
-                'close this screen, or enter Safe Mode. Nothing runs automatically.',
+              Text(
+                ct("Choose one goal and a few manageable steps. This checklist stays in RAM and clears when you leave the app, close this screen, or enter Safe Mode. Nothing runs automatically."),
               ),
               const SizedBox(height: 16),
               PopupMenuButton<NeuraPlanTemplate>(
-                tooltip: 'Choose a plan template',
+                tooltip: ct("Choose a plan template"),
                 onSelected: _chooseTemplate,
                 itemBuilder: (_) => [
                   for (final template in NeuraPlanTemplate.values)
-                    PopupMenuItem(value: template, child: Text(template.name))
+                    PopupMenuItem(
+                        value: template, child: Text(ct(template.name)))
                 ],
-                child: const ListTile(
+                child: ListTile(
                     leading: Icon(Icons.list_alt),
-                    title: Text('Choose a plan template'),
+                    title: Text(ct("Choose a plan template")),
                     trailing: Icon(Icons.arrow_drop_down)),
               ),
               TextField(
                 controller: _goal,
                 maxLength: 200,
-                decoration: const InputDecoration(labelText: 'My goal'),
+                decoration: InputDecoration(labelText: ct("My goal")),
                 onChanged: (_) {
                   _plan.clear();
                   setState(() => _focusNext = false);
@@ -360,24 +376,24 @@ class _NeuraDailyPlanScreenState extends State<NeuraDailyPlanScreen>
               TextButton.icon(
                 onPressed: () => unawaited(_suggestStarterSteps()),
                 icon: const Icon(Icons.lightbulb_outline),
-                label: const Text('Suggest starter steps'),
+                label: Text(ct("Suggest starter steps")),
               ),
               if (_teaching.current.planSize != null)
                 Text('Starter preference: ${_teaching.current.planSize!.label} '
                     '(${_teaching.planIsTemporary ? 'just today' : 'saved'}). '
                     'Your existing plan is unchanged.'),
               if (_teaching.error != null)
-                const Text('Saved preferences are not confirmed. '
-                    'Starter suggestions use the three-step default.'),
+                Text(ct(
+                    "Saved preferences are not confirmed. Starter suggestions use the three-step default.")),
               TextField(
                 controller: _steps,
                 minLines: 3,
                 maxLines: 8,
                 maxLength: 1287,
-                decoration: const InputDecoration(
-                  labelText: 'Small steps, one per line',
-                  hintText:
-                      'Choose a first step that takes five minutes\nTake a short break\nReview what helped',
+                decoration: InputDecoration(
+                  labelText: ct("Small steps, one per line"),
+                  hintText: ct(
+                      "Choose a first step that takes five minutes\nTake a short break\nReview what helped"),
                 ),
                 onChanged: (_) {
                   _plan.clear();
@@ -391,13 +407,45 @@ class _NeuraDailyPlanScreenState extends State<NeuraDailyPlanScreen>
                 ),
               FilledButton(
                 onPressed: _preview,
-                child: const Text('Preview my plan'),
+                child: Text(ct("Preview my plan")),
               ),
               if (_plan.steps.isNotEmpty) ...[
                 const SizedBox(height: 16),
+                Text(ct('Plans that match my energy'),
+                    style: Theme.of(context).textTheme.titleMedium),
+                Text(ct(
+                    'Choose your energy. Completed work is kept; postponed steps remain available. Rest is a valid choice.')),
+                Wrap(spacing: 8, children: [
+                  for (final energy in CompanionEnergy.values)
+                    OutlinedButton(
+                        onPressed: () => setState(
+                            () => _energyPreview = _plan.previewEnergy(energy)),
+                        child: Text(ct(energy.name)))
+                ]),
+                if (_energyPreview case final proposal?) ...[
+                  Text(ct('Keep now')),
+                  for (final step in proposal.keep) Text(step),
+                  Text(ct('Postpone')),
+                  for (final step in proposal.postpone) Text(step),
+                  FilledButton(
+                      onPressed: () {
+                        _plan.applyEnergy(proposal.energy);
+                        _steps.text = _plan.steps.join('\n');
+                        setState(() => _energyPreview = null);
+                      },
+                      child: Text(ct('Apply this version'))),
+                ],
+                if (_plan.postponed.isNotEmpty)
+                  Text(ct('Deferred steps transfer as unfinished steps.')),
+                if (_plan.postponed.isNotEmpty)
+                  ExpansionTile(title: Text(ct('Postponed steps')), children: [
+                    for (final step in _plan.postponed)
+                      ListTile(title: Text(step))
+                  ]),
                 Text(_plan.goal, style: Theme.of(context).textTheme.titleLarge),
                 Text(
-                  '${_plan.completedCount} of ${_plan.steps.length} steps complete',
+                  ct("{p0} of {p1} steps complete",
+                      {"p0": _plan.completedCount, "p1": _plan.steps.length}),
                 ),
                 LinearProgressIndicator(
                   value: _plan.completedCount / _plan.steps.length,
@@ -406,21 +454,20 @@ class _NeuraDailyPlanScreenState extends State<NeuraDailyPlanScreen>
                 Wrap(spacing: 8, children: [
                   TextButton.icon(
                       onPressed:
-                          _plan.steps.length < 8 ? () => _editStep(null) : null,
+                          _plan.canAddStep ? () => _editStep(null) : null,
                       icon: const Icon(Icons.add),
-                      label: const Text('Add a step')),
+                      label: Text(ct("Add a step"))),
                   TextButton.icon(
                       onPressed: _plan.canUndo
                           ? () => _editPlan(_plan.undoEdit)
                           : null,
                       icon: const Icon(Icons.undo),
-                      label: const Text('Undo last edit')),
+                      label: Text(ct("Undo last edit"))),
                 ]),
                 if (_plan.approved)
                   SwitchListTile(
-                      title: const Text('Focus on next step'),
-                      subtitle:
-                          const Text('Show one unfinished step at a time.'),
+                      title: Text(ct("Focus on next step")),
+                      subtitle: Text(ct("Show one unfinished step at a time.")),
                       value: _focusNext,
                       onChanged: (value) => setState(() => _focusNext = value)),
                 if (_plan.approved)
@@ -431,24 +478,27 @@ class _NeuraDailyPlanScreenState extends State<NeuraDailyPlanScreen>
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(_plan.paused
-                                    ? 'Take your time. Your plan is paused.'
+                                    ? ct("Take your time. Your plan is paused.")
                                     : _plan.nextStepIndex == null
-                                        ? 'You completed your plan. Notice what helped.'
-                                        : 'Next: ${_plan.steps[_plan.nextStepIndex!]}'),
+                                        ? ct(
+                                            "You completed your plan. Notice what helped.")
+                                        : ct("Next: {p0}", {
+                                            "p0": _plan
+                                                .steps[_plan.nextStepIndex!]
+                                          })),
                                 if (_plan.nextStepIndex != null) ...[
-                                  const Text(
-                                      'Try a few minutes, then choose whether to continue. You decide when it is done.'),
+                                  Text(ct(
+                                      "Try a few minutes, then choose whether to continue. You decide when it is done.")),
                                   Wrap(spacing: 8, children: [
                                     TextButton(
                                         onPressed: () =>
                                             _plan.pause(!_plan.paused),
                                         child: Text(_plan.paused
-                                            ? 'Resume plan'
-                                            : 'Pause plan')),
+                                            ? ct("Resume plan")
+                                            : ct("Pause plan"))),
                                     TextButton(
                                         onPressed: _smallerStep,
-                                        child:
-                                            const Text('This feels too big')),
+                                        child: Text(ct("This feels too big"))),
                                   ]),
                                 ],
                               ]))),
@@ -459,7 +509,7 @@ class _NeuraDailyPlanScreenState extends State<NeuraDailyPlanScreen>
                     CheckboxListTile(
                       title: Text(_plan.steps[index]),
                       secondary: PopupMenuButton<String>(
-                        tooltip: 'Options for step ${index + 1}',
+                        tooltip: ct("Options for step {p0}", {"p0": index + 1}),
                         onSelected: (action) {
                           switch (action) {
                             case 'edit':
@@ -473,17 +523,18 @@ class _NeuraDailyPlanScreenState extends State<NeuraDailyPlanScreen>
                           }
                         },
                         itemBuilder: (_) => [
-                          const PopupMenuItem(
-                              value: 'edit', child: Text('Edit step')),
+                          PopupMenuItem(
+                              value: 'edit', child: Text(ct("Edit step"))),
                           if (index > 0)
-                            const PopupMenuItem(
-                                value: 'up', child: Text('Move up')),
+                            PopupMenuItem(
+                                value: 'up', child: Text(ct("Move up"))),
                           if (index + 1 < _plan.steps.length)
-                            const PopupMenuItem(
-                                value: 'down', child: Text('Move down')),
+                            PopupMenuItem(
+                                value: 'down', child: Text(ct("Move down"))),
                           if (_plan.steps.length > 1)
-                            const PopupMenuItem(
-                                value: 'remove', child: Text('Remove step')),
+                            PopupMenuItem(
+                                value: 'remove',
+                                child: Text(ct("Remove step"))),
                         ],
                       ),
                       value: _plan.isComplete(index),
@@ -494,10 +545,10 @@ class _NeuraDailyPlanScreenState extends State<NeuraDailyPlanScreen>
                 if (!_plan.approved)
                   FilledButton(
                     onPressed: _plan.approve,
-                    child: const Text('Use this plan'),
+                    child: Text(ct("Use this plan")),
                   ),
               ],
-              TextButton(onPressed: _clear, child: const Text('Clear plan')),
+              TextButton(onPressed: _clear, child: Text(ct("Clear plan"))),
             ],
           ),
         ),
