@@ -65,6 +65,16 @@ void main() {
     await notifications.cancel('fictional-id');
     expect(calls.last.method, 'cancel');
   });
+  test(
+      'a malformed cleanup marker still cancels schedules without requesting permission',
+      () async {
+    await NeuraPrefsCache.prefs
+        .setString(CompanionFollowupNotifications.usedKey, 'malformed');
+    await notifications.cancelAll();
+    expect(calls.any((c) => c.method == 'cancelAll'), isTrue);
+    expect(calls.any((c) => c.method == 'requestNotificationsPermission'),
+        isFalse);
+  });
   test('revocation while the platform schedules removes a late schedule',
       () async {
     pending = Completer<void>();

@@ -2415,4 +2415,20 @@ const companionTranslations = <String, List<String>>{
     "Prüfe Thema und Zeit vor dem Speichern. Es ist noch nichts geplant.",
     "Vérifiez le sujet et l’heure avant d’enregistrer. Rien n’est encore programmé."
   ],
+  "Heard: {heard}\nCorrected: {corrected}": [
+    "Escuchado: {heard}\nCorregido: {corrected}",
+    "Sentito: {heard}\nCorretto: {corrected}",
+    "Gehört: {heard}\nKorrigiert: {corrected}",
+    "Entendu : {heard}\nCorrigé : {corrected}"
+  ],
+  "Starter preference: {size} ({scope}). {notice}": [
+    "Preferencia inicial: {size} ({scope}). {notice}",
+    "Preferenza iniziale: {size} ({scope}). {notice}",
+    "Startvorliebe: {size} ({scope}). {notice}",
+    "Préférence de départ : {size} ({scope}). {notice}"
+  ],
+  "One step": ["Un paso", "Un passo", "Ein Schritt", "Une étape"],
+  "Three steps": ["Tres pasos", "Tre passi", "Drei Schritte", "Trois étapes"],
+  "just today": ["solo hoy", "solo oggi", "nur heute", "aujourd’hui seulement"],
+  "saved": ["guardada", "salvata", "gespeichert", "enregistrée"],
 };

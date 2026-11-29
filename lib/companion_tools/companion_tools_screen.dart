@@ -381,8 +381,9 @@ class _CompanionToolsScreenState extends State<CompanionToolsScreen>
         _field(_next, 'What I meant', lines: 3),
         _button(
             'Compare the correction',
-            () => setState(() => _explanation =
-                'Heard: ${_body.text.trim()}\nCorrected: ${_next.text.trim()}')),
+            () => setState(() => _explanation = ct(
+                'Heard: {heard}\nCorrected: {corrected}',
+                {'heard': _body.text.trim(), 'corrected': _next.text.trim()}))),
         if (_explanation != null) SelectableText(_explanation!),
         _button('Use corrected draft in chat', () {
           final text = _next.text.trim();

@@ -26,6 +26,13 @@ void main() {
       }
     }
   });
+  test('malformed stored locale cannot break startup or the privacy control',
+      () async {
+    await NeuraPrefsCache.prefs.setInt(CompanionLocale.key, 42);
+    expect(CompanionLocale.language, NeuraLanguage.en);
+    expect(ct('Someone’s here'), 'Someone’s here');
+    await NeuraPrefsCache.prefs.remove(CompanionLocale.key);
+  });
   for (final language in NeuraLanguage.values) {
     test(
         'language ${language.code} persists and personal text is not interpreted as a template',

@@ -150,7 +150,8 @@ class CompanionFollowupNotifications implements CompanionFollowupDelivery {
       });
   @override
   Future<void> cancel(String id) async {
-    if (!supported || NeuraPrefsCache.prefsOrNull?.getBool(usedKey) != true) {
+    if (!supported ||
+        NeuraPrefsCache.prefsOrNull?.containsKey(usedKey) != true) {
       return;
     }
     await _init();
@@ -159,7 +160,7 @@ class CompanionFollowupNotifications implements CompanionFollowupDelivery {
 
   Future<void> cancelAll() => _track(() async {
         if (!supported ||
-            NeuraPrefsCache.prefsOrNull?.getBool(usedKey) != true) {
+            NeuraPrefsCache.prefsOrNull?.containsKey(usedKey) != true) {
           return;
         }
         await _init();

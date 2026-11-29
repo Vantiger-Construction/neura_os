@@ -24,10 +24,18 @@ abstract final class CompanionLocale {
 
   static Future<void> drainForDataWipe() =>
       Future.wait(_active.toList()).timeout(const Duration(seconds: 30));
-  static NeuraLanguage get language =>
-      NeuraLanguage.fromCode(NeuraPrefsCache.prefsOrNull?.getString(key)) ??
-      NeuraLanguagePrefs.instance.listeningLanguage ??
-      NeuraLanguage.en;
+  static NeuraLanguage get language {
+    try {
+      return NeuraLanguage.fromCode(
+              NeuraPrefsCache.prefsOrNull?.getString(key)) ??
+          NeuraLanguagePrefs.instance.listeningLanguage ??
+          NeuraLanguage.en;
+    } catch (_) {
+      // A corrupt content-free preference must not break startup/privacy UI.
+      return NeuraLanguage.en;
+    }
+  }
+
   static Future<void> select(NeuraLanguage value) async {
     if (_suspended) throw StateError('Language settings are suspended.');
     final work = () async {

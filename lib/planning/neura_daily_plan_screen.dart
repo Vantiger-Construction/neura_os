@@ -379,9 +379,12 @@ class _NeuraDailyPlanScreenState extends State<NeuraDailyPlanScreen>
                 label: Text(ct("Suggest starter steps")),
               ),
               if (_teaching.current.planSize != null)
-                Text('Starter preference: ${_teaching.current.planSize!.label} '
-                    '(${_teaching.planIsTemporary ? 'just today' : 'saved'}). '
-                    'Your existing plan is unchanged.'),
+                Text(ct('Starter preference: {size} ({scope}). {notice}', {
+                  'size': ct(_teaching.current.planSize!.label),
+                  'scope':
+                      ct(_teaching.planIsTemporary ? 'just today' : 'saved'),
+                  'notice': ct('Your existing plan is unchanged.'),
+                })),
               if (_teaching.error != null)
                 Text(ct(
                     "Saved preferences are not confirmed. Starter suggestions use the three-step default.")),
@@ -402,7 +405,7 @@ class _NeuraDailyPlanScreenState extends State<NeuraDailyPlanScreen>
               ),
               if (_error != null)
                 Text(
-                  _error!,
+                  ct(_error!),
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               FilledButton(

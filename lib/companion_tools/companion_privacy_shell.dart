@@ -25,6 +25,11 @@ class _CompanionPrivacyShellState extends State<CompanionPrivacyShell> {
   void initState() {
     super.initState();
     CompanionPrivacy.active.addListener(_changed);
+    CompanionLocale.changes.addListener(_localeChanged);
+  }
+
+  void _localeChanged() {
+    if (mounted) setState(() {});
   }
 
   void _changed() {
@@ -44,6 +49,7 @@ class _CompanionPrivacyShellState extends State<CompanionPrivacyShell> {
   @override
   void dispose() {
     CompanionPrivacy.active.removeListener(_changed);
+    CompanionLocale.changes.removeListener(_localeChanged);
     super.dispose();
   }
 
