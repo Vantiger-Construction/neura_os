@@ -1,3 +1,7 @@
+import 'neura_language.dart';
+
+part 'neura_voice_command_catalog.dart';
+
 /// Foreground chat controls recognized from a completed, addressed phrase.
 ///
 /// This allowlist does not grant model, memory, microphone, or action approval.
@@ -90,25 +94,7 @@ enum NeuraVoiceCommand {
   final String description;
   final NeuraVoiceCommandGroup group;
 
-  // "Hey Neura" in each of her languages: oye (es), ehi (it), hallo (de),
-  // dis (fr).
-  static final _address = RegExp(
-    r'^(?:(?:hey|oye|ehi|hallo|dis)\s+)?neura(?:\s*[,!:]\s*|\s+)(.+)$',
-    caseSensitive: false,
-  );
-  static final _spaces = RegExp(r'\s+');
-  static const _politeEndings = [
-    ' por favor',
-    ' per favore',
-    ' bitte',
-    " s'il te plaît",
-    " s'il vous plaît",
-  ];
-  static final _trailingPunctuation = RegExp(r'[.!?]+$');
-
-  // Build the allowlist once. Parsing stays exact and O(1) after
-  // normalization even as more local commands are added.
-  static final Map<String, NeuraVoiceCommand> _commandsByPhrase = {
+  static final Map<String, NeuraVoiceCommand> _legacyCommandsByPhrase = {
     for (final command in values) command.phrase: command,
     'help': help,
     'show voice commands': help,
@@ -214,27 +200,74 @@ enum NeuraVoiceCommand {
     'ouvre mes notes': openNotes,
   };
 
-  static NeuraVoiceCommand? parse(String transcript) {
-    final normalized =
-        transcript.trim().replaceAll(_spaces, ' ').replaceAll('’', "'");
-    final match = _address.firstMatch(normalized);
-    if (match == null) return null;
-    var phrase = match.group(1)!.toLowerCase().trim();
-    phrase = phrase.replaceFirst(_trailingPunctuation, '').trim();
-    if (phrase.startsWith('please ')) phrase = phrase.substring(7);
-    if (phrase.endsWith(' please')) {
-      phrase = phrase.substring(0, phrase.length - 7);
+  static final _address = RegExp(
+    r'^(?:(?:hey|oye|ehi|hallo|dis|hé)\s+)?neura(?:\s*[,!:]\s*|\s+)(.+)$',
+  );
+  static final _spaces = RegExp(r'\s+');
+  static final _trailingPunctuation = RegExp(r'[.!?]+$');
+  static const _polite = [
+    'please', 'por favor', 'per favore', 'bitte',
+    "s'il te plaît", "s'il vous plaît", "s'il te plait", "s'il vous plait",
+  ];
+
+  // Only these written decompositions are equivalent; no accent deletion,
+  // transliteration, substring search or fuzzy command inference.
+  static const _composed = {
+    'a\u0301': 'á', 'a\u0300': 'à', 'a\u0302': 'â', 'a\u0308': 'ä',
+    'e\u0301': 'é', 'e\u0300': 'è', 'e\u0302': 'ê', 'e\u0308': 'ë',
+    'i\u0301': 'í', 'i\u0300': 'ì', 'i\u0302': 'î', 'i\u0308': 'ï',
+    'o\u0301': 'ó', 'o\u0300': 'ò', 'o\u0302': 'ô', 'o\u0308': 'ö',
+    'u\u0301': 'ú', 'u\u0300': 'ù', 'u\u0302': 'û', 'u\u0308': 'ü',
+    'n\u0303': 'ñ', 'c\u0327': 'ç',
+  };
+
+  static String _normalize(String text) {
+    var value = text.trim().toLowerCase()
+        .replaceAll(_spaces, ' ').replaceAll('’', "'");
+    for (final entry in _composed.entries) {
+      value = value.replaceAll(entry.key, entry.value);
     }
-    // "por favor", "per favore", "bitte", "s'il te plaît" like "please".
-    for (final polite in _politeEndings) {
-      if (phrase.endsWith(polite)) {
-        phrase = phrase.substring(0, phrase.length - polite.length).trim();
+    return value;
+  }
+
+  static final Map<String, NeuraVoiceCommandMatch> _commandsByPhrase =
+      NeuraVoiceLexicon.buildIndex(_legacyCommandsByPhrase);
+
+  /// These existing controls reduce activity; they never grant permission.
+  bool get isImmediateStop => this == stopListening ||
+      this == stopSpeaking || this == muteReplies;
+
+  /// Backwards-compatible API for existing consumers.
+  static NeuraVoiceCommand? parse(String transcript) => match(transcript)?.command;
+
+  /// Completed, addressed phrases only. Language is help-display metadata.
+  static NeuraVoiceCommandMatch? match(String transcript) {
+    if (transcript.length > 512) return null;
+    final address = _address.firstMatch(_normalize(transcript));
+    if (address == null) return null;
+    var phrase = address.group(1)!.trim();
+    phrase = phrase.replaceFirst(RegExp(r'^[¿¡]'), '').trim();
+    phrase = phrase.replaceFirst(_trailingPunctuation, '').trim();
+    for (final polite in _polite) {
+      if (phrase.startsWith('$polite, ')) {
+        phrase = phrase.substring(polite.length + 2).trim();
+        break;
+      }
+      if (phrase.startsWith('$polite ')) {
+        phrase = phrase.substring(polite.length + 1).trim();
+        break;
+      }
+    }
+    for (final polite in _polite) {
+      if (phrase.endsWith(' $polite')) {
+        phrase = phrase.substring(0, phrase.length - polite.length - 1).trim();
         phrase = phrase.replaceFirst(RegExp(r',$'), '').trim();
         break;
       }
     }
     return _commandsByPhrase[phrase];
   }
+
 }
 
 enum NeuraVoiceCommandGroup {

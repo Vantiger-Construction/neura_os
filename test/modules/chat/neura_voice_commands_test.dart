@@ -24,6 +24,10 @@ import 'package:neuro_companion/notifications/notifications_settings_screen.dart
 import 'package:neuro_companion/persona/services/agent_selection_service.dart';
 import 'package:neuro_companion/reliability/safe_boot.dart';
 import 'package:neuro_companion/services/neura_ai_service.dart';
+import 'package:neuro_companion/services/neura_language.dart';
+import 'package:neuro_companion/services/neura_language_prefs.dart';
+import 'package:neuro_companion/services/neura_quick_notes.dart';
+import 'package:neuro_companion/screens/neura_voice_settings_screen.dart';
 import 'package:neuro_companion/services/neura_speech_to_text_service.dart';
 import 'package:neuro_companion/services/neura_tts_service.dart';
 import 'package:neuro_companion/services/wake_word_prefs.dart';
@@ -56,6 +60,8 @@ void main() {
   setUp(() async {
     calls.clear();
     stopGate = null;
+    NeuraNoteSession.instance.discard();
+    NeuraLanguagePrefs.instance.resetAfterDataWipe();
     SafeBoot.instance.safeMode.value = false;
     WakeWordPrefsController.instance.enabled.value = false;
     await NeuraPrefsCache.prefs.clear();
@@ -87,6 +93,7 @@ void main() {
   });
 
   tearDown(() async {
+    NeuraNoteSession.instance.discard();
     if (stopGate != null && !stopGate!.isCompleted) stopGate!.complete();
     await NeuraSpeechToTextService.instance.stopRecording();
     SafeBoot.instance.safeMode.value = false;
@@ -127,6 +134,762 @@ void main() {
     await native('onFinal', phrase);
     await tester.pumpAndSettle();
   }
+
+
+  testWidgets('en: navigation waits for stop and returns mic-off', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, open dream room");
+    await tester.pump();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.dreamAtrium));
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(find.text("Neura, open dream room"), findsNothing);
+    await say(tester, "Neura, open voice settings");
+    expect(find.byType(NeuraVoiceSettingsScreen), findsOneWidget);
+    Navigator.of(tester.element(find.byType(NeuraVoiceSettingsScreen))).pop();
+    await tester.pumpAndSettle();
+    expect(calls, ['start','stop','start','stop']);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+  });
+
+  testWidgets('en: a partial mode command cannot act', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    await native('onPartial', "Neura, coach mode");
+    await tester.pump();
+    expect(find.byTooltip('Conversation mode: Balanced'), findsOneWidget);
+    await native('onFinal', "Neura, coach mode");
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Conversation mode: Coach'), findsOneWidget);
+    expect(find.text("Neura, coach mode"), findsNothing);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+  });
+
+  testWidgets('en: Safe Mode cancels a pending translated command', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, open dream room");
+    await tester.pump();
+    SafeBoot.instance.safeMode.value = true;
+    await tester.pump();
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(find.text("Neura, open dream room"), findsNothing);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('en: unmute never overrides saved Off', (tester) async {
+    await pumpChat(tester);
+    await say(tester, "Neura, unmute replies");
+    expect(NeuraTtsService.instance.replySpeechMode, NeuraReplySpeechMode.off);
+    expect(find.text('Enable reply speech in Voice settings first.'), findsOneWidget);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+  });
+
+  testWidgets('en: voice help uses the request language without changing recognition', (tester) async {
+    await pumpChat(tester);
+    final before = NeuraLanguagePrefs.instance.listeningLanguage;
+    await say(tester, "Neura, voice help");
+    expect(find.text("Voice commands"), findsOneWidget);
+    expect(NeuraLanguagePrefs.instance.listeningLanguage, before);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls.where((c) => c == 'start'), hasLength(1));
+  });
+
+  testWidgets('en: immediate Stop revokes the chat session before native stop finishes', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, stop speaking");
+    await tester.pump();
+    expect(find.byTooltip('End hands-free conversation'), findsNothing);
+    await native('onFinal', "Neura, open dream room");
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('en: stop control 0 pauses synthetic notes before native stop finishes', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    final notes = NeuraNoteSession.instance;
+    notes.start(NeuraLanguage.en);
+    notes.add('The fictional plant is purple.', language: NeuraLanguage.en);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, stop listening");
+    await tester.pump();
+    expect(notes.active.value, isFalse);
+    expect(notes.hasUnsaved, isTrue);
+    expect(notes.phrases.value, 1);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    await native('onFinal', "Neura, open dream room");
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(notes.hasUnsaved, isTrue);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('en: stop control 1 pauses synthetic notes before native stop finishes', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    final notes = NeuraNoteSession.instance;
+    notes.start(NeuraLanguage.en);
+    notes.add('The fictional plant is purple.', language: NeuraLanguage.en);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, stop speaking");
+    await tester.pump();
+    expect(notes.active.value, isFalse);
+    expect(notes.hasUnsaved, isTrue);
+    expect(notes.phrases.value, 1);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    await native('onFinal', "Neura, open dream room");
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(notes.hasUnsaved, isTrue);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('en: stop control 2 pauses synthetic notes before native stop finishes', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    final notes = NeuraNoteSession.instance;
+    notes.start(NeuraLanguage.en);
+    notes.add('The fictional plant is purple.', language: NeuraLanguage.en);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, mute replies");
+    await tester.pump();
+    expect(notes.active.value, isFalse);
+    expect(notes.hasUnsaved, isTrue);
+    expect(notes.phrases.value, 1);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    await native('onFinal', "Neura, open dream room");
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(notes.hasUnsaved, isTrue);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('es: navigation waits for stop and returns mic-off', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, abre el atrio de los sueños");
+    await tester.pump();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.dreamAtrium));
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(find.text("Neura, abre el atrio de los sueños"), findsNothing);
+    await say(tester, "Neura, abre los ajustes de voz");
+    expect(find.byType(NeuraVoiceSettingsScreen), findsOneWidget);
+    Navigator.of(tester.element(find.byType(NeuraVoiceSettingsScreen))).pop();
+    await tester.pumpAndSettle();
+    expect(calls, ['start','stop','start','stop']);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+  });
+
+  testWidgets('es: a partial mode command cannot act', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    await native('onPartial', "Neura, modo guía");
+    await tester.pump();
+    expect(find.byTooltip('Conversation mode: Balanced'), findsOneWidget);
+    await native('onFinal', "Neura, modo guía");
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Conversation mode: Coach'), findsOneWidget);
+    expect(find.text("Neura, modo guía"), findsNothing);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+  });
+
+  testWidgets('es: Safe Mode cancels a pending translated command', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, abre el atrio de los sueños");
+    await tester.pump();
+    SafeBoot.instance.safeMode.value = true;
+    await tester.pump();
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(find.text("Neura, abre el atrio de los sueños"), findsNothing);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('es: unmute never overrides saved Off', (tester) async {
+    await pumpChat(tester);
+    await say(tester, "Neura, activa el sonido de las respuestas");
+    expect(NeuraTtsService.instance.replySpeechMode, NeuraReplySpeechMode.off);
+    expect(find.text('Enable reply speech in Voice settings first.'), findsOneWidget);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+  });
+
+  testWidgets('es: voice help uses the request language without changing recognition', (tester) async {
+    await pumpChat(tester);
+    final before = NeuraLanguagePrefs.instance.listeningLanguage;
+    await say(tester, "Neura, ayuda");
+    expect(find.text("Comandos de voz"), findsOneWidget);
+    expect(NeuraLanguagePrefs.instance.listeningLanguage, before);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls.where((c) => c == 'start'), hasLength(1));
+  });
+
+  testWidgets('es: immediate Stop revokes the chat session before native stop finishes', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, deja de hablar");
+    await tester.pump();
+    expect(find.byTooltip('End hands-free conversation'), findsNothing);
+    await native('onFinal', "Neura, abre el atrio de los sueños");
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('es: stop control 0 pauses synthetic notes before native stop finishes', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    final notes = NeuraNoteSession.instance;
+    notes.start(NeuraLanguage.es);
+    notes.add('The fictional plant is purple.', language: NeuraLanguage.es);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, deja de escuchar");
+    await tester.pump();
+    expect(notes.active.value, isFalse);
+    expect(notes.hasUnsaved, isTrue);
+    expect(notes.phrases.value, 1);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    await native('onFinal', "Neura, abre el atrio de los sueños");
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(notes.hasUnsaved, isTrue);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('es: stop control 1 pauses synthetic notes before native stop finishes', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    final notes = NeuraNoteSession.instance;
+    notes.start(NeuraLanguage.es);
+    notes.add('The fictional plant is purple.', language: NeuraLanguage.es);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, deja de hablar");
+    await tester.pump();
+    expect(notes.active.value, isFalse);
+    expect(notes.hasUnsaved, isTrue);
+    expect(notes.phrases.value, 1);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    await native('onFinal', "Neura, abre el atrio de los sueños");
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(notes.hasUnsaved, isTrue);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('es: stop control 2 pauses synthetic notes before native stop finishes', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    final notes = NeuraNoteSession.instance;
+    notes.start(NeuraLanguage.es);
+    notes.add('The fictional plant is purple.', language: NeuraLanguage.es);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, silencia las respuestas");
+    await tester.pump();
+    expect(notes.active.value, isFalse);
+    expect(notes.hasUnsaved, isTrue);
+    expect(notes.phrases.value, 1);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    await native('onFinal', "Neura, abre el atrio de los sueños");
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(notes.hasUnsaved, isTrue);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('it: navigation waits for stop and returns mic-off', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, apri l’atrio dei sogni");
+    await tester.pump();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.dreamAtrium));
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(find.text("Neura, apri l’atrio dei sogni"), findsNothing);
+    await say(tester, "Neura, apri le impostazioni vocali");
+    expect(find.byType(NeuraVoiceSettingsScreen), findsOneWidget);
+    Navigator.of(tester.element(find.byType(NeuraVoiceSettingsScreen))).pop();
+    await tester.pumpAndSettle();
+    expect(calls, ['start','stop','start','stop']);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+  });
+
+  testWidgets('it: a partial mode command cannot act', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    await native('onPartial', "Neura, modalità guida");
+    await tester.pump();
+    expect(find.byTooltip('Conversation mode: Balanced'), findsOneWidget);
+    await native('onFinal', "Neura, modalità guida");
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Conversation mode: Coach'), findsOneWidget);
+    expect(find.text("Neura, modalità guida"), findsNothing);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+  });
+
+  testWidgets('it: Safe Mode cancels a pending translated command', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, apri l’atrio dei sogni");
+    await tester.pump();
+    SafeBoot.instance.safeMode.value = true;
+    await tester.pump();
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(find.text("Neura, apri l’atrio dei sogni"), findsNothing);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('it: unmute never overrides saved Off', (tester) async {
+    await pumpChat(tester);
+    await say(tester, "Neura, riattiva l’audio delle risposte");
+    expect(NeuraTtsService.instance.replySpeechMode, NeuraReplySpeechMode.off);
+    expect(find.text('Enable reply speech in Voice settings first.'), findsOneWidget);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+  });
+
+  testWidgets('it: voice help uses the request language without changing recognition', (tester) async {
+    await pumpChat(tester);
+    final before = NeuraLanguagePrefs.instance.listeningLanguage;
+    await say(tester, "Neura, aiuto");
+    expect(find.text("Comandi vocali"), findsOneWidget);
+    expect(NeuraLanguagePrefs.instance.listeningLanguage, before);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls.where((c) => c == 'start'), hasLength(1));
+  });
+
+  testWidgets('it: immediate Stop revokes the chat session before native stop finishes', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, smetti di parlare");
+    await tester.pump();
+    expect(find.byTooltip('End hands-free conversation'), findsNothing);
+    await native('onFinal', "Neura, apri l’atrio dei sogni");
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('it: stop control 0 pauses synthetic notes before native stop finishes', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    final notes = NeuraNoteSession.instance;
+    notes.start(NeuraLanguage.it);
+    notes.add('The fictional plant is purple.', language: NeuraLanguage.it);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, smetti di ascoltare");
+    await tester.pump();
+    expect(notes.active.value, isFalse);
+    expect(notes.hasUnsaved, isTrue);
+    expect(notes.phrases.value, 1);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    await native('onFinal', "Neura, apri l’atrio dei sogni");
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(notes.hasUnsaved, isTrue);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('it: stop control 1 pauses synthetic notes before native stop finishes', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    final notes = NeuraNoteSession.instance;
+    notes.start(NeuraLanguage.it);
+    notes.add('The fictional plant is purple.', language: NeuraLanguage.it);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, smetti di parlare");
+    await tester.pump();
+    expect(notes.active.value, isFalse);
+    expect(notes.hasUnsaved, isTrue);
+    expect(notes.phrases.value, 1);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    await native('onFinal', "Neura, apri l’atrio dei sogni");
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(notes.hasUnsaved, isTrue);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('it: stop control 2 pauses synthetic notes before native stop finishes', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    final notes = NeuraNoteSession.instance;
+    notes.start(NeuraLanguage.it);
+    notes.add('The fictional plant is purple.', language: NeuraLanguage.it);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, silenzia le risposte");
+    await tester.pump();
+    expect(notes.active.value, isFalse);
+    expect(notes.hasUnsaved, isTrue);
+    expect(notes.phrases.value, 1);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    await native('onFinal', "Neura, apri l’atrio dei sogni");
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(notes.hasUnsaved, isTrue);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('de: navigation waits for stop and returns mic-off', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, öffne das atrium der träume");
+    await tester.pump();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.dreamAtrium));
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(find.text("Neura, öffne das atrium der träume"), findsNothing);
+    await say(tester, "Neura, öffne die spracheinstellungen");
+    expect(find.byType(NeuraVoiceSettingsScreen), findsOneWidget);
+    Navigator.of(tester.element(find.byType(NeuraVoiceSettingsScreen))).pop();
+    await tester.pumpAndSettle();
+    expect(calls, ['start','stop','start','stop']);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+  });
+
+  testWidgets('de: a partial mode command cannot act', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    await native('onPartial', "Neura, coach-modus");
+    await tester.pump();
+    expect(find.byTooltip('Conversation mode: Balanced'), findsOneWidget);
+    await native('onFinal', "Neura, coach-modus");
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Conversation mode: Coach'), findsOneWidget);
+    expect(find.text("Neura, coach-modus"), findsNothing);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+  });
+
+  testWidgets('de: Safe Mode cancels a pending translated command', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, öffne das atrium der träume");
+    await tester.pump();
+    SafeBoot.instance.safeMode.value = true;
+    await tester.pump();
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(find.text("Neura, öffne das atrium der träume"), findsNothing);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('de: unmute never overrides saved Off', (tester) async {
+    await pumpChat(tester);
+    await say(tester, "Neura, schalte die antworten wieder ein");
+    expect(NeuraTtsService.instance.replySpeechMode, NeuraReplySpeechMode.off);
+    expect(find.text('Enable reply speech in Voice settings first.'), findsOneWidget);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+  });
+
+  testWidgets('de: voice help uses the request language without changing recognition', (tester) async {
+    await pumpChat(tester);
+    final before = NeuraLanguagePrefs.instance.listeningLanguage;
+    await say(tester, "Neura, hilfe");
+    expect(find.text("Sprachbefehle"), findsOneWidget);
+    expect(NeuraLanguagePrefs.instance.listeningLanguage, before);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls.where((c) => c == 'start'), hasLength(1));
+  });
+
+  testWidgets('de: immediate Stop revokes the chat session before native stop finishes', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, hör auf zu reden");
+    await tester.pump();
+    expect(find.byTooltip('End hands-free conversation'), findsNothing);
+    await native('onFinal', "Neura, öffne das atrium der träume");
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('de: stop control 0 pauses synthetic notes before native stop finishes', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    final notes = NeuraNoteSession.instance;
+    notes.start(NeuraLanguage.de);
+    notes.add('The fictional plant is purple.', language: NeuraLanguage.de);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, hör auf zuzuhören");
+    await tester.pump();
+    expect(notes.active.value, isFalse);
+    expect(notes.hasUnsaved, isTrue);
+    expect(notes.phrases.value, 1);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    await native('onFinal', "Neura, öffne das atrium der träume");
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(notes.hasUnsaved, isTrue);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('de: stop control 1 pauses synthetic notes before native stop finishes', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    final notes = NeuraNoteSession.instance;
+    notes.start(NeuraLanguage.de);
+    notes.add('The fictional plant is purple.', language: NeuraLanguage.de);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, hör auf zu reden");
+    await tester.pump();
+    expect(notes.active.value, isFalse);
+    expect(notes.hasUnsaved, isTrue);
+    expect(notes.phrases.value, 1);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    await native('onFinal', "Neura, öffne das atrium der träume");
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(notes.hasUnsaved, isTrue);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('de: stop control 2 pauses synthetic notes before native stop finishes', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    final notes = NeuraNoteSession.instance;
+    notes.start(NeuraLanguage.de);
+    notes.add('The fictional plant is purple.', language: NeuraLanguage.de);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, schalte die antworten stumm");
+    await tester.pump();
+    expect(notes.active.value, isFalse);
+    expect(notes.hasUnsaved, isTrue);
+    expect(notes.phrases.value, 1);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    await native('onFinal', "Neura, öffne das atrium der träume");
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(notes.hasUnsaved, isTrue);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('fr: navigation waits for stop and returns mic-off', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, ouvre l’atrium des rêves");
+    await tester.pump();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.dreamAtrium));
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(find.text("Neura, ouvre l’atrium des rêves"), findsNothing);
+    await say(tester, "Neura, ouvre les réglages de la voix");
+    expect(find.byType(NeuraVoiceSettingsScreen), findsOneWidget);
+    Navigator.of(tester.element(find.byType(NeuraVoiceSettingsScreen))).pop();
+    await tester.pumpAndSettle();
+    expect(calls, ['start','stop','start','stop']);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+  });
+
+  testWidgets('fr: a partial mode command cannot act', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    await native('onPartial', "Neura, mode conseil");
+    await tester.pump();
+    expect(find.byTooltip('Conversation mode: Balanced'), findsOneWidget);
+    await native('onFinal', "Neura, mode conseil");
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Conversation mode: Coach'), findsOneWidget);
+    expect(find.text("Neura, mode conseil"), findsNothing);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+  });
+
+  testWidgets('fr: Safe Mode cancels a pending translated command', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, ouvre l’atrium des rêves");
+    await tester.pump();
+    SafeBoot.instance.safeMode.value = true;
+    await tester.pump();
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(find.text("Neura, ouvre l’atrium des rêves"), findsNothing);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('fr: unmute never overrides saved Off', (tester) async {
+    await pumpChat(tester);
+    await say(tester, "Neura, rétablis le son des réponses");
+    expect(NeuraTtsService.instance.replySpeechMode, NeuraReplySpeechMode.off);
+    expect(find.text('Enable reply speech in Voice settings first.'), findsOneWidget);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+  });
+
+  testWidgets('fr: voice help uses the request language without changing recognition', (tester) async {
+    await pumpChat(tester);
+    final before = NeuraLanguagePrefs.instance.listeningLanguage;
+    await say(tester, "Neura, aide");
+    expect(find.text("Commandes vocales"), findsOneWidget);
+    expect(NeuraLanguagePrefs.instance.listeningLanguage, before);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls.where((c) => c == 'start'), hasLength(1));
+  });
+
+  testWidgets('fr: immediate Stop revokes the chat session before native stop finishes', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, arrête de parler");
+    await tester.pump();
+    expect(find.byTooltip('End hands-free conversation'), findsNothing);
+    await native('onFinal', "Neura, ouvre l’atrium des rêves");
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('fr: stop control 0 pauses synthetic notes before native stop finishes', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    final notes = NeuraNoteSession.instance;
+    notes.start(NeuraLanguage.fr);
+    notes.add('The fictional plant is purple.', language: NeuraLanguage.fr);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, arrête d’écouter");
+    await tester.pump();
+    expect(notes.active.value, isFalse);
+    expect(notes.hasUnsaved, isTrue);
+    expect(notes.phrases.value, 1);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    await native('onFinal', "Neura, ouvre l’atrium des rêves");
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(notes.hasUnsaved, isTrue);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('fr: stop control 1 pauses synthetic notes before native stop finishes', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    final notes = NeuraNoteSession.instance;
+    notes.start(NeuraLanguage.fr);
+    notes.add('The fictional plant is purple.', language: NeuraLanguage.fr);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, arrête de parler");
+    await tester.pump();
+    expect(notes.active.value, isFalse);
+    expect(notes.hasUnsaved, isTrue);
+    expect(notes.phrases.value, 1);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    await native('onFinal', "Neura, ouvre l’atrium des rêves");
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(notes.hasUnsaved, isTrue);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls, ['start','stop']);
+  });
+
+  testWidgets('fr: stop control 2 pauses synthetic notes before native stop finishes', (tester) async {
+    await pumpChat(tester);
+    await startListening(tester);
+    final notes = NeuraNoteSession.instance;
+    notes.start(NeuraLanguage.fr);
+    notes.add('The fictional plant is purple.', language: NeuraLanguage.fr);
+    stopGate = Completer<void>();
+    await native('onFinal', "Neura, coupe le son des réponses");
+    await tester.pump();
+    expect(notes.active.value, isFalse);
+    expect(notes.hasUnsaved, isTrue);
+    expect(notes.phrases.value, 1);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    await native('onFinal', "Neura, ouvre l’atrium des rêves");
+    stopGate!.complete();
+    await tester.pumpAndSettle();
+    expect(shell.room, same(NeuraRoom.penthouse));
+    expect(notes.hasUnsaved, isTrue);
+    expect(NeuraPrefsCache.prefs.containsKey(NeuraQuickNotes.storageKey), isFalse);
+    expect(NeuraSpeechToTextService.instance.isListening, isFalse);
+    expect(calls, ['start','stop']);
+  });
 
   testWidgets(
       'only completed speech changes mode and consumes the local command',
@@ -410,6 +1173,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Voice commands'));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('“Neura, stop listening”'), 200,
+      scrollable: find.descendant(of: find.byType(BottomSheet), matching: find.byType(Scrollable)));
     expect(find.text('“Neura, stop listening”'), findsOneWidget);
     expect(find.text('Chat controls'), findsOneWidget);
     await tester.scrollUntilVisible(
