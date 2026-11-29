@@ -1,3 +1,5 @@
+import 'package:neuro_companion/companion_tools/companion_locale.dart';
+import 'package:neuro_companion/companion_tools/companion_followup_notifications.dart';
 import 'package:neuro_companion/companion_tools/companion_tools_service.dart';
 import 'package:neuro_companion/teaching/neura_teaching_service.dart';
 import 'package:neuro_companion/insights/services/wellbeing_check_service.dart';
@@ -70,6 +72,8 @@ class DataWipeFixture {
     PromiseService.resetWipeGateForTesting();
     NeuraTeachingService.resetWipeGateForTesting();
     CompanionToolsService.resetWipeForTesting();
+    CompanionLocale.resetWipeForTesting();
+    CompanionFollowupNotifications.resetWipeForTesting();
     PortableVaultBackupService.resetWipeGateForTesting();
     LegacyVaultService.resetWipeGateForTesting();
     ScheduledBackupSettings.resetWipeGateForTesting();
