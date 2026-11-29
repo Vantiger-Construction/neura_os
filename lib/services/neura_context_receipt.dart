@@ -19,6 +19,7 @@ class NeuraContextReceipt {
     required this.historyIncludedPrivateContext,
     required this.usedImage,
     required this.savedToLongTermMemory,
+    this.usedSelectedCare = false,
   });
 
   final NeuraReplyRoute route;
@@ -26,6 +27,7 @@ class NeuraContextReceipt {
   final bool usedVisibleHistory;
   final bool usedSelectedText;
   final bool usedPermittedMemory;
+  final bool usedSelectedCare;
   final bool historyIncludedPrivateContext;
   final bool usedImage;
   final bool savedToLongTermMemory;
@@ -40,6 +42,7 @@ class NeuraContextReceipt {
         if (!usedVisibleHistory) 'Current message only',
         if (usedSelectedText) 'Selected text',
         if (usedPermittedMemory) 'Permitted memories',
+        if (usedSelectedCare) 'Selected life chapter or feedback',
         if (usedImage && route == NeuraReplyRoute.onDevice)
           'Image attached (pixels not inspected on-device)',
         if (usedImage && route == NeuraReplyRoute.approvedCloud)
@@ -57,6 +60,7 @@ class NeuraContextReceipt {
         'visible_history': usedVisibleHistory,
         'selected_text': usedSelectedText,
         'permitted_memory': usedPermittedMemory,
+        if (usedSelectedCare) 'selected_care': true,
         'private_history': historyIncludedPrivateContext,
         'image': usedImage,
         'saved_to_long_term_memory': savedToLongTermMemory,
