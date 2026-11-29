@@ -51,6 +51,39 @@ void main() {
     });
   }
 
+  localTest('a late failed poll cannot stop or starve a newer session',
+      () async {
+    final pending = Completer<Map<String, Object?>>();
+    final firstPoll = Completer<void>();
+    final freshPoll = Completer<void>();
+    int? previous;
+    handler = (call) async {
+      if (call.method == 'isAvailable' || call.method == 'start') return true;
+      if (call.method != 'poll') return null;
+      final session = (call.arguments as Map)['session'] as int;
+      previous ??= session;
+      if (previous == session) {
+        if (!firstPoll.isCompleted) firstPoll.complete();
+        return pending.future;
+      }
+      if (!freshPoll.isCompleted) freshPoll.complete();
+      return {
+        'session': session,
+        'listening': true,
+        'text': 'synthetic current phrase'
+      };
+    };
+    expect(await input.startRecording(), isTrue);
+    await firstPoll.future.timeout(const Duration(seconds: 3));
+    await input.stopRecording();
+    expect(await input.startRecording(), isTrue);
+    await freshPoll.future.timeout(const Duration(seconds: 3));
+    pending.completeError(PlatformException(code: 'synthetic-retired-session'));
+    await Future<void>.delayed(Duration.zero);
+    expect(input.isListening, isTrue);
+    expect(calls.where((c) => c.method == 'stop'), hasLength(1));
+  });
+
   localTest('permission denial never starts the native microphone', () async {
     granted = false;
     expect(await input.startRecording(), isFalse);

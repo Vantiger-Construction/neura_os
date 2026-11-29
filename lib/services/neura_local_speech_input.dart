@@ -46,7 +46,7 @@ class NeuraLocalSpeechInput
   Future<String>? _stopping;
   NeuraPresenceLease? _presence;
   bool _listening = false;
-  bool _polling = false;
+  int? _pollingGeneration;
   bool _disposed = false;
   bool _quarantined = false;
   int _generation = 0;
@@ -242,12 +242,16 @@ class NeuraLocalSpeechInput
   };
 
   Future<void> _poll(int generation) async {
-    if (_polling || !_listening || generation != _generation) return;
+    if (_pollingGeneration == generation ||
+        !_listening ||
+        generation != _generation) {
+      return;
+    }
     if (!_allowed) {
       await stopRecording();
       return;
     }
-    _polling = true;
+    _pollingGeneration = generation;
     try {
       final packet = await _channel
           .invokeMapMethod<String, dynamic>('poll', {'session': generation});
@@ -287,10 +291,13 @@ class NeuraLocalSpeechInput
         }
       }
     } catch (_) {
+      if (generation != _generation || !_listening) return;
       await stopRecording();
-      if (!_disposed) _statuses.add('Local speech input is unavailable.');
+      if (!_disposed && _generation == generation + 1) {
+        _statuses.add('Local speech input is unavailable.');
+      }
     } finally {
-      _polling = false;
+      if (_pollingGeneration == generation) _pollingGeneration = null;
     }
   }
 
@@ -328,6 +335,7 @@ class NeuraLocalSpeechInput
     } catch (_) {
       // Do not return a transcript or start another session if shutdown has
       // not been acknowledged. Native host teardown also releases capture.
+      _lastFailure = 'capture_unconfirmed';
       final firstFailure = !_quarantined;
       _quarantined = true;
       if (!_disposed && firstFailure) {

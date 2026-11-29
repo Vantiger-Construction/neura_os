@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -123,8 +124,9 @@ void main() {
     final options = await service.availableVoices();
     await service.setVoice(options.singleWhere((v) => v.locale == 'en-GB'));
     expect(
-        NeuraPrefsCache.prefs.getString('neura.tts.voice_name'), 'Same name');
-    expect(NeuraPrefsCache.prefs.getString('neura.tts.voice_locale'), 'en-GB');
+        jsonDecode(
+            NeuraPrefsCache.prefs.getString('neura.tts.voice_for.v2.en')!),
+        {'name': 'Same name', 'locale': 'en-GB'});
     expect(service.selectedVoiceLocale, 'en-GB');
     await service.dispose();
     service = NeuraTtsService.forTesting(native);

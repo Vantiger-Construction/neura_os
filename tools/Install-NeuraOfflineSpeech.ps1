@@ -12,8 +12,7 @@ person-run step that does it, once, and only when -AcceptModelLicense is given:
      (-Model English, the default) or multilingual Whisper with the Silero
      voice-activity model (-Model MultilingualBase or MultilingualSmall),
      which hears and identifies English, Spanish, Italian, German and French.
-  2. Verifies each archive against -SdkSha256 / -ModelSha256 when given;
-     otherwise prints the hashes so you can record and pin them.
+  2. Requires the reviewed SHA-256 for every archive and staged model file.
   3. Copies the four model files into -ModelDir and writes
      neura-asr-manifest.json (profile, file SHA-256 values, license evidence,
      networkRequired: false), the format NeuraOnDeviceAsrPackageManifest checks.
@@ -153,6 +152,26 @@ if (-not $AcceptModelLicense) {
     exit 2
 }
 
+if ($SherpaVersion -ne '1.12.14') { throw 'This build requires Sherpa v1.12.14.' }
+$trustedSdk = '78fa331bac4d20828a867b14283950727ce668fe751d1a792352b7e035b0ffe1'
+$trustedModels = @{
+    English = '639e25b578e9e997131402199419c13a941f8e4e198e2da1ce57dbf5cf401282'
+    MultilingualBase = '911b2083efd7c0dca2ac3b358b75222660dc09fb716d64fbfc417ba6c99ff3de'
+    MultilingualSmall = '486a46afbb7ba798507190ffe02fea2dd726049af212e774537efac6afb210a6'
+}
+$trustedVad = '9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6'
+if (($SdkSha256 -and $SdkSha256 -ne $trustedSdk) -or
+    ($ModelSha256 -and $ModelSha256 -ne $trustedModels[$Model]) -or
+    ($VadSha256 -and $VadSha256 -ne $trustedVad)) { throw 'Supplied digest differs from the reviewed release.' }
+$SdkSha256 = $trustedSdk
+$ModelSha256 = $trustedModels[$Model]
+$VadSha256 = $trustedVad
+$trustedFiles = @{}
+Import-Csv -LiteralPath (Join-Path $PSScriptRoot '../windows/runner/neura_asr_pins.csv') -Header Profile,Name,Digest |
+    Where-Object { $_.Profile -eq $profileId } |
+    ForEach-Object { $trustedFiles[$_.Name] = $_.Digest }
+if ($trustedFiles.Count -ne 4) { throw 'Incomplete pinned model profile.' }
+
 function Get-VerifiedArchive {
     param(
         [Parameter(Mandatory)][string]$Url,
@@ -166,16 +185,10 @@ function Get-VerifiedArchive {
         Move-Item -LiteralPath $partial -Destination $Destination -Force
     }
     $actual = (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($ExpectedSha256) {
-        if ($actual -ne $ExpectedSha256.ToLowerInvariant()) {
-            Remove-Item -LiteralPath $Destination -Force
-            throw "SHA-256 mismatch for $(Split-Path -Leaf $Destination). Expected $ExpectedSha256, got $actual. The file was deleted."
-        }
-        Write-Host "Verified $(Split-Path -Leaf $Destination)"
-    } else {
-        Write-Warning "No pinned hash given for $(Split-Path -Leaf $Destination). SHA-256: $actual"
-        Write-Warning 'Record it and pass it next time (-SdkSha256 / -ModelSha256) to pin this download.'
+    if ($ExpectedSha256 -notmatch '^[0-9a-fA-F]{64}$' -or $actual -ne $ExpectedSha256) {
+        throw "Archive verification failed for $(Split-Path -Leaf $Destination)."
     }
+    Write-Host "Verified $(Split-Path -Leaf $Destination)"
     return $actual
 }
 
@@ -188,12 +201,14 @@ function Expand-TarBz2([string]$Archive, [string]$Into) {
 
 function Find-One([string]$Under, [string]$Filter) {
     $found = @(Get-ChildItem -LiteralPath $Under -Recurse -File -Filter $Filter)
-    if ($found.Count -eq 0) { throw "Could not find $Filter under $Under" }
+    if ($found.Count -ne 1) { throw "Could not find $Filter under $Under" }
     return $found[0]
 }
 
 $InstallRoot = [IO.Path]::GetFullPath($InstallRoot)
 if ($InstallRoot.StartsWith('\\')) { throw 'Install the model on a local drive, not a network path.' }
+# Publish a new isolated installation only after every byte has been checked.
+$InstallRoot = Join-Path $InstallRoot ([guid]::NewGuid().ToString('N'))
 $downloads = Join-Path $InstallRoot 'downloads'
 $sdkRoot = Join-Path $InstallRoot "sherpa-onnx-$SherpaVersion"
 $ModelDir = Join-Path $InstallRoot $profileId
@@ -209,7 +224,9 @@ if (-not (Test-Path -LiteralPath $sdkRoot)) {
 $sherpaHeader = Find-One $sdkRoot 'c-api.h'
 $sherpaInclude = $sherpaHeader.Directory.Parent.Parent.FullName
 $sherpaLib = (Find-One $sdkRoot 'sherpa-onnx-c-api.lib').FullName
-$sherpaDlls = @(Get-ChildItem -LiteralPath $sdkRoot -Recurse -File -Filter '*.dll')
+$sdkLibDir = Split-Path $sherpaLib -Parent
+$sherpaDlls = @('sherpa-onnx-c-api.dll', 'onnxruntime.dll', 'onnxruntime_providers_shared.dll') |
+    ForEach-Object { Get-Item -LiteralPath (Join-Path $sdkLibDir $_) }
 
 # --- 2. Model ---------------------------------------------------------------
 $modelName = "$modelArchiveName.tar.bz2"
@@ -237,6 +254,10 @@ if ($needsVad) {
     $vadEvidence = " Voice activity model from $vadUrl (SHA-256 $vadHash)."
 }
 
+foreach ($name in $trustedFiles.Keys) {
+    if ($fileHashes[$name] -ne $trustedFiles[$name]) { throw "Unverified staged file: $name" }
+}
+
 $manifest = [ordered]@{
     profileId = $profileId
     fileSha256 = $fileHashes
@@ -247,21 +268,8 @@ $manifest = [ordered]@{
 $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $ModelDir 'neura-asr-manifest.json') -Encoding UTF8
 Write-Host "Model ready in $ModelDir"
 
-# --- 3. Opt in --------------------------------------------------------------
-if ($SetEnvironment) {
-    Set-UserVariable 'NEURA_ON_DEVICE_ASR_ENABLE' '1'
-    Set-UserVariable 'NEURA_ON_DEVICE_ASR_MODEL_DIR' $ModelDir
-    Set-UserVariable 'NEURA_ON_DEVICE_ASR_MODEL_PROFILE' $profileId
-    Write-Host 'Offline streaming recognition is opted in for your Windows user.'
-} else {
-    Write-Host 'Not opted in yet. Re-run with -SetEnvironment, or set:'
-    Write-Host "  NEURA_ON_DEVICE_ASR_ENABLE=1"
-    Write-Host "  NEURA_ON_DEVICE_ASR_MODEL_DIR=$ModelDir"
-    Write-Host "  NEURA_ON_DEVICE_ASR_MODEL_PROFILE=$profileId"
-}
-
 # --- 4. PortAudio and build -------------------------------------------------
-if (-not $PortAudioRoot -and $VcpkgRoot) {
+if ($Build -and -not $PortAudioRoot -and $VcpkgRoot) {
     $vcpkg = Join-Path $VcpkgRoot 'vcpkg.exe'
     if (-not (Test-Path -LiteralPath $vcpkg)) { throw "vcpkg.exe not found in $VcpkgRoot" }
     & $vcpkg install 'portaudio:x64-windows'
@@ -269,11 +277,7 @@ if (-not $PortAudioRoot -and $VcpkgRoot) {
     $PortAudioRoot = Join-Path $VcpkgRoot 'installed\x64-windows'
 }
 
-if (-not $Build) {
-    Write-Host ''
-    Write-Host 'To build Neura with the offline recognizer, re-run with -Build (and -PortAudioRoot or -VcpkgRoot).'
-    return
-}
+if ($Build) {
 if (-not $PortAudioRoot) { throw 'Building needs PortAudio: pass -PortAudioRoot or -VcpkgRoot.' }
 $portAudioHeader = Join-Path $PortAudioRoot 'include\portaudio.h'
 $portAudioLib = Join-Path $PortAudioRoot 'lib\portaudio.lib'
@@ -308,4 +312,18 @@ try {
     }
 } finally {
     Pop-Location
+}
+
+}
+# --- 3. Opt in --------------------------------------------------------------
+if ($SetEnvironment) {
+    Set-UserVariable 'NEURA_ON_DEVICE_ASR_MODEL_DIR' $ModelDir
+    Set-UserVariable 'NEURA_ON_DEVICE_ASR_MODEL_PROFILE' $profileId
+    Set-UserVariable 'NEURA_ON_DEVICE_ASR_ENABLE' '1'
+    Write-Host 'Offline streaming recognition is opted in for your Windows user.'
+} else {
+    Write-Host 'Not opted in yet. Re-run with -SetEnvironment, or set:'
+    Write-Host "  NEURA_ON_DEVICE_ASR_ENABLE=1"
+    Write-Host "  NEURA_ON_DEVICE_ASR_MODEL_DIR=$ModelDir"
+    Write-Host "  NEURA_ON_DEVICE_ASR_MODEL_PROFILE=$profileId"
 }

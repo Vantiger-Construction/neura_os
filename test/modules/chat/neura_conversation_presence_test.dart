@@ -1,3 +1,4 @@
+import '../../helpers/synthetic_device_key.dart';
 import 'package:neuro_companion/companion_tools/companion_tools_screen.dart';
 import 'package:neuro_companion/companion_tools/companion_privacy.dart';
 import 'dart:async';
@@ -44,6 +45,8 @@ import 'package:neuro_companion/profiles/local_profile_service.dart';
 const _nativeVisemes = bool.fromEnvironment('NEURA_VALIDATE_NATIVE_VISEMES');
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   const asr = MethodChannel('neura/local_speech_input');
   const sapi = MethodChannel('neura/speech_synthesis');
@@ -125,7 +128,7 @@ void main() {
     SafeBoot.instance.safeMode.value = false;
     WakeWordPrefsController.instance.enabled.value = false;
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await NeuraPrefsCache.prefs.clear();
+    await resetSyntheticDeviceKey();
     PromiseService.instance.resetAfterDataWipe();
     ollama = NeuraOllamaChat(supported: true);
     ai = NeuraAiService.forTesting(
@@ -179,7 +182,17 @@ void main() {
     });
     binding.defaultBinaryMessenger.setMockMethodCallHandler(sapi, (call) async {
       nativeCalls.add('sapi:${call.method}');
-      if (call.method == 'getVoices') return <dynamic>[];
+      if (call.method == 'getVoices') {
+        return <dynamic>[
+          for (final locale in ['en-US', 'es-ES', 'it-IT', 'de-DE', 'fr-FR'])
+            {
+              'name': 'Synthetic',
+              'locale': locale,
+              'gender': 'female',
+              'network_required': '0'
+            }
+        ];
+      }
       if (call.method == 'speak') {
         speechId = (call.arguments as Map)['id'] as int;
       }
@@ -343,16 +356,18 @@ void main() {
     await drain(tester);
   }
 
-  Future<SnackBarAction> caughtPromise(WidgetTester tester) async {
+  Future<SnackBarAction> caughtPromise(WidgetTester tester,
+      {String message = "I'll call my sister tonight.",
+      String reviewLabel = 'Review'}) async {
     await chat(tester);
     modelReply = 'A fictional local reply.';
     speechState = 'completed';
-    await tester.enterText(find.byType(TextField), "I'll call Sam tonight.");
+    await tester.enterText(find.byType(TextField), message);
     await tester.tap(find.byTooltip('Send'));
     await drain(tester);
     final review = find.descendant(
         of: find.byType(SnackBar),
-        matching: find.widgetWithText(SnackBarAction, 'Review'));
+        matching: find.widgetWithText(SnackBarAction, reviewLabel));
     expect(review, findsOneWidget);
     expect(NeuraPrefsCache.prefs.containsKey('neura_promises'), isFalse);
     return tester.widget<SnackBarAction>(review);
@@ -500,30 +515,90 @@ void main() {
     expect(find.byTooltip('End hands-free conversation'), findsNothing);
   });
 
-  for (final save in [false, true]) {
-    conversationTest('caught commitment requires exact review (save: $save)',
-        (tester) async {
-      final action = await caughtPromise(tester);
-      action.onPressed();
-      await tester.pumpAndSettle();
-      expect(find.text('Save this commitment?'), findsOneWidget);
-      expect(NeuraPrefsCache.prefs.containsKey('neura_promises'), isFalse);
-      await tester.tap(find.text(save ? 'Save commitment' : 'No thanks'));
-      await drain(tester);
-      final stored = await tester.runAsync(() => PromiseService.instance.all());
-      expect(stored!.length, save ? 1 : 0);
-      if (save) {
-        expect(stored.single.description, 'Call Sam tonight');
-        expect(stored.single.dueAt, isNull);
-        // Replaying the captured action cannot create a second promise.
+  const commitmentCases = [
+    <String, String>{
+      "code": "en",
+      "text": "I'll call my sister tomorrow.",
+      "review": "Review",
+      "title": "Save this commitment?",
+      "save": "Save commitment",
+      "decline": "No thanks",
+      "body":
+          "This saves only the commitment shown above to your local promise list. That list is encrypted on this device. It does not set a reminder or send a message.",
+    },
+    <String, String>{
+      "code": "es",
+      "text": "Voy a llamar a mi hermana mañana.",
+      "review": "Revisar",
+      "title": "¿Guardar este compromiso?",
+      "save": "Guardar compromiso",
+      "decline": "No, gracias",
+      "body":
+          "Solo se guarda el compromiso que aparece arriba en tu lista local de compromisos. La lista se guarda cifrada en este dispositivo. No se programa ningún recordatorio ni se envía ningún mensaje.",
+    },
+    <String, String>{
+      "code": "it",
+      "text": "Chiamerò mia sorella domani.",
+      "review": "Rivedi",
+      "title": "Salvare questo impegno?",
+      "save": "Salva impegno",
+      "decline": "No, grazie",
+      "body":
+          "Viene salvato solo l’impegno mostrato qui sopra nel tuo elenco locale di impegni. L’elenco è conservato in forma cifrata su questo dispositivo. Non viene impostato alcun promemoria né inviato alcun messaggio.",
+    },
+    <String, String>{
+      "code": "de",
+      "text": "Ich werde morgen meine Schwester anrufen.",
+      "review": "Prüfen",
+      "title": "Diese Zusage speichern?",
+      "save": "Zusage speichern",
+      "decline": "Nein, danke",
+      "body":
+          "Nur die oben gezeigte Zusage wird in deiner lokalen Zusagenliste gespeichert. Die Liste wird verschlüsselt auf diesem Gerät gespeichert. Es wird keine Erinnerung eingerichtet und keine Nachricht gesendet.",
+    },
+    <String, String>{
+      "code": "fr",
+      "text": "Je vais appeler ma sœur demain.",
+      "review": "Vérifier",
+      "title": "Enregistrer cet engagement ?",
+      "save": "Enregistrer l’engagement",
+      "decline": "Non merci",
+      "body":
+          "Seul l’engagement affiché ci-dessus est enregistré dans ta liste locale d’engagements. La liste est chiffrée sur cet appareil. Aucun rappel n’est programmé et aucun message n’est envoyé.",
+    },
+  ];
+  for (final entry in commitmentCases) {
+    for (final save in [false, true]) {
+      conversationTest(
+          'caught commitment requires exact review (${entry['code']}, save: $save)',
+          (tester) async {
+        final action = await caughtPromise(tester,
+            message: entry['text']!, reviewLabel: entry['review']!);
         action.onPressed();
+        await tester.pumpAndSettle();
+        expect(find.text(entry['title']!), findsOneWidget);
+        expect(NeuraPrefsCache.prefs.containsKey('neura_promises'), isFalse);
+        expect(find.text('“${entry['text']}”\n\n${entry['body']}'),
+            findsOneWidget);
+        await tester.tap(find.text(save ? entry['save']! : entry['decline']!));
         await drain(tester);
-        expect(
-            (await tester.runAsync(() => PromiseService.instance.all()))!
-                .length,
-            1);
-      }
-    });
+        final stored =
+            await tester.runAsync(() => PromiseService.instance.all());
+        expect(stored!.length, save ? 1 : 0);
+        if (save) {
+          expect(stored.single.description, entry['text']);
+          expect(stored.single.sourceLanguageCode, entry['code']);
+          expect(stored.single.dueAt, isNull);
+          // Replaying the captured action cannot create a second promise.
+          action.onPressed();
+          await drain(tester);
+          expect(
+              (await tester.runAsync(() => PromiseService.instance.all()))!
+                  .length,
+              1);
+        }
+      });
+    }
   }
 
   for (final profile in [false, true]) {
@@ -788,6 +863,31 @@ void main() {
         expect(
             find.textContaining('Offline reply unavailable.'), findsOneWidget);
       }
+    });
+  }
+
+  for (final keyboard in [false, true]) {
+    conversationTest(
+        'explicit composer send waits for microphone closure (keyboard: $keyboard)',
+        (tester) async {
+      await chat(tester);
+      await tester.tap(find.byTooltip('Talk freely (hands-free)'));
+      await drain(tester);
+      expect(asrListening, isTrue);
+      asrStop = Completer<void>();
+      await tester.enterText(
+          find.byType(TextField), 'Fictional edited message');
+      if (keyboard) {
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+      } else {
+        await tester.tap(find.byTooltip('Send'));
+      }
+      await tester.pump();
+      expect(payloads, isEmpty);
+      asrStop!.complete();
+      await drain(tester);
+      expect(asrListening, isFalse);
+      expect(payloads, hasLength(1));
     });
   }
 

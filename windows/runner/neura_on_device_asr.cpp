@@ -7,6 +7,7 @@
 
 #if defined(NEURA_WINDOWS_ON_DEVICE_ASR)
 #include "neura_asr_session.h"
+#include "neura_asr_trust.h"
 #include "neura_segmented_asr.h"
 #include <portaudio.h>
 #include <sherpa-onnx/c-api/c-api.h>
@@ -146,7 +147,7 @@ class NeuraOnDeviceAsr::Impl
     if (!RuntimeOptedIn() || !SupportedLanguage(language)) return false;
 #if defined(NEURA_WINDOWS_ON_DEVICE_ASR)
     // Device availability can change even after a model was initialized.
-    return EnsureInitialized(language) && HasCompatibleInput();
+    return !capture_uncertain_ && EnsureInitialized(language) && HasCompatibleInput();
 #else
     return false;
 #endif
@@ -171,6 +172,22 @@ class NeuraOnDeviceAsr::Impl
 #else
     static_cast<void>(discard);
     return {};
+#endif
+  }
+
+  bool CaptureUncertain() const {
+#if defined(NEURA_WINDOWS_ON_DEVICE_ASR)
+    return capture_uncertain_;
+#else
+    return false;
+#endif
+  }
+
+  bool DecodeFailed() const {
+#if defined(NEURA_WINDOWS_ON_DEVICE_ASR)
+    return session_.failed();
+#else
+    return false;
 #endif
   }
 
@@ -256,15 +273,21 @@ class NeuraOnDeviceAsr::Impl
     Impl& impl_;
   };
 
+  struct AudioCallback {
+    std::mutex lock;
+    Capture capture = nullptr;
+    void* context = nullptr;
+  };
+
   static int RecordCallback(const void* input_buffer, void*,
                             unsigned long frames_per_buffer,
                             const PaStreamCallbackTimeInfo*,
                             PaStreamCallbackFlags, void* user_data) {
-    auto* self = static_cast<Impl*>(user_data);
-    return self->capture_(static_cast<const float*>(input_buffer),
-                          frames_per_buffer, self->capture_context_)
-               ? paContinue
-               : paComplete;
+    auto* gate = static_cast<AudioCallback*>(user_data);
+    std::unique_lock<std::mutex> guard(gate->lock, std::try_to_lock);
+    if (!guard.owns_lock() || gate->capture == nullptr) return paAbort;
+    return gate->capture(static_cast<const float*>(input_buffer),
+                         frames_per_buffer, gate->context) ? paContinue : paComplete;
   }
 
   bool HasCompatibleInput() const {
@@ -325,6 +348,8 @@ class NeuraOnDeviceAsr::Impl
     }
 
     const auto profile = ReadEnvironment(kModelProfile);
+    neura::VerifiedModelFiles files;
+    if (!files.Verify(model_directory, profile)) return false;
     if (IsWhisperProfile(profile)) {
       return EnsureWhisper(model_directory, profile, language);
     }
@@ -463,8 +488,9 @@ class NeuraOnDeviceAsr::Impl
   }
 
   bool OpenInput(Capture capture, void* context) override {
-    capture_ = capture;
-    capture_context_ = context;
+    callback_ = std::make_unique<AudioCallback>();
+    callback_->capture = capture;
+    callback_->context = context;
     PaStreamParameters input{};
     input.device = Pa_GetDefaultInputDevice();
     const PaDeviceInfo* device = Pa_GetDeviceInfo(input.device);
@@ -474,7 +500,7 @@ class NeuraOnDeviceAsr::Impl
     input.suggestedLatency = device->defaultLowInputLatency;
     return Pa_OpenStream(&audio_stream_, &input, nullptr, 16000.0,
                          paFramesPerBufferUnspecified, paClipOff,
-                         &RecordCallback, this) == paNoError;
+                         &RecordCallback, callback_.get()) == paNoError;
   }
 
   bool StartInput() override {
@@ -483,8 +509,21 @@ class NeuraOnDeviceAsr::Impl
 
   void CloseInput() noexcept override {
     if (audio_stream_ != nullptr) {
-      if (Pa_IsStreamActive(audio_stream_) == 1) Pa_StopStream(audio_stream_);
-      Pa_CloseStream(audio_stream_);
+      {
+        std::lock_guard<std::mutex> guard(callback_->lock);
+        callback_->capture = nullptr;
+        callback_->context = nullptr;
+      }
+      if (Pa_IsStreamActive(audio_stream_) == 1 &&
+          Pa_StopStream(audio_stream_) != paNoError) {
+        Pa_AbortStream(audio_stream_);
+      }
+      if (Pa_CloseStream(audio_stream_) != paNoError) {
+        // A driver may still call this pointer. It is now detached from all
+        // application state; keep this one inert gate until process exit.
+        capture_uncertain_ = true;
+        static_cast<void>(callback_.release());
+      }
       audio_stream_ = nullptr;
     }
   }
@@ -560,8 +599,8 @@ class NeuraOnDeviceAsr::Impl
   std::unique_ptr<neura::SegmentedRecognizer> segmented_;
   bool running_ = false;
   PaStream* audio_stream_ = nullptr;
-  Capture capture_ = nullptr;
-  void* capture_context_ = nullptr;
+  bool capture_uncertain_ = false;
+  std::unique_ptr<AudioCallback> callback_;
   bool port_audio_initialized_ = false;
   std::string encoder_path_;
   std::string decoder_path_;
@@ -598,6 +637,10 @@ void NeuraOnDeviceAsr::HandleMethodCall(
     const flutter::MethodCall<flutter::EncodableValue>& call,
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
   if (call.method_name() == "isAvailable") {
+    if (impl_->CaptureUncertain()) {
+      result->Error("capture_unconfirmed");
+      return;
+    }
     result->Success(flutter::EncodableValue(
         impl_->IsAvailable(LanguageArgument(call.arguments()))));
     return;
@@ -611,6 +654,7 @@ void NeuraOnDeviceAsr::HandleMethodCall(
     const uint64_t next_generation = ++generation_;
     listening_ =
         impl_->Start(next_generation, LanguageArgument(call.arguments()));
+    if (impl_->CaptureUncertain()) { result->Error("capture_unconfirmed"); return; }
     result->Success(flutter::EncodableValue(listening_));
     return;
   }
@@ -632,6 +676,8 @@ void NeuraOnDeviceAsr::HandleMethodCall(
     }
     std::string transcript = impl_->Stop(discard);
     ClearPendingSegments();
+    if (impl_->CaptureUncertain()) { result->Error("capture_unconfirmed"); return; }
+    if (!discard && impl_->DecodeFailed()) { result->Error("decode_failed"); return; }
     result->Success(flutter::EncodableValue(std::move(transcript)));
     return;
   }

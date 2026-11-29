@@ -55,7 +55,7 @@ class RelationshipInsightService {
         title: 'Reconnect softly',
         description:
             'A short “thinking of you” message can keep important relationships from drifting.',
-        actionLabel: 'Send a gentle ping',
+        actionLabel: 'Review connections',
         reasons: reasons,
       );
     }

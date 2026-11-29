@@ -1,3 +1,5 @@
+import '../services/neura_quick_notes.dart';
+import '../services/neura_spoken_lexicon_store.dart';
 import '../insights/services/wellbeing_check_service.dart';
 import '../insights/services/weekly_summarist_service.dart';
 import '../relationships/services/promise_service.dart';
@@ -24,6 +26,7 @@ abstract final class LocalProfileRuntime {
     WellbeingCheckService.instance.invalidateSession();
     WeeklySummaristService.instance.invalidateSession();
     PromiseService.instance.invalidateSession();
+    NeuraSpokenLexiconStore.instance.invalidate();
     PromiseGardenService.instance.reset();
     NeuraAiService.instance.cancelActiveGeneration();
     CompanionMemoryService.revokeAllForProfileBoundary();
@@ -32,8 +35,10 @@ abstract final class LocalProfileRuntime {
     // Attempt every shutdown; activation fails if any owner cannot stop.
     final results = await Future.wait([
       _attempt(WellbeingCheckService.instance.drainForDataWipe),
-      _attempt(WeeklySummaristService.instance.drainForDataWipe),
+      _attempt(WeeklySummaristService.instance.drainSessionWrites),
       _attempt(PromiseService.instance.drainForDataWipe),
+      _attempt(NeuraSpokenLexiconStore.instance.drain),
+      _attempt(NeuraQuickNotes.drainAllForDataWipe),
       _attempt(NeuraLocalSpeechInput.instance.shutdownForDataWipe),
       _attempt(NeuraVoiceInputRouter.instance.shutdownOnDeviceForDataWipe),
       _attempt(NeuraSpeechToTextService.instance.shutdownForProfiles),

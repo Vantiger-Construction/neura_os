@@ -53,7 +53,14 @@ class _SyntheticTts extends FlutterTts {
   Future<dynamic> setVoice(Map<String, String> voice) async =>
       onVoice == null ? 1 : await onVoice!();
   @override
-  Future<dynamic> get getVoices async => <dynamic>[];
+  Future<dynamic> get getVoices async => <dynamic>[
+        {
+          'name': 'Synthetic',
+          'locale': 'en-US',
+          'gender': 'female',
+          'network_required': '0'
+        }
+      ];
 
   @override
   Future<dynamic> speak(String text, {bool focus = false}) async {
@@ -154,7 +161,10 @@ void main() {
     await tester.pump();
     await first;
     await second;
-    expect(native.calls.where((call) => call == 'rate').length, 1);
+    // Selecting a native voice can reset its rate. Volume is applied once
+    // during shared initialization, then the selected voice gets its rate.
+    expect(native.calls.where((call) => call == 'volume').length, 1);
+    expect(native.calls.where((call) => call == 'rate').length, 2);
     expect(native.spoken, ['Synthetic shared initialization.']);
     await native.event('speak.onComplete');
     await speech;
