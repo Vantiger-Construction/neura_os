@@ -89,7 +89,11 @@ class NeuraQuickNotes {
     Future<Map<String, dynamic>> Function(String)? decrypt,
     DateTime Function()? now,
   })  : _encrypt = encrypt ??
-            ((json) async => (await MemoryCrypto.demo()).encryptJson(json)),
+            ((json) async {
+              final crypto = await MemoryCrypto.demo();
+              crypto.requireOsBackedKey();
+              return crypto.encryptJson(json);
+            }),
         _decrypt = decrypt ??
             ((blob) async => (await MemoryCrypto.demo()).decryptJson(blob)),
         _now = now ?? DateTime.now;

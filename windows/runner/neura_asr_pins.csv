@@ -1,0 +1,12 @@
+zipformer-en-2023-06-26-int8,encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx,563fde436d16cf7607cf408cd6b30909819d03162652ef389c2450ced3f45ac1
+zipformer-en-2023-06-26-int8,decoder-epoch-99-avg-1-chunk-16-left-128.onnx,7bf787f90b194b307e5a4ad6a34fadb4e748304c35f78a8d66358a05b13ee6ef
+zipformer-en-2023-06-26-int8,joiner-epoch-99-avg-1-chunk-16-left-128.int8.onnx,d944208d660d67c8d72cd2acaeac971fa5ceb8c80e76c1968148846fedd6e297
+zipformer-en-2023-06-26-int8,tokens.txt,49e3c2646595fd907228b3c6787069658f67b17377c60aeb8619c4551b2316fb
+whisper-base-int8,base-encoder.int8.onnx,0b8fb1304b6109976038efff5ace81720e00386f3ff6b54ee8c75291ca0a1e11
+whisper-base-int8,base-decoder.int8.onnx,9759d217388a01b3a4c7c15533201067b48ae819c4daafc8624e64b9409dc02d
+whisper-base-int8,base-tokens.txt,b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126
+whisper-base-int8,silero_vad.onnx,9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6
+whisper-small-int8,small-encoder.int8.onnx,4cbe7b22fa9026b843b60a68640c747de05bafb1a11b57edc0e66c232d9f33a9
+whisper-small-int8,small-decoder.int8.onnx,acad50b5c782696e91b55914cc5ab4f756f1532f76e22aa6fc615f39fb69a8ee
+whisper-small-int8,small-tokens.txt,b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126
+whisper-small-int8,silero_vad.onnx,9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6

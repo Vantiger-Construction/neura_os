@@ -9,6 +9,14 @@ on:
       - 'test/avatar/sapi_viseme_map_test.dart'
       - 'test/services/neura_native_viseme_lifecycle_test.dart'
       - 'lib/services/neura_tts_service.dart'
+      - 'tools/Test-NeuraEnabledSpeechBuild.ps1'
+      - 'tools/Install-NeuraOfflineSpeech.ps1'
+      - 'tools/asr_harness/**'
+      - 'windows/runner/neura_asr*'
+      - 'windows/runner/neura_on_device_asr*'
+      - 'lib/services/neura_on_device_speech_input.dart'
+      - 'lib/services/neura_onnx_int4_speech_engine.dart'
+      - 'lib/services/neura_voice_input_router.dart'
       - 'lib/services/neura_local_speech_input.dart'
       - 'lib/services/neura_speech_input.dart'
       - 'lib/services/neura_startup_voice_prefs.dart'
@@ -112,3 +120,44 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $legacy = Get-ChildItem build/windows -Recurse -Filter flutter_tts_plugin.dll
           if ($legacy) { throw 'Legacy flutter_tts plugin unexpectedly bundled in Windows output' }
+
+      - name: Compile the enabled Sherpa runner and verify imports
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdk = Join-Path $env:RUNNER_TEMP 'verified-sherpa'
+          New-Item -Path $sdk -ItemType Directory | Out-Null
+          $archive = Join-Path $sdk 'sdk.tar.bz2'
+          Invoke-WebRequest 'https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.14/sherpa-onnx-v1.12.14-win-x64-shared.tar.bz2' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '78fa331bac4d20828a867b14283950727ce668fe751d1a792352b7e035b0ffe1') { throw 'Unexpected SDK archive' }
+          tar -xf $archive -C $sdk
+          if ($LASTEXITCODE) { throw 'SDK extraction failed' }
+          $vcpkg = $env:VCPKG_INSTALLATION_ROOT
+          & (Join-Path $vcpkg 'vcpkg.exe') install portaudio:x64-windows --disable-metrics
+          if ($LASTEXITCODE) { throw 'PortAudio build failed' }
+          ./tools/Test-NeuraEnabledSpeechBuild.ps1 -BuildDirectory build/windows/x64 -SdkDirectory $sdk -PortAudioDirectory (Join-Path $vcpkg 'installed/x64-windows')
+          ./tools/Test-NeuraWindowsOnDeviceAsrContract.ps1 -RunNativeHarness
+      - name: Package the checked enabled Windows preview
+        shell: pwsh
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP 'enabled-speech-preview'
+          New-Item -ItemType Directory -Path $output | Out-Null
+          $runner = 'build/windows/x64/runner/Release'
+          $zip = Join-Path $output 'Neura-Windows-Sherpa-preview.zip'
+          Compress-Archive -Path "$runner/*" -DestinationPath $zip -CompressionLevel Optimal
+          @{
+            testedCommit = (git rev-parse HEAD)
+            sourceHead = $env:PR_HEAD
+            tree = (git rev-parse 'HEAD^{tree}')
+            sdkVersion = '1.12.14'
+            zipSHA256 = (Get-FileHash $zip -Algorithm SHA256).Hash
+            exeSHA256 = (Get-FileHash "$runner/neuro_companion.exe" -Algorithm SHA256).Hash
+            physicalAcceptance = 'pending'
+          } | ConvertTo-Json | Set-Content (Join-Path $output 'manifest.json') -Encoding utf8
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Neura-Windows-Sherpa-preview
+          path: ${{ runner.temp }}/enabled-speech-preview/
+          if-no-files-found: error

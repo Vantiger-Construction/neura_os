@@ -960,8 +960,14 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _patienceTimer = null;
     try {
       final last = await _voiceInput.stopRecording();
-      // Every phrase of the turn, not only the latest one, with the person's
-      // confirmed corrections applied.
+      final router = _voiceInput;
+      if (router is NeuraVoiceInputRouter &&
+          (router.lastFailure == 'capture_unconfirmed' ||
+              router.lastFailure == 'decode_failed')) {
+        await _endConversation();
+        return;
+      }
+      // Route literal commands and note intent before any dictionary correction.
       final text = _heard.isNotEmpty ? _heard : last;
       _clearPatience();
       if (!_voiceSessionActive(session)) return;
@@ -1691,6 +1697,47 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
       _lines.skip(1).map((line) => line.text).toList(),
     );
     if (first > 0) _lines.removeRange(1, first + 1);
+  }
+
+  bool _manualSendPending = false;
+
+  Future<void> _sendFromComposer() async {
+    if (_manualSendPending || _turnEnding) return;
+    if (!_listening && !_startingListening && !_voiceInput.isListening) {
+      await _send();
+      return;
+    }
+    final draft = _controller.text.trim();
+    if (draft.isEmpty) return;
+    final session = _voiceSession;
+    final thread = _threadEpoch;
+    _manualSendPending = true;
+    try {
+      await _endConversation();
+      if (!mounted ||
+          session + 1 != _voiceSession ||
+          thread != _threadEpoch ||
+          !_foreground ||
+          !_routeVisible ||
+          SafeBoot.instance.safeMode.value ||
+          CompanionPrivacy.active.value ||
+          _controller.text.isNotEmpty) {
+        return;
+      }
+      _controller.text = draft;
+      final input = _voiceInput;
+      if (input is NeuraVoiceInputRouter &&
+              input.lastFailure == 'capture_unconfirmed' ||
+          input is NeuraLocalSpeechInput &&
+              input.lastFailure == 'capture_unconfirmed') {
+        _showVoiceNotice(
+            'Microphone stop could not be confirmed. Your draft is still here.');
+        return;
+      }
+      await _send();
+    } finally {
+      _manualSendPending = false;
+    }
   }
 
   Future<void> _send({String? imageBase64, String? imageMediaType}) async {
@@ -3662,7 +3709,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
                               : null,
                       enabled: true,
                       enableIMEPersonalizedLearning: !_localSelected,
-                      onSubmitted: (_) => _send(),
+                      onSubmitted: (_) => _sendFromComposer(),
                       decoration: InputDecoration(
                         hintText: _listening
                             ? 'Listening…'
@@ -3708,8 +3755,9 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
                   ),
                   IconButton(
                     tooltip: _busy ? 'Interrupt and send' : 'Send',
-                    onPressed:
-                        _localSelected && !_localSession.canSend ? null : _send,
+                    onPressed: _localSelected && !_localSession.canSend
+                        ? null
+                        : _sendFromComposer,
                     icon: const Icon(Icons.send),
                   ),
                 ],
