@@ -6,6 +6,12 @@ from the main dashboard command list, or **Chat options → Companion Tools —
 routines and more**. Existing chat tools, voice controls and preferences remain
 available in their original locations.
 
+The subsequent [Everyday Companion upgrades](EVERYDAY_COMPANION.md) add care
+tools and five-language UI/teaching. They extend this envelope to schema 2,
+preserve the original collections, and add optional Android/Windows reminder
+delivery. The English-only and no-new-permission descriptions below record the
+original PR #284 slice; see the new guide for current language and permission scope.
+
 ## Implemented behavior
 
 | Addition | What the user can do | Boundaries and first-version scope |

@@ -1,3 +1,8 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:neuro_companion/companion_tools/companion_followup_notifications.dart';
+import 'package:neuro_companion/companion_tools/companion_care_models.dart';
 import 'package:neuro_companion/core/memory/memory_crypto.dart';
 import 'dart:async';
 
@@ -12,6 +17,57 @@ import '../helpers/companion_memory_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+      'failed notification cleanup preserves its retry marker and encrypted records',
+      () async {
+    final f = await CompanionMemoryFixture.create();
+    await f.disk.run(() async {
+      final owner = CompanionToolsService();
+      addTearDown(owner.dispose);
+      await owner.load(current: () => true);
+      await owner.saveChapter(
+          owner.beginChange(directUserGesture: true, current: () => true),
+          CompanionChapter(
+              id: 'fictional',
+              title: 'Fictional chapter',
+              context: 'Private fictional circumstance',
+              reviewAt: DateTime.now().add(const Duration(days: 1))));
+      await NeuraPrefsCache.prefs
+          .setBool(CompanionFollowupNotifications.usedKey, true);
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      AndroidFlutterLocalNotificationsPlugin.registerWith();
+      const channel =
+          MethodChannel('dexterous.com/flutter/local_notifications');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'initialize') return true;
+        if (call.method == 'cancelAll') {
+          throw StateError('Synthetic cancellation failure');
+        }
+        return null;
+      });
+      try {
+        await expectLater(
+            NeuraDataWipeService.wipeAllLocalData(),
+            throwsA(isA<NeuraDataWipeException>().having((e) => e.failedSteps,
+                'failed steps', contains('follow-up notification removal'))));
+        expect(
+            NeuraPrefsCache.prefs
+                .getBool(CompanionFollowupNotifications.usedKey),
+            isTrue);
+        expect(
+            NeuraPrefsCache.prefs
+                .containsKey(EncryptedCompanionToolsStore.storageKey),
+            isTrue);
+        expect(f.disk.secrets.containsKey('neura.memoryGraph.seed.v2'), isTrue);
+      } finally {
+        await CompanionFollowupNotifications.drainForDataWipe();
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+  });
   test(
       'actual wipe drains a pending tools encryption-key write before removing ciphertext and key',
       () async {

@@ -1,3 +1,4 @@
+import '../companion_tools/companion_care_models.dart';
 import '../companion_tools/companion_privacy.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -238,8 +239,20 @@ class NeuraAiService {
     int? offlineMaxTokens,
     bool newestSpoken = false,
     NeuraLanguage? replyLanguage,
+    CompanionCareTurn? companionCare,
   }) async* {
     _throwIfCloudBlocked();
+    if (companionCare != null &&
+        (!companionCare.allowsActions && onToolCommand != null)) {
+      onToolCommand = null;
+    }
+    if (companionCare != null &&
+        (utf8.encode(companionCare.context).length > 900 ||
+            (!localOllama && companionCare.context.isNotEmpty) ||
+            offlineReference != null)) {
+      throw StateError(
+          'Care context requires a dedicated bounded local reply.');
+    }
     final profiles = LocalProfileService.instance;
     final profileEpoch = profiles.epoch;
     final profileSession = profiles.enabled;
@@ -250,6 +263,7 @@ class NeuraAiService {
             memoryPermission != null ||
             historyIncludesPrivateContext ||
             offlineReference != null ||
+            (companionCare?.active ?? false) ||
             history.any((t) => t.imageBase64 != null))) {
       throw StateError(
           'Profile chat accepts only this session’s visible text.');
@@ -262,7 +276,8 @@ class NeuraAiService {
             history.length != 1 ||
             !history.single.isUser ||
             history.single.text != offlineReference.question ||
-            threadContext.isNotEmpty)) {
+            threadContext.isNotEmpty ||
+            (companionCare?.active ?? false))) {
       throw StateError('References require a dedicated local question.');
     }
     // Approved companion notes and earlier private-context replies may reach
@@ -296,13 +311,27 @@ class NeuraAiService {
       }
     }
 
+    void checkCare() {
+      if (companionCare?.contextSelection != null &&
+          !companionCare!.contextSelection!.current) {
+        cancel.cancel();
+      }
+    }
+
+    companionCare?.contextSelection?.listen?.call(checkCare);
+    final careTimer = companionCare?.contextSelection == null
+        ? null
+        : Timer.periodic(const Duration(seconds: 1), (_) => checkCare());
+    checkCare();
     profiles.addListener(checkProfile);
     checkProfile();
     final policy = profileSession
         ? NeuraChatRoomPolicy(
             roomId: roomId, persistMemory: false, allowedTools: const {})
         : NeuraChatPolicy.forRoom(roomId);
-    final advertisedTools = NeuraChatPolicy.advertisedTools(policy);
+    final advertisedTools = companionCare?.allowsActions == false
+        ? <Map<String, dynamic>>[]
+        : NeuraChatPolicy.advertisedTools(policy);
     final useMemory = policy.persistMemory && includePermittedMemory;
     void checkReference() {
       try {
@@ -336,7 +365,16 @@ class NeuraAiService {
           'Authorize companion-note recall for this reply first.',
         );
       }
-      final blocked = await _checkGuardrails(history);
+      final blocked =
+          await _checkGuardrails(companionCare?.context.isNotEmpty == true
+              ? [
+                  ...history,
+                  NeuraChatTurn(
+                      isUser: true,
+                      text:
+                          '${history.last.text}\n${companionCare!.contextMessage}')
+                ]
+              : history);
       cancel.throwIfCancelled();
       if (blocked != null) {
         yield blocked;
@@ -373,10 +411,19 @@ class NeuraAiService {
             : <Map<String, dynamic>>[
                 {'role': 'user', 'content': offlineReference.consume()}
               ];
+        final careContextMessage = companionCare?.contextMessage ?? '';
+        if (careContextMessage.isNotEmpty) {
+          localMessages.insert(localMessages.length - 1,
+              {'role': 'user', 'content': careContextMessage});
+        }
         final recent = offlineBudget.retain(
           localMessages,
           threadContext: threadContext,
         );
+        if (careContextMessage.isNotEmpty &&
+            !recent.any((m) => m['content'] == careContextMessage)) {
+          throw StateError('Shorten the selected context or newest message.');
+        }
         // The small local model reads subtext less reliably and only sees a
         // few recent turns, so pass one tentative, locally computed line: how
         // the newest message sounds, or else a clear feeling from an earlier
@@ -385,7 +432,11 @@ class NeuraAiService {
         var emotionCue = '';
         if (history.isNotEmpty && history.last.isUser) {
           final visible = offlineReference == null
-              ? EmotionAnalysisService.visibleTailLength(localMessages, recent)
+              ? EmotionAnalysisService.visibleTailLength(
+                  history.map((t) => t.toJson()).toList(),
+                  recent
+                      .where((m) => m['content'] != careContextMessage)
+                      .toList())
               : 0;
           final hidden = offlineReference == null
               ? history
@@ -427,6 +478,20 @@ class NeuraAiService {
         }
         if (languageCue.isNotEmpty) {
           cue = cue.isEmpty ? languageCue : '$languageCue $cue';
+        }
+        final careInstructions = companionCare?.instructions ?? '';
+        if (careInstructions.isNotEmpty) {
+          final base = [languageCue, careInstructions]
+              .where((x) => x.isNotEmpty)
+              .join(' ');
+          if (utf8.encode(base).length > NeuraOllamaChat.maxCueBytes) {
+            throw StateError('Care controls exceed the local cue budget.');
+          }
+          final extra = cue.replaceFirst(languageCue, '').trim();
+          cue =
+              utf8.encode('$base $extra').length <= NeuraOllamaChat.maxCueBytes
+                  ? '$base $extra'.trim()
+                  : base;
         }
         if (offlineReference == null &&
             !profileSession &&
@@ -535,6 +600,13 @@ class NeuraAiService {
         return;
       }
       final messages = history.map((t) => t.toJson()).toList();
+      if (companionCare?.instructions.isNotEmpty == true) {
+        messages.insert(0, {
+          'role': 'user',
+          'content':
+              'My support choices for this reply: ${companionCare!.instructions}'
+        });
+      }
       if (selectedContext != null) {
         messages.add({'role': 'user', 'content': selectedContext.toMessage()});
       }
@@ -562,7 +634,9 @@ class NeuraAiService {
                 selectedContext != null ||
                 toolResultsArePrivate,
           ),
-          tools: advertisedTools,
+          tools: companionCare?.allowsActions == false
+              ? const []
+              : advertisedTools,
           cancel: cancel,
           provider: activeProvider,
           requestApproval: (preview) async {
@@ -651,6 +725,9 @@ class NeuraAiService {
         offlineReference.revoke();
       }
       profiles.removeListener(checkProfile);
+      careTimer?.cancel();
+      companionCare?.contextSelection?.unlisten?.call(checkCare);
+      companionCare?.contextSelection?.revoke();
       if (useMemory && memoryPermission != null) {
         memoryPermission.service.removeListener(checkMemory);
         memoryPermission.revoke();
