@@ -866,6 +866,31 @@ void main() {
     });
   }
 
+  for (final keyboard in [false, true]) {
+    conversationTest(
+        'explicit composer send waits for microphone closure (keyboard: $keyboard)',
+        (tester) async {
+      await chat(tester);
+      await tester.tap(find.byTooltip('Talk freely (hands-free)'));
+      await drain(tester);
+      expect(asrListening, isTrue);
+      asrStop = Completer<void>();
+      await tester.enterText(
+          find.byType(TextField), 'Fictional edited message');
+      if (keyboard) {
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+      } else {
+        await tester.tap(find.byTooltip('Send'));
+      }
+      await tester.pump();
+      expect(payloads, isEmpty);
+      asrStop!.complete();
+      await drain(tester);
+      expect(asrListening, isFalse);
+      expect(payloads, hasLength(1));
+    });
+  }
+
   conversationTest(
     'background clears thinking before native speech stop acknowledges',
     (tester) async {

@@ -205,14 +205,34 @@ class NeuraQuickNotes {
       'notes': [for (final note in notes) note.toJson()],
     });
     check();
-    if (!await NeuraPrefsCache.prefs.setString(storageKey, blob)) {
-      throw StateError('The note could not be saved.');
-    }
-    check();
-    await NeuraPrefsCache.prefs.reload();
-    check();
-    if (NeuraPrefsCache.prefs.getString(storageKey) != blob) {
-      throw StateError('The saved note could not be confirmed.');
+    final prefs = NeuraPrefsCache.prefs;
+    final previous = prefs.getString(storageKey);
+    try {
+      if (!await prefs.setString(storageKey, blob)) {
+        throw StateError('The note could not be saved.');
+      }
+      await prefs.reload();
+      if (prefs.getString(storageKey) != blob) {
+        throw StateError('The saved note could not be confirmed.');
+      }
+    } finally {
+      try {
+        check();
+      } on StateError {
+        // A submitted native write can outlive its owner. Keep an ambiguous
+        // write retryable only while its original authorization still holds.
+        await prefs.reload();
+        if (prefs.getString(storageKey) == blob) {
+          final restored = previous == null
+              ? await prefs.remove(storageKey)
+              : await prefs.setString(storageKey, previous);
+          await prefs.reload();
+          if (!restored || prefs.getString(storageKey) != previous) {
+            throw StateError('Note rollback could not be confirmed.');
+          }
+        }
+        rethrow;
+      }
     }
     revision.value++;
   }

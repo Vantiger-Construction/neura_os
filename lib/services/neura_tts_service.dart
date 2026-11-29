@@ -571,7 +571,8 @@ class NeuraTtsService with WidgetsBindingObserver {
       ready = await _applyLanguage(cancellation, language: NeuraLanguage.en);
     });
     if (!ready || !_configurationAllowed(cancellation)) {
-      throw StateError('No installed local English startup voice.');
+      throw StateError(
+          'Startup speech needs an installed offline English voice. You can still type.');
     }
   }
 

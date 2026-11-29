@@ -152,7 +152,10 @@ void main() {
     await tester.tap(find.byKey(const Key('startup-voice-switch')));
     await tester.pumpAndSettle();
     expect(NeuraStartupVoicePrefs.instance.enabled.value, isFalse);
-    expect(find.text('No installed on-device voice.'), findsOneWidget);
+    expect(
+        find.text(
+            'Startup speech needs an installed offline English voice. You can still type.'),
+        findsOneWidget);
     expect(spoken, isEmpty);
   });
 }
