@@ -32,7 +32,14 @@ class _RecordingTts extends FlutterTts {
   @override
   Future<dynamic> setVoice(Map<String, String> voice) async => 1;
   @override
-  Future<dynamic> get getVoices async => <dynamic>[];
+  Future<dynamic> get getVoices async => <dynamic>[
+        {
+          'name': 'Synthetic',
+          'locale': 'en-US',
+          'gender': 'female',
+          'network_required': '0'
+        }
+      ];
   @override
   Future<dynamic> speak(String text, {bool focus = false}) async {
     calls.add('speak');

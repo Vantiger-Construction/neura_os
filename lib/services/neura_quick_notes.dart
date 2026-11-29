@@ -1,7 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:uuid/uuid.dart';
 
 import '../core/memory/memory_crypto.dart';
+import '../profiles/local_profile_service.dart';
+import '../reliability/safe_boot.dart';
 import '../startup/neura_prefs_cache.dart';
 import 'neura_language.dart';
 
@@ -90,6 +95,33 @@ class NeuraQuickNotes {
         _now = now ?? DateTime.now;
 
   static final NeuraQuickNotes instance = NeuraQuickNotes();
+  static final _active = <Future<void>>{};
+  static bool _wipeSuspended = false;
+
+  @visibleForTesting
+  static Duration wipeDrainTimeout = const Duration(seconds: 30);
+
+  /// Close admission synchronously, including every injected store instance.
+  /// Keep it closed for the rest of this process, even after a failed wipe.
+  static void suspendAllForDataWipe() {
+    _wipeSuspended = true;
+    instance.revision.value++;
+  }
+
+  static Future<void> drainAllForDataWipe() =>
+      Future.wait(_active.toList()).timeout(wipeDrainTimeout);
+
+  @visibleForTesting
+  static void resetWipeGateForTesting() {
+    if (_active.isNotEmpty) {
+      throw StateError('Note storage is still active.');
+    }
+    _wipeSuspended = false;
+    wipeDrainTimeout = const Duration(seconds: 30);
+  }
+
+  bool get available =>
+      !_wipeSuspended && !LocalProfileService.instance.enabled;
 
   @visibleForTesting
   static const storageKey = 'neura.quick_notes.v1';
@@ -106,21 +138,55 @@ class NeuraQuickNotes {
   final Future<String> Function(Map<String, dynamic>) _encrypt;
   final Future<Map<String, dynamic>> Function(String) _decrypt;
   final DateTime Function() _now;
-  Future<void> _tail = Future<void>.value();
+  // Every instance writes the same installation preference blob.
+  static Future<void> _tail = Future<void>.value();
 
   /// Bumped after every change so open screens can reload.
   final ValueNotifier<int> revision = ValueNotifier<int>(0);
 
-  Future<T> _serial<T>(Future<T> Function() operation) {
-    final next = _tail.then((_) => operation());
-    _tail = next.then((_) {}, onError: (_) {});
+  Future<T> _serial<T>(
+    Future<T> Function(void Function() check) operation, {
+    bool Function()? stillAllowed,
+  }) {
+    final epoch = LocalProfileService.instance.epoch;
+    void check() {
+      if (!available ||
+          epoch != LocalProfileService.instance.epoch ||
+          (stillAllowed != null && !stillAllowed())) {
+        throw StateError('Note storage is unavailable for this session.');
+      }
+    }
+
+    // Do not retain new payloads in the queue once admission is closed.
+    try {
+      check();
+    } catch (error, stack) {
+      return Future<T>.error(error, stack);
+    }
+    final next = _tail.then((_) async {
+      check();
+      final result = await operation(check);
+      check();
+      return result;
+    });
+    final drained =
+        next.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    _tail = drained;
+    _active.add(drained);
+    unawaited(drained.whenComplete(() => _active.remove(drained)));
     return next;
   }
 
-  Future<List<NeuraQuickNote>> _read() async {
-    final blob = NeuraPrefsCache.prefs.getString(storageKey);
+  Future<List<NeuraQuickNote>> _read(void Function() check) async {
+    // setString updates the SDK cache before the platform can reject a write.
+    // Never mistake that optimistic cache for a confirmed saved note.
+    final prefs = NeuraPrefsCache.prefs;
+    await prefs.reload();
+    check();
+    final blob = prefs.getString(storageKey);
     if (blob == null) return [];
     final json = await _decrypt(blob);
+    check();
     final notes = json['notes'];
     if (notes is! List) return [];
     return notes
@@ -129,19 +195,27 @@ class NeuraQuickNotes {
         .toList();
   }
 
-  Future<void> _write(List<NeuraQuickNote> notes) async {
+  Future<void> _write(List<NeuraQuickNote> notes, void Function() check) async {
+    check();
     final blob = await _encrypt({
       'notes': [for (final note in notes) note.toJson()],
     });
+    check();
     if (!await NeuraPrefsCache.prefs.setString(storageKey, blob)) {
       throw StateError('The note could not be saved.');
+    }
+    check();
+    await NeuraPrefsCache.prefs.reload();
+    check();
+    if (NeuraPrefsCache.prefs.getString(storageKey) != blob) {
+      throw StateError('The saved note could not be confirmed.');
     }
     revision.value++;
   }
 
   /// Newest first.
-  Future<List<NeuraQuickNote>> list() => _serial(() async {
-        final notes = await _read();
+  Future<List<NeuraQuickNote>> list() => _serial((check) async {
+        final notes = await _read(check);
         return notes.reversed.toList(growable: false);
       });
 
@@ -151,7 +225,16 @@ class NeuraQuickNotes {
     NeuraQuickNoteKind kind = NeuraQuickNoteKind.note,
     Iterable<NeuraLanguage> languages = const [],
   }) =>
-      _serial(() async {
+      _add(text, kind: kind, languages: languages);
+
+  Future<NeuraQuickNote> _add(
+    String text, {
+    required NeuraQuickNoteKind kind,
+    required Iterable<NeuraLanguage> languages,
+    String? id,
+    bool Function()? stillAllowed,
+  }) =>
+      _serial((check) async {
         final clean = text.trim();
         if (clean.isEmpty) throw ArgumentError('The note is empty.');
         final limit = maxLength(kind);
@@ -159,24 +242,37 @@ class NeuraQuickNotes {
           throw ArgumentError('Notes can be up to $limit characters.');
         }
         final note = NeuraQuickNote(
-          id: _uuid.v4(),
+          id: id ?? _uuid.v4(),
           text: clean,
           createdAt: _now(),
           kind: kind,
           languages: languages.toSet().toList(growable: false),
         );
-        final notes = [...await _read(), note];
+        final notes = await _read(check);
+        // A platform write can persist and then report failure. A session
+        // retry uses the same ID instead of duplicating that saved snapshot.
+        final existing =
+            notes.where((saved) => saved.id == note.id).firstOrNull;
+        if (existing != null) {
+          if (existing.text != note.text ||
+              existing.kind != note.kind ||
+              !listEquals(existing.languages, note.languages)) {
+            throw StateError('A different note already has this identity.');
+          }
+          return existing;
+        }
+        notes.add(note);
         while (notes.length > maxNotes) {
           notes.removeAt(0);
         }
-        await _write(notes);
+        await _write(notes, check);
         return note;
-      });
+      }, stillAllowed: stillAllowed);
 
-  Future<void> delete(String id) => _serial(() async {
-        final notes = await _read();
+  Future<void> delete(String id) => _serial((check) async {
+        final notes = await _read(check);
         notes.removeWhere((note) => note.id == id);
-        await _write(notes);
+        await _write(notes, check);
       });
 }
 
@@ -186,13 +282,14 @@ class NeuraQuickNotes {
 /// phrases are refused so nothing is silently dropped from the middle.
 class NeuraNoteTranscript {
   final List<String> _phrases = [];
-  final List<NeuraLanguage> _languages = [];
+  final List<NeuraLanguage?> _phraseLanguages = [];
   int _length = 0;
 
   bool get isEmpty => _phrases.isEmpty;
   int get count => _phrases.length;
   bool get isFull => _length >= NeuraQuickNotes.maxTranscriptLength;
-  List<NeuraLanguage> get languages => List.unmodifiable(_languages);
+  List<NeuraLanguage> get languages =>
+      List.unmodifiable(_phraseLanguages.whereType<NeuraLanguage>().toSet());
 
   /// Adds one heard phrase; false once the transcript is full.
   bool add(String phrase, {NeuraLanguage? language}) {
@@ -202,20 +299,43 @@ class NeuraNoteTranscript {
     if (_length + cost > NeuraQuickNotes.maxTranscriptLength) return false;
     _phrases.add(clean);
     _length += cost;
-    if (language != null && !_languages.contains(language)) {
-      _languages.add(language);
-    }
+    _phraseLanguages.add(language);
     return true;
   }
 
   /// One phrase per line, as it was heard.
   String get text => _phrases.join('\n');
 
+  void _removeFirst(int count) {
+    _phrases.removeRange(0, count);
+    _phraseLanguages.removeRange(0, count);
+    _length = _phrases.isEmpty
+        ? 0
+        : _phrases.fold<int>(0, (length, phrase) => length + phrase.length) +
+            _phrases.length -
+            1;
+  }
+
   void clear() {
     _phrases.clear();
-    _languages.clear();
+    _phraseLanguages.clear();
     _length = 0;
   }
+}
+
+/// One immutable save attempt; retained on failure for an idempotent retry.
+class _NeuraNoteSave {
+  _NeuraNoteSave(this.transcript)
+      : id = NeuraQuickNotes._uuid.v4(),
+        count = transcript.count,
+        text = transcript.text,
+        languages = transcript.languages;
+
+  final NeuraNoteTranscript transcript;
+  final String id;
+  final int count;
+  final String text;
+  final List<NeuraLanguage> languages;
 }
 
 /// The note-taking session the person started in chat: whether Neura is
@@ -237,7 +357,18 @@ class NeuraNoteSession {
   /// Phrases written down so far, for the on-screen counter.
   final ValueNotifier<int> phrases = ValueNotifier<int>(0);
 
-  final NeuraNoteTranscript _transcript = NeuraNoteTranscript();
+  NeuraNoteTranscript _transcript = NeuraNoteTranscript();
+  _NeuraNoteSave? _pendingSave;
+  Future<NeuraQuickNote?>? _saving;
+  int _profileEpoch = 0;
+
+  bool get _captureAllowed =>
+      !NeuraQuickNotes._wipeSuspended &&
+      !LocalProfileService.instance.enabled &&
+      !SafeBoot.instance.safeMode.value &&
+      !SafeBoot.instance.restartRequired.value &&
+      (WidgetsBinding.instance.lifecycleState == null ||
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
   NeuraLanguage _language = NeuraLanguage.en;
 
   /// The language the person asked in, for Neura's short spoken replies.
@@ -246,6 +377,8 @@ class NeuraNoteSession {
   bool get isFull => _transcript.isFull;
 
   void start(NeuraLanguage language) {
+    if (!_captureAllowed) throw StateError('Note-taking is unavailable.');
+    _profileEpoch = LocalProfileService.instance.epoch;
     _language = language;
     active.value = true;
   }
@@ -253,6 +386,11 @@ class NeuraNoteSession {
   /// Writes down one heard phrase. False when not taking notes or full.
   bool add(String phrase, {NeuraLanguage? language}) {
     if (!active.value) return false;
+    if (!_captureAllowed ||
+        _profileEpoch != LocalProfileService.instance.epoch) {
+      pause();
+      return false;
+    }
     final added = _transcript.add(phrase, language: language);
     phrases.value = _transcript.count;
     return added;
@@ -261,24 +399,47 @@ class NeuraNoteSession {
   /// Stops writing; what was heard stays until saved or discarded.
   void pause() => active.value = false;
 
-  /// Saves what was heard as one note and ends the session.
-  Future<NeuraQuickNote?> save({NeuraQuickNotes? store}) async {
+  /// Saves the current snapshot. A resumed session keeps its newer phrases.
+  /// Repeated Save taps share one attempt; a failed attempt retains its words.
+  Future<NeuraQuickNote?> save({NeuraQuickNotes? store}) {
+    final saving = _saving;
+    if (saving != null) return saving;
     active.value = false;
-    if (_transcript.isEmpty) return null;
-    final text = _transcript.text;
-    final languages = _transcript.languages;
-    final note = await (store ?? NeuraQuickNotes.instance).add(
-      text,
+    if (!_captureAllowed) {
+      return Future.error(StateError('Note-taking is unavailable.'));
+    }
+    if (_transcript.isEmpty) return Future.value();
+    final pending = _pendingSave ??= _NeuraNoteSave(_transcript);
+    late final Future<NeuraQuickNote?> operation;
+    operation = (store ?? NeuraQuickNotes.instance)
+        ._add(
+      pending.text,
       kind: NeuraQuickNoteKind.transcript,
-      languages: languages,
-    );
-    discard();
-    return note;
+      languages: pending.languages,
+      id: pending.id,
+      stillAllowed: () => identical(_transcript, pending.transcript),
+    )
+        .then<NeuraQuickNote?>((note) {
+      if (identical(_transcript, pending.transcript)) {
+        _transcript._removeFirst(pending.count);
+        _pendingSave = null;
+        phrases.value = _transcript.count;
+      }
+      return note;
+    }).whenComplete(() {
+      if (identical(_saving, operation)) _saving = null;
+    });
+    _saving = operation;
+    return operation;
   }
 
   void discard() {
     active.value = false;
-    _transcript.clear();
+    // Late completions must never clear, restore or take ownership of a new
+    // transcript. A native write already submitted is covered by wipe's drain.
+    _transcript = NeuraNoteTranscript();
+    _pendingSave = null;
+    _saving = null;
     phrases.value = 0;
   }
 

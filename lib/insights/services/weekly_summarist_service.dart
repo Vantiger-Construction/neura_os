@@ -1,3 +1,4 @@
+import '../../core/memory/session_preference.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -126,6 +127,8 @@ class WeeklySummaristService {
     invalidateSession();
   }
 
+  Future<void> drainSessionWrites() => _correctionTail;
+
   Future<void> drainForDataWipe() => Future.wait<void>([
         if (_inFlight != null) _inFlight!,
         _correctionTail,
@@ -157,15 +160,21 @@ class WeeklySummaristService {
     }
   }
 
-  Future<bool> _save(WeeklyNarrativeState state, int generation) async {
-    if (!_available || generation != _dataGeneration) return false;
-    final prefs = NeuraPrefsCache.prefs;
-    final saved = await prefs.setString(_key, jsonEncode(state.toMap()));
-    if (!saved) {
-      await prefs.reload();
-      throw StateError('The weekly draft could not be saved on this device.');
+  void _requireSession(int generation, int epoch) {
+    if (!_available ||
+        generation != _dataGeneration ||
+        epoch != LocalProfileService.instance.epoch) {
+      throw StateError('This weekly review has expired.');
     }
-    return _available && generation == _dataGeneration;
+  }
+
+  Future<bool> _save(WeeklyNarrativeState state, int generation) {
+    final epoch = LocalProfileService.instance.epoch;
+    return _correctionOperation(() async {
+      await writeSessionPreference(NeuraPrefsCache.prefs, _key,
+          jsonEncode(state.toMap()), () => _requireSession(generation, epoch));
+      return true;
+    });
   }
 
   /// The correction the user gave the last narrative, until the next draft
@@ -189,16 +198,8 @@ class WeeklySummaristService {
         throw StateError('This correction request has expired.');
       }
       final prefs = NeuraPrefsCache.prefs;
-      final saved = await prefs.setString(_correctionKey, correction.name);
-      if (!_available ||
-          generation != _dataGeneration ||
-          epoch != LocalProfileService.instance.epoch) {
-        throw StateError('This correction request has expired.');
-      }
-      if (!saved) {
-        await prefs.reload();
-        throw StateError('The correction could not be saved on this device.');
-      }
+      await writeSessionPreference(prefs, _correctionKey, correction.name,
+          () => _requireSession(generation, epoch));
       // Revision belongs to this confirmed write, including repeated choices.
       _correctionRevision++;
     });
@@ -297,9 +298,8 @@ class WeeklySummaristService {
       if (saved && correction != null) {
         await _correctionOperation(() async {
           if (!current() || correctionRevision != _correctionRevision) return;
-          if (!await NeuraPrefsCache.prefs.remove(_correctionKey)) {
-            throw StateError('The used correction could not be cleared.');
-          }
+          await writeSessionPreference(NeuraPrefsCache.prefs, _correctionKey,
+              null, () => _requireSession(generation, epoch));
         });
       }
     } catch (e, st) {
