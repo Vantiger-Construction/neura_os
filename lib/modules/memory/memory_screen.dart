@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../companion_tools/companion_privacy.dart';
 
 import '../../core/memory/memory_graph_service.dart';
 import '../../encrypted_memory/companion_memory_service.dart';
@@ -29,17 +30,20 @@ class _MemoryScreenState extends State<MemoryScreen>
   String? _status;
   int _epoch = 0;
   TextEditingController? _edit;
+  String? _detailsId;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     SafeBoot.instance.safeMode.addListener(_onSafety);
+    CompanionPrivacy.active.addListener(_onSafety);
     SafeBoot.instance.restartRequired.addListener(_onSafety);
   }
 
   void _onSafety() {
-    if (SafeBoot.instance.safeMode.value ||
+    if (CompanionPrivacy.active.value ||
+        SafeBoot.instance.safeMode.value ||
         SafeBoot.instance.restartRequired.value) {
       _clearPrivateView();
     }
@@ -47,6 +51,7 @@ class _MemoryScreenState extends State<MemoryScreen>
 
   void _clearPrivateView() {
     _epoch++;
+    _detailsId = null;
     _note.clear();
     _search.clear();
     _edit?.clear();
@@ -163,7 +168,7 @@ class _MemoryScreenState extends State<MemoryScreen>
   }
 
   Future<void> _change(EncryptedMemorySessionRecord record,
-      {required bool forget}) async {
+      {required bool forget, bool outdated = false}) async {
     if (_busy) return;
     final epoch = _epoch;
     final edit = TextEditingController(text: forget ? '' : record.value);
@@ -171,26 +176,37 @@ class _MemoryScreenState extends State<MemoryScreen>
     final route = DialogRoute<bool>(
         context: context,
         builder: (context) => AlertDialog(
-                title: Text(forget ? 'Forget this note?' : 'Correct this note'),
+                title: Text(forget
+                    ? 'Forget this note?'
+                    : outdated
+                        ? 'Mark this note outdated?'
+                        : 'Correct this note'),
                 content: forget
                     ? const Text(
                         'Delete this note from this device. Existing memory permissions will end.')
-                    : TextField(
-                        controller: edit,
-                        maxLength: 1000,
-                        decoration: const InputDecoration(
-                            labelText: 'Replacement note')),
+                    : outdated
+                        ? const Text(
+                            'Keep this note for your review, but exclude it from future companion-memory prompts. You can correct it later to make it current again.')
+                        : TextField(
+                            controller: edit,
+                            maxLength: 1000,
+                            decoration: const InputDecoration(
+                                labelText: 'Replacement note')),
                 actions: [
                   TextButton(
                       onPressed: () => Navigator.pop(context, false),
                       child: const Text('Cancel')),
                   FilledButton(
                       onPressed: () => Navigator.pop(context, true),
-                      child: Text(forget ? 'Forget note' : 'Save correction'))
+                      child: Text(forget
+                          ? 'Forget note'
+                          : outdated
+                              ? 'Mark outdated'
+                              : 'Save correction'))
                 ]));
     final confirmed = await Navigator.of(context).push(route);
     await route.completed;
-    final replacement = edit.text;
+    final replacement = outdated ? record.value : edit.text;
     _edit = null;
     edit.dispose();
     if (confirmed != true || !mounted || epoch != _epoch) return;
@@ -203,12 +219,14 @@ class _MemoryScreenState extends State<MemoryScreen>
           directUserGesture: true);
       _activePermission = permission;
       final changed = await memory.changeNote(permission,
-          recordId: record.id, replacement: forget ? null : replacement);
+          recordId: record.id,
+          replacement: forget ? null : replacement,
+          outdated: outdated);
       if (!mounted || epoch != _epoch) return;
       setState(() {
         _records = const [];
         _status = changed
-            ? 'Note ${forget ? 'forgotten' : 'corrected'}. Review to see current notes.'
+            ? 'Note ${forget ? 'forgotten' : outdated ? 'marked outdated' : 'corrected'}. Review to see current notes.'
             : 'That note is no longer available. Review again.';
       });
     } catch (_) {
@@ -288,6 +306,7 @@ class _MemoryScreenState extends State<MemoryScreen>
     _epoch++;
     WidgetsBinding.instance.removeObserver(this);
     SafeBoot.instance.safeMode.removeListener(_onSafety);
+    CompanionPrivacy.active.removeListener(_onSafety);
     SafeBoot.instance.restartRequired.removeListener(_onSafety);
     _memory?.removeListener(_onRevoked);
     _activePermission?.revoke();
@@ -354,24 +373,54 @@ class _MemoryScreenState extends State<MemoryScreen>
             Expanded(
               child: ListView.builder(
                 itemCount: filtered.length,
-                itemBuilder: (context, i) => ListTile(
-                  leading: const Icon(Icons.note_outlined),
-                  title: Text(filtered[i].value),
-                  subtitle: Text('You saved this note on this device.\n'
-                      '${(filtered[i].provenance.reviewedAtUtc ?? filtered[i].createdAtUtc).toLocal()}'),
-                  trailing: PopupMenuButton<String>(
-                    tooltip: 'Edit or forget note',
-                    enabled: !_busy,
-                    onSelected: (action) =>
-                        _change(filtered[i], forget: action == 'forget'),
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(
-                          value: 'correct', child: Text('Correct note')),
-                      PopupMenuItem(
-                          value: 'forget', child: Text('Forget note')),
-                    ],
-                  ),
-                ),
+                itemBuilder: (context, i) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.note_outlined),
+                        title: Text(filtered[i].value),
+                        subtitle: Text(
+                            '${CompanionMemoryService.isOutdated(filtered[i]) ? 'Outdated — excluded from prompts. ' : ''}You saved this note on this device.\n'
+                            '${(filtered[i].provenance.reviewedAtUtc ?? filtered[i].createdAtUtc).toLocal()}'),
+                        trailing: PopupMenuButton<String>(
+                          tooltip: 'Edit or forget note',
+                          enabled: !_busy,
+                          onSelected: (action) {
+                            if (action == 'why') {
+                              setState(() => _detailsId =
+                                  _detailsId == filtered[i].id
+                                      ? null
+                                      : filtered[i].id);
+                            } else {
+                              _change(filtered[i],
+                                  forget: action == 'forget',
+                                  outdated: action == 'outdated');
+                            }
+                          },
+                          itemBuilder: (_) => const [
+                            PopupMenuItem(
+                                value: 'why',
+                                child: Text('Why do you remember that?')),
+                            PopupMenuItem(
+                                value: 'outdated',
+                                child: Text('Mark outdated')),
+                            PopupMenuItem(
+                                value: 'correct', child: Text('Correct note')),
+                            PopupMenuItem(
+                                value: 'forget', child: Text('Forget note')),
+                          ],
+                        ),
+                      ),
+                      if (_detailsId == filtered[i].id)
+                        Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Text(
+                                'Source: a companion note you explicitly authored and saved.\n'
+                                'First saved: ${filtered[i].createdAtUtc.toLocal()}\n'
+                                'Last reviewed: ${filtered[i].provenance.reviewedAtUtc?.toLocal()}\n'
+                                'Confirmation: user reviewed. This is a saved statement, not independent verification.\n'
+                                'Status: ${CompanionMemoryService.isOutdated(filtered[i]) ? 'outdated; excluded from prompts' : 'current; separate approval still required for recall'}')),
+                    ]),
               ),
             ),
           ],

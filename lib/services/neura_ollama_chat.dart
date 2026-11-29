@@ -1,3 +1,4 @@
+import '../companion_tools/companion_privacy.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -250,6 +251,7 @@ class NeuraOllamaChat with WidgetsBindingObserver {
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
     _safeMode.addListener(_onSafetyChanged);
+    CompanionPrivacy.active.addListener(_onPrivacyChanged);
     _restartRequired.addListener(_onSafetyChanged);
     _recovery.addListener(_onSafetyChanged);
     _onSafetyChanged();
@@ -269,7 +271,12 @@ class NeuraOllamaChat with WidgetsBindingObserver {
   bool _disposed = false;
   NeuraGenerationCancel? _active;
 
-  bool get _allowed => _supported && !_blocked && !_disposed && _foreground;
+  bool get _allowed =>
+      _supported &&
+      !_blocked &&
+      !_disposed &&
+      _foreground &&
+      !CompanionPrivacy.active.value;
 
   /// User-triggered metadata only. Reuses the Rust model verifier and worker;
   /// never sends conversation text, loads weights or starts a voice session.
@@ -604,6 +611,10 @@ class NeuraOllamaChat with WidgetsBindingObserver {
     }
   }
 
+  void _onPrivacyChanged() {
+    if (CompanionPrivacy.active.value) _active?.cancel();
+  }
+
   void _onSafetyChanged() {
     if (!_safeMode.value &&
         !_restartRequired.value &&
@@ -634,6 +645,7 @@ class NeuraOllamaChat with WidgetsBindingObserver {
     _active?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _safeMode.removeListener(_onSafetyChanged);
+    CompanionPrivacy.active.removeListener(_onPrivacyChanged);
     _restartRequired.removeListener(_onSafetyChanged);
     _recovery.removeListener(_onSafetyChanged);
   }

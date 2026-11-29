@@ -1,3 +1,4 @@
+import '../companion_tools/companion_privacy.dart';
 import 'dart:async';
 import '../profiles/local_profile_service.dart';
 import 'dart:convert';
@@ -45,6 +46,7 @@ class NeuraVoiceFrame {
 class NeuraVoicePack with WidgetsBindingObserver {
   NeuraVoicePack._() {
     SafeBoot.instance.safeMode.addListener(_onSafeModeChanged);
+    CompanionPrivacy.active.addListener(_onSafeModeChanged);
     SafeBoot.instance.restartRequired.addListener(_onSafeModeChanged);
     NeuraErrorPipeline.instance.fatalError.addListener(_onSafeModeChanged);
   }
@@ -81,6 +83,7 @@ class NeuraVoicePack with WidgetsBindingObserver {
   bool get audioAllowed =>
       !_disposed &&
       !SafeBoot.instance.safeMode.value &&
+      !CompanionPrivacy.active.value &&
       !SafeBoot.instance.restartRequired.value &&
       NeuraErrorPipeline.instance.fatalError.value == null &&
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
@@ -347,6 +350,7 @@ class NeuraVoicePack with WidgetsBindingObserver {
     if (_disposed) return;
     _disposed = true;
     SafeBoot.instance.safeMode.removeListener(_onSafeModeChanged);
+    CompanionPrivacy.active.removeListener(_onSafeModeChanged);
     SafeBoot.instance.restartRequired.removeListener(_onSafeModeChanged);
     NeuraErrorPipeline.instance.fatalError.removeListener(_onSafeModeChanged);
     if (_observingLifecycle) WidgetsBinding.instance.removeObserver(this);

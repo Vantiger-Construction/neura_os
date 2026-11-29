@@ -1,3 +1,4 @@
+import '../companion_tools/companion_privacy.dart';
 import 'dart:async';
 import 'dart:convert';
 import '../profiles/local_profile_service.dart';
@@ -120,7 +121,8 @@ class NeuraAiService {
     return NeuraModelCredentials.instance.configured.value.isNotEmpty;
   }
 
-  bool get cloudRequestsAllowed => !SafeBoot.instance.safeMode.value;
+  bool get cloudRequestsAllowed =>
+      !SafeBoot.instance.safeMode.value && !CompanionPrivacy.active.value;
   String? get activeGenerationId => _activeGenerationId;
   Map<String, dynamic> get diagnosticsSnapshot => {
         ..._diagnostics.snapshot(),
@@ -809,9 +811,13 @@ class NeuraAiService {
     required List<Map<String, String>> messages,
     required bool localOllama,
     NeuraCloudApprovalHandler? requestCloudApproval,
+    NeuraGenerationCancel? cancellation,
   }) async {
-    if (LocalProfileService.instance.enabled) {
-      throw StateError('Practice conversations are unavailable in profiles.');
+    if (SafeBoot.instance.safeMode.value ||
+        SafeBoot.instance.restartRequired.value ||
+        CompanionPrivacy.active.value ||
+        LocalProfileService.instance.enabled) {
+      throw StateError('Practice conversations are unavailable right now.');
     }
     if (messages.isEmpty || messages.last['role'] != 'user') {
       throw ArgumentError('A practice turn needs a user line.');
@@ -820,7 +826,14 @@ class NeuraAiService {
       NeuraChatTurn(isUser: true, text: messages.last['content']!),
     ]);
     if (blocked != null) return NeuraRehearsalTurn(blocked, blocked: true);
-    final cancel = NeuraGenerationCancel(const Uuid().v4());
+    final cancel = cancellation ?? NeuraGenerationCancel(const Uuid().v4());
+    cancel.throwIfCancelled();
+    if (SafeBoot.instance.safeMode.value ||
+        SafeBoot.instance.restartRequired.value ||
+        CompanionPrivacy.active.value ||
+        LocalProfileService.instance.enabled) {
+      throw StateError('Practice session ended.');
+    }
     cancelActiveGeneration();
     _activeCancel = cancel;
     if (localOllama) {

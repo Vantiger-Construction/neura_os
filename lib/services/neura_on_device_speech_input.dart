@@ -1,3 +1,4 @@
+import '../companion_tools/companion_privacy.dart';
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
@@ -33,6 +34,7 @@ class NeuraOnDeviceSpeechInput
         _foreground = foreground {
     WidgetsBinding.instance.addObserver(this);
     SafeBoot.instance.safeMode.addListener(_onSafetyChanged);
+    CompanionPrivacy.active.addListener(_onSafetyChanged);
     SafeBoot.instance.restartRequired.addListener(_onSafetyChanged);
   }
 
@@ -72,6 +74,7 @@ class NeuraOnDeviceSpeechInput
 
   String? get _blockedReason {
     if (_disposed) return 'disposed';
+    if (CompanionPrivacy.active.value) return 'privacy_curtain';
     if (LocalProfileService.instance.enabled) return 'profile_mode';
     if (SafeBoot.instance.safeMode.value) return 'safe_mode';
     if (SafeBoot.instance.restartRequired.value) return 'restart_required';
@@ -213,6 +216,7 @@ class NeuraOnDeviceSpeechInput
     _disposed = true;
     WidgetsBinding.instance.removeObserver(this);
     SafeBoot.instance.safeMode.removeListener(_onSafetyChanged);
+    CompanionPrivacy.active.removeListener(_onSafetyChanged);
     SafeBoot.instance.restartRequired.removeListener(_onSafetyChanged);
     await stopRecording();
     final engine = _engine;

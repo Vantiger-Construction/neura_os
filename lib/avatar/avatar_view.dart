@@ -1,3 +1,4 @@
+import '../companion_tools/companion_performance.dart';
 import 'package:flutter/material.dart';
 
 import 'asset_guard.dart';
@@ -136,7 +137,13 @@ class _AvatarViewState extends State<AvatarView> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+      listenable: CompanionPerformance.instance,
+      builder: (_, __) => TickerMode(
+          enabled: !CompanionPerformance.instance.reduceEffects,
+          child: _buildAvatar(context)));
+
+  Widget _buildAvatar(BuildContext context) {
     final fallback = _placeholder(context);
 
     return FutureBuilder<_Resolved>(
