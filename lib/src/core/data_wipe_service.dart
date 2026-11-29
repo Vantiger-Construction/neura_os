@@ -24,6 +24,7 @@ import '../../dreams/services/dream_theme_service.dart';
 import '../../intelligence/action_loom.dart';
 import '../../intelligence/neura_intelligence_controller.dart';
 import '../../insights/services/weekly_summarist_service.dart';
+import '../../insights/services/wellbeing_check_service.dart';
 import '../../memory/space_memory_engine.dart';
 import '../../mascot/neura_window_role.dart';
 import '../../neura_runtime/neura_runtime_controller.dart';
@@ -48,6 +49,7 @@ import '../../reliability/safe_boot.dart';
 import '../../reliability/timeline_vault.dart';
 import '../../relationships/services/feedback_service.dart';
 import '../../relationships/services/interaction_service.dart';
+import '../../relationships/services/promise_garden.dart';
 import '../../relationships/services/promise_service.dart';
 import '../../relationships/services/relationship_profile_service.dart';
 import '../../shared/services/self_heal_service.dart';
@@ -68,6 +70,8 @@ import '../../services/neura_swarm_service.dart';
 import '../../services/neura_tone_runtime.dart';
 import '../../services/wake_word_listener_service.dart';
 import '../../services/wake_word_prefs.dart';
+import '../../services/neura_language_prefs.dart';
+import '../../services/neura_quick_notes.dart';
 import '../../services/neura_spoken_lexicon_store.dart';
 import '../../services/neura_voice_input_router.dart';
 import '../../startup/neura_bootstrap_log.dart';
@@ -130,6 +134,9 @@ class NeuraDataWipeService {
     // Keep the live gate closed for the rest of this process; the next launch
     // starts clean after the persisted Safe Boot marker is deleted.
     SafeBoot.instance.safeMode.value = true;
+    WellbeingCheckService.suspendAllForDataWipe();
+    PromiseService.instance.suspendForDataWipe();
+    WeeklySummaristService.instance.suspendForDataWipe();
     final profileDrain = LocalProfileService.suspendAllForDataWipe();
     NeuraTeachingService.suspendAllForDataWipe();
     MemoryVaultStore.instance.suspendForDataWipe();
@@ -187,6 +194,16 @@ class NeuraDataWipeService {
     if (!teachingDrained) {
       // An admitted native write (or key load) must finish before deleting
       // preferences/keys. Timeout is incomplete deletion, never success.
+      throw NeuraDataWipeException(List<String>.unmodifiable(failures));
+    }
+    var wellbeingWritersDrained = false;
+    await _attempt(failures, 'wellbeing and commitment writer drain', () async {
+      await WellbeingCheckService.drainAllForDataWipe();
+      await PromiseService.instance.drainForDataWipe();
+      await WeeklySummaristService.instance.drainForDataWipe();
+      wellbeingWritersDrained = true;
+    });
+    if (!wellbeingWritersDrained) {
       throw NeuraDataWipeException(List<String>.unmodifiable(failures));
     }
     var backupWritersDrained = false;
@@ -323,6 +340,8 @@ class NeuraDataWipeService {
     // back after SharedPreferences.clear() but before its own reset.
     FocusController.instance.resetAfterDataWipe();
     NeuraSpokenLexiconStore.instance.resetAfterDataWipe();
+    NeuraNoteSession.instance.resetAfterDataWipe();
+    NeuraLanguagePrefs.instance.resetAfterDataWipe();
     HumanPrefsController.instance.resetAfterDataWipe();
     AppLockPrefsController.instance.resetAfterDataWipe();
     JokePrefsController.instance.resetAfterDataWipe();
@@ -333,6 +352,7 @@ class NeuraDataWipeService {
     DreamThemeService.instance.resetAfterDataWipe();
     RelationshipProfileService.instance.resetAfterDataWipe();
     PromiseService.instance.resetAfterDataWipe();
+    PromiseGardenService.instance.reset();
     NeuraPersonaService.instance.resetAfterDataWipe();
     NeuraAudienceService.instance.resetAfterDataWipe();
     AgentSelectionService.instance.resetAfterDataWipe();

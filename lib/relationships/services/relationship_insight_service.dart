@@ -7,6 +7,7 @@ class RelationshipInsightService {
     required List<int> recentMoods,
     required bool promisesOutstanding,
     int? daysSinceLastContact,
+    String? personName,
   }) {
     final reasons = <String>[];
 
@@ -15,7 +16,7 @@ class RelationshipInsightService {
       return RelationshipSuggestion(
         title: 'Follow-through time',
         description:
-            'You have people waiting on you. Finishing even one small promise builds huge trust.',
+            'If it would help, review one open commitment. You can change or drop it.',
         actionLabel: 'Review open commitments',
         reasons: reasons,
       );
@@ -34,6 +35,20 @@ class RelationshipInsightService {
     }
 
     if (daysSinceLastContact != null && daysSinceLastContact >= 7) {
+      final name = personName?.trim() ?? '';
+      if (name.isNotEmpty) {
+        reasons.add(
+            'It’s been $daysSinceLastContact days since you last logged time '
+            'with $name.');
+        return RelationshipSuggestion(
+          title: 'Reconnect with $name',
+          description:
+              'Your last logged connection was $daysSinceLastContact days ago with '
+              '$name. If reconnecting feels safe and welcome, you could choose a small next step.',
+          actionLabel: 'Review $name’s details',
+          reasons: reasons,
+        );
+      }
       reasons.add(
           'It’s been over a week since you connected with someone important.');
       return RelationshipSuggestion(
