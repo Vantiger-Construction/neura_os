@@ -124,6 +124,8 @@ class AsrSession {
     }
   }
 
+  bool failed() const { return failed_.load(); }
+
   std::string Stop(bool discard) {
     if (!active_) return {};
     accepting_.store(false);

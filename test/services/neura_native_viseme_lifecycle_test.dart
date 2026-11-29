@@ -58,7 +58,16 @@ void main() {
     binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
       call,
     ) async {
-      if (call.method == 'getVoices') return <dynamic>[];
+      if (call.method == 'getVoices') {
+        return <dynamic>[
+          {
+            'name': 'Synthetic',
+            'locale': 'en-US',
+            'gender': 'female',
+            'network_required': '0'
+          }
+        ];
+      }
       if (call.method == 'speak') {
         id = (call.arguments as Map)['id'] as int;
         if (acknowledgement != null) return acknowledgement!.future;
