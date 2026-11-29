@@ -136,8 +136,7 @@ jobs:
             --expected-gradle '9.9.2-20261117031137+0000' \
             --output "$NEURA_ANDROID_EVIDENCE/comparison.json"
           python3 tools/android_validation/check_apk.py --output "$NEURA_ANDROID_EVIDENCE/apk-comparison.json" \
-            compare --permission-transition tools/android_validation/everyday_companion_permissions.json \
-            "$NEURA_ANDROID_EVIDENCE/baseline/apk.json" "$NEURA_ANDROID_EVIDENCE/candidate/apk.json"
+            compare "$NEURA_ANDROID_EVIDENCE/baseline/apk.json" "$NEURA_ANDROID_EVIDENCE/candidate/apk.json"
           python3 tools/release/check_android_update.py --build-tools "$ANDROID_HOME/build-tools/36.0.0" \
             "$NEURA_ANDROID_EVIDENCE/baseline.apk" "$NEURA_ANDROID_EVIDENCE/candidate.apk" \
             > "$NEURA_ANDROID_EVIDENCE/synthetic-signer-preflight.json"

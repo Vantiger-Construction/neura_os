@@ -40,50 +40,14 @@ def inspect(apk, build_tools, source):
     return identity
 
 
-MANIFEST_PATH = 'android/app/src/main/AndroidManifest.xml'
-
-
-def reviewed_permission_transition(previous, candidate, transition):
-    """Accept one exact, source-bound permission change; other drift still fails."""
-    expected_keys = {'previous_manifest_sha256', 'candidate_manifest_sha256',
-                     'added_permissions', 'removed_permissions', 'reason'}
-    if not isinstance(transition, dict) or set(transition) != expected_keys:
-        raise ValueError('An exact reviewed permission transition is required')
-    for key in ('previous_manifest_sha256', 'candidate_manifest_sha256'):
-        if not isinstance(transition[key], str) or not re.fullmatch(r'[0-9a-f]{64}', transition[key]):
-            raise ValueError('Reviewed permission transition has an invalid manifest hash')
-    for key in ('added_permissions', 'removed_permissions'):
-        values = transition[key]
-        if (not isinstance(values, list) or
-                any(not isinstance(value, str) or not value.startswith('android.permission.') for value in values) or
-                values != sorted(set(values))):
-            raise ValueError('Reviewed permission transition has an invalid permission list')
-    if (not isinstance(transition['reason'], str) or not transition['reason'].strip() or
-            not (transition['added_permissions'] or transition['removed_permissions'])):
-        raise ValueError('Reviewed permission transition needs a reason and a nonempty delta')
-    for report, key in ((previous, 'previous_manifest_sha256'), (candidate, 'candidate_manifest_sha256')):
-        hashes = report.get('input_sha256')
-        if not isinstance(hashes, dict) or hashes.get(MANIFEST_PATH) != transition[key]:
-            raise ValueError('Reviewed permission transition does not match both source manifests')
-    added = sorted(set(candidate['permissions']) - set(previous['permissions']))
-    removed = sorted(set(previous['permissions']) - set(candidate['permissions']))
-    if added != transition['added_permissions'] or removed != transition['removed_permissions']:
-        raise ValueError('APK permission delta differs from the exact reviewed transition')
-    return dict(status='identity-and-platform-unchanged-reviewed-permission-transition',
-                permission_transition=transition,
-                acceptance='UNVERIFIED: static artifact comparison only; permission transition requires review')
-
-
-def compare(previous, candidate, permission_transition=None):
+def compare(previous, candidate):
     if any(report.get('status') != 'signature-verified' for report in (previous, candidate)):
         raise ValueError('Both APK receipts must have verified signatures')
     differences = {key: dict(previous=previous[key], candidate=candidate[key])
-                   for key in ('package', 'min_sdk', 'target_sdk', 'native_abis')
+                   for key in ('package', 'permissions', 'min_sdk', 'target_sdk', 'native_abis')
                    if previous[key] != candidate[key]}
     if differences:
         raise ValueError('APK identity/permission/platform regression: ' + json.dumps(differences))
-    if previous['permissions'] != candidate['permissions']:
-        return reviewed_permission_transition(previous, candidate, permission_transition)
     return dict(status='identity-and-permissions-unchanged',
                 acceptance='UNVERIFIED: static artifact comparison only')
 
@@ -97,8 +61,6 @@ def main():
     artifact.add_argument('--source', required=True, type=Path)
     artifact.add_argument('apk', type=Path)
     comparison = commands.add_parser('compare')
-    comparison.add_argument('--permission-transition', type=Path,
-                            help='Exact manifest hashes and permission delta requiring explicit code review')
     comparison.add_argument('previous', type=Path)
     comparison.add_argument('candidate', type=Path)
     args = parser.parse_args()
@@ -109,10 +71,7 @@ def main():
             receipt.update(inspect(args.apk.resolve(), args.build_tools.resolve(), args.source.resolve()))
             receipt['status'] = 'signature-verified'
         else:
-            transition = (json.loads(args.permission_transition.read_text())
-                          if args.permission_transition is not None else None)
-            receipt.update(compare(json.loads(args.previous.read_text()), json.loads(args.candidate.read_text()),
-                                   transition))
+            receipt.update(compare(json.loads(args.previous.read_text()), json.loads(args.candidate.read_text())))
         code = 0
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         receipt['error'] = str(error)
