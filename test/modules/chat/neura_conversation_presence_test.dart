@@ -1,4 +1,6 @@
 import '../../helpers/synthetic_device_key.dart';
+import 'package:neuro_companion/companion_tools/companion_care_screen.dart';
+import 'package:neuro_companion/companion_tools/companion_care_models.dart';
 import 'package:neuro_companion/companion_tools/companion_tools_screen.dart';
 import 'package:neuro_companion/companion_tools/companion_privacy.dart';
 import 'dart:async';
@@ -472,6 +474,40 @@ void main() {
     expect(
         NeuraPrefsCache.prefs.containsKey('neura.companion_tools.authored.v1'),
         isFalse);
+  });
+
+  conversationTest(
+      'support choices reach real chat and low-demand starts silently',
+      (tester) async {
+    final shell = NeuraShellState();
+    addTearDown(shell.dispose);
+    await tester.pumpWidget(NeuraShellScope(
+        notifier: shell,
+        child: MaterialApp(
+            home: NeuraChatScreen(
+                aiService: ai,
+                ttsService: tts,
+                initialCare: const CompanionCareSelection(
+                    style: CompanionSupportStyle.listen,
+                    understandFirst: true,
+                    lowDemand: true)))));
+    await drain(tester);
+    expect(payloads, isEmpty);
+    expect(asrListening, isFalse);
+    expect(find.byTooltip('Attach a photo'), findsNothing);
+    modelReply = 'Synthetic clarification question?';
+    await tester.enterText(find.byType(TextField),
+        'I want help understanding a fictional conversation.');
+    await tester.tap(find.byTooltip('Send'));
+    await drain(tester);
+    expect(payloads, isNotEmpty);
+    expect('${payloads.last}', contains('Wait for confirmation before advice'));
+    expect(find.text('That’s right — continue'), findsOneWidget);
+    await tester.tap(find.text('That’s right — continue'));
+    await tester.pump();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'That is right. Please continue.');
+    expect(asrListening, isFalse);
   });
 
   conversationTest(

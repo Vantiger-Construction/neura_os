@@ -242,6 +242,22 @@ void main() {
       [null]
     ]);
     expect(store.data.decisions.single.score(0), isNull);
+    await tester.tap(find.text('Unknown').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('5 / 5').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Which fictional material?'), findsWidgets);
+    await tester.tap(find.text('Unknown').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('3 / 5').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save this reviewed comparison'));
+    await tester.pumpAndSettle();
+    expect(store.data.decisions.single.ratings, [
+      [5],
+      [3]
+    ]);
+    expect(store.data.decisions.single.score(0), 5);
     await tester.pumpWidget(const SizedBox());
   });
   testWidgets(

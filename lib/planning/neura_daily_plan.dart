@@ -1,3 +1,4 @@
+import '../companion_tools/companion_care_models.dart';
 import 'package:flutter/foundation.dart';
 
 /// A local checklist, never an action executor or source of model authority.
@@ -8,7 +9,9 @@ class NeuraDailyPlan extends ChangeNotifier {
   final Set<int> _completed = {};
   bool _approved = false;
   bool _paused = false;
-  ({List<String> steps, Set<int> completed})? _undo;
+  ({List<String> steps, Set<int> completed, List<String> postponed})? _undo;
+  List<String> _postponed = const [];
+  List<String> get postponed => List.unmodifiable(_postponed);
 
   String get goal => _goal;
   List<String> get steps => List.unmodifiable(_steps);
@@ -16,6 +19,7 @@ class NeuraDailyPlan extends ChangeNotifier {
   int get completedCount => _completed.length;
   bool isComplete(int index) => _completed.contains(index);
   bool get paused => _paused;
+  bool get canAddStep => _steps.length + _postponed.length < 8;
   bool get canUndo => _undo != null;
 
   static bool _validStep(String text) =>
@@ -24,7 +28,11 @@ class NeuraDailyPlan extends ChangeNotifier {
       !text.contains(RegExp(r'[\x00-\x1f\x7f]'));
 
   void _rememberEdit() {
-    _undo = (steps: List.of(_steps), completed: Set.of(_completed));
+    _undo = (
+      steps: List.of(_steps),
+      completed: Set.of(_completed),
+      postponed: List.of(_postponed)
+    );
     _approved = false;
     _paused = false;
   }
@@ -43,7 +51,7 @@ class NeuraDailyPlan extends ChangeNotifier {
   }
 
   void addStep(String text) {
-    if (_steps.isEmpty || _steps.length >= 8 || !_validStep(text)) {
+    if (_steps.isEmpty || !canAddStep || !_validStep(text)) {
       throw ArgumentError('Keep between one and eight steps.');
     }
     _rememberEdit();
@@ -92,6 +100,7 @@ class NeuraDailyPlan extends ChangeNotifier {
     final previous = _undo;
     if (previous == null) return;
     _steps = previous.steps;
+    _postponed = previous.postponed;
     _completed
       ..clear()
       ..addAll(previous.completed);
@@ -123,6 +132,30 @@ class NeuraDailyPlan extends ChangeNotifier {
     editStep(index, text);
   }
 
+  CompanionEnergyPreview previewEnergy(CompanionEnergy energy) =>
+      CompanionEnergyPreview([
+        for (var i = 0; i < _steps.length; i++)
+          if (!_completed.contains(i)) _steps[i],
+        ..._postponed,
+      ], energy);
+
+  void applyEnergy(CompanionEnergy energy) {
+    if (_steps.isEmpty) throw StateError('Preview a plan first.');
+    final proposal = previewEnergy(energy);
+    _rememberEdit();
+    final completedSteps = [
+      for (var i = 0; i < _steps.length; i++)
+        if (_completed.contains(i)) _steps[i]
+    ];
+    final room = 8 - completedSteps.length;
+    _steps = [...completedSteps, ...proposal.keep.take(room)];
+    _postponed = [...proposal.keep.skip(room), ...proposal.postpone];
+    _completed
+      ..clear()
+      ..addAll(List.generate(completedSteps.length, (i) => i));
+    notifyListeners();
+  }
+
   /// An imported snapshot is always a preview, never a restored approval.
   void previewTransferred(String goal, List<String> steps, Set<int> completed) {
     if (completed.any((i) => i < 0 || i >= steps.length)) {
@@ -146,6 +179,7 @@ class NeuraDailyPlan extends ChangeNotifier {
         'Use a goal and 1–8 steps, each up to 160 characters.',
       );
     }
+    _postponed = const [];
     _goal = nextGoal;
     _steps = List.unmodifiable(next);
     _completed.clear();
@@ -175,6 +209,7 @@ class NeuraDailyPlan extends ChangeNotifier {
   }
 
   void clear() {
+    _postponed = const [];
     _goal = '';
     _steps = const [];
     _completed.clear();
@@ -186,6 +221,7 @@ class NeuraDailyPlan extends ChangeNotifier {
 
   @override
   void dispose() {
+    _postponed = const [];
     _goal = '';
     _steps = const [];
     _completed.clear();
