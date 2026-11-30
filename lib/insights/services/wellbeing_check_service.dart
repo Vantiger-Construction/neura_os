@@ -1,3 +1,4 @@
+import '../../core/memory/session_preference.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show ChangeNotifier, visibleForTesting;
@@ -236,12 +237,8 @@ class WellbeingCheckService extends ChangeNotifier {
         'results': [for (final item in results) item.toJson()],
       });
       _requireCurrent(generation, epoch);
-      final saved = await NeuraPrefsCache.prefs.setString(storageKey, blob);
-      _requireCurrent(generation, epoch);
-      if (!saved) {
-        await NeuraPrefsCache.prefs.reload();
-        throw StateError('The check could not be saved on this device.');
-      }
+      await writeSessionPreference(NeuraPrefsCache.prefs, storageKey, blob,
+          () => _requireCurrent(generation, epoch));
       return result;
     });
   }

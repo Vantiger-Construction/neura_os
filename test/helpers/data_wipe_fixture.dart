@@ -1,4 +1,8 @@
+import 'package:neuro_companion/services/neura_spoken_lexicon_store.dart';
+import 'package:neuro_companion/companion_tools/companion_locale.dart';
+import 'package:neuro_companion/companion_tools/companion_followup_notifications.dart';
 import 'package:neuro_companion/companion_tools/companion_tools_service.dart';
+import 'package:neuro_companion/services/neura_quick_notes.dart';
 import 'package:neuro_companion/teaching/neura_teaching_service.dart';
 import 'package:neuro_companion/insights/services/wellbeing_check_service.dart';
 import 'package:neuro_companion/insights/services/weekly_summarist_service.dart';
@@ -68,8 +72,12 @@ class DataWipeFixture {
     WellbeingCheckService.fullWipeDrainTimeout = const Duration(seconds: 30);
     WeeklySummaristService.resetWipeGateForTesting();
     PromiseService.resetWipeGateForTesting();
+    NeuraQuickNotes.resetWipeGateForTesting();
+    NeuraSpokenLexiconStore.instance.resetForTest();
     NeuraTeachingService.resetWipeGateForTesting();
     CompanionToolsService.resetWipeForTesting();
+    CompanionLocale.resetWipeForTesting();
+    CompanionFollowupNotifications.resetWipeForTesting();
     PortableVaultBackupService.resetWipeGateForTesting();
     LegacyVaultService.resetWipeGateForTesting();
     ScheduledBackupSettings.resetWipeGateForTesting();

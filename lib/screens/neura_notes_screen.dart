@@ -25,16 +25,18 @@ class _NeuraNotesScreenState extends State<NeuraNotesScreen> {
     super.initState();
     _notes = _load();
     _store.revision.addListener(_reload);
+    LocalProfileService.instance.addListener(_reload);
   }
 
   @override
   void dispose() {
     _store.revision.removeListener(_reload);
+    LocalProfileService.instance.removeListener(_reload);
     super.dispose();
   }
 
   Future<List<NeuraQuickNote>> _load() async {
-    if (LocalProfileService.instance.enabled) return const [];
+    if (!_store.available) return const [];
     try {
       return await _store.list();
     } catch (_) {
@@ -64,7 +66,7 @@ class _NeuraNotesScreenState extends State<NeuraNotesScreen> {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted || !_store.available) return;
     try {
       await _store.delete(note.id);
     } catch (_) {
@@ -76,6 +78,7 @@ class _NeuraNotesScreenState extends State<NeuraNotesScreen> {
   }
 
   Future<void> _copy(NeuraQuickNote note) async {
+    if (!_store.available) return;
     await Clipboard.setData(ClipboardData(text: note.text));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(

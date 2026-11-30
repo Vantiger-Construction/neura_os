@@ -128,6 +128,12 @@ if(NEURA_ENABLE_WINDOWS_ON_DEVICE_ASR)
     endif()
   endforeach()
 
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/NeuraSpeechPins.cmake")
+  set(_pins_file "${CMAKE_CURRENT_SOURCE_DIR}/neura_asr_pins.csv")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_pins_file}")
+  neura_generate_speech_pins("${_pins_file}" "${CMAKE_CURRENT_BINARY_DIR}/neura_asr_pins.inc")
+  target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+  target_link_libraries(${BINARY_NAME} PRIVATE advapi32 windowsapp)
   target_compile_definitions(${BINARY_NAME} PRIVATE
       NEURA_WINDOWS_ON_DEVICE_ASR=1)
   target_include_directories(${BINARY_NAME} PRIVATE

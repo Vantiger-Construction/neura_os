@@ -1,3 +1,4 @@
+import '../companion_tools/companion_locale.dart';
 import 'package:flutter/material.dart';
 
 import '../services/neura_model_router.dart';
@@ -12,57 +13,53 @@ Future<bool> showNeuraCloudRequestPreview(
     context: context,
     barrierDismissible: false,
     builder: (dialogContext) => AlertDialog(
-      title: Text('Send to ${preview.provider.label}?'),
+      title: Text(ct("Send to {p0}?", {"p0": preview.provider.label})),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Nothing is sent unless you approve this request.'),
+            Text(ct("Nothing is sent unless you approve this request.")),
             const SizedBox(height: 12),
-            Text('Approval state: ${preview.approvalState.name}'),
-            Text('Destination: ${preview.audience.host}'),
-            Text(
-              'Model: ${preview.modelProfile.displayName} '
-              '(${preview.modelProfile.model}, '
-              '${preview.modelProfile.reasoningEffort})',
-            ),
+            Text(ct("Approval state: {p0}",
+                {"p0": ct(preview.approvalState.name)})),
+            Text(ct("Destination: {p0}", {"p0": preview.audience.host})),
+            Text(ct('Model: {name} ({model}, {effort})', {
+              'name': preview.modelProfile.displayName,
+              'model': preview.modelProfile.model,
+              'effort': preview.modelProfile.reasoningEffort
+            })),
             Text(
               preview.retryCount == 0
-                  ? 'Attempt: initial request'
-                  : 'Attempt: exact retry ${preview.retryCount}',
+                  ? ct("Attempt: initial request")
+                  : ct("Attempt: exact retry {p0}", {"p0": preview.retryCount}),
             ),
-            Text(
-              'Request fingerprint: '
-              '${preview.promptDigest.substring(0, 12)}…',
-            ),
-            Text(
-              'Shared caching: '
-              '${preview.privateCacheProhibited ? "Prohibited" : "Allowed"}',
-            ),
+            Text(ct('Request fingerprint: {digest}',
+                {'digest': '${preview.promptDigest.substring(0, 12)}…'})),
+            Text(ct('Shared caching: {state}', {
+              'state':
+                  ct(preview.privateCacheProhibited ? 'Prohibited' : 'Allowed')
+            })),
             const SizedBox(height: 12),
-            Text('Purpose: ${preview.purpose}'),
-            Text('Messages: ${preview.messageCount}'),
+            Text(ct("Purpose: {p0}", {"p0": ct(preview.purpose)})),
+            Text(ct("Messages: {p0}", {"p0": preview.messageCount})),
             if (preview.omittedMessageCount > 0)
-              Text(
-                'Older messages omitted for reliability: '
-                '${preview.omittedMessageCount}',
-              ),
-            Text('Approximate characters: ${preview.characterCount}'),
-            Text('Includes an image: ${preview.includesImage ? "Yes" : "No"}'),
-            Text(
-              'Includes private context: '
-              '${preview.includesPrivateContext ? "Yes" : "No"}',
-            ),
+              Text(ct('Older messages omitted for reliability: {count}',
+                  {'count': preview.omittedMessageCount})),
+            Text(ct("Approximate characters: {p0}",
+                {"p0": preview.characterCount})),
+            Text(ct("Includes an image: {p0}",
+                {"p0": ct(preview.includesImage ? "Yes" : "No")})),
+            Text(ct('Includes private context: {state}',
+                {'state': ct(preview.includesPrivateContext ? 'Yes' : 'No')})),
             if (preview.textPreview.isNotEmpty)
               ExpansionTile(
-                title: const Text('Review text and context'),
+                title: Text(ct("Review text and context")),
                 children: [SelectableText(preview.textPreview)],
               ),
             const SizedBox(height: 12),
-            const Text(
-              'Approval applies once. An exact retry or fallback provider '
-              'requires another preview and approval.',
+            Text(
+              ct("Approval applies once. An exact retry or fallback provider requires another preview and approval."),
             ),
           ],
         ),
@@ -70,11 +67,11 @@ Future<bool> showNeuraCloudRequestPreview(
       actions: [
         TextButton(
           onPressed: () => Navigator.of(dialogContext).pop(false),
-          child: const Text('Keep local'),
+          child: Text(ct("Keep local")),
         ),
         FilledButton(
           onPressed: () => Navigator.of(dialogContext).pop(true),
-          child: const Text('Approve once'),
+          child: Text(ct("Approve once")),
         ),
       ],
     ),

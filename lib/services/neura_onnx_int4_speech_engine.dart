@@ -33,6 +33,8 @@ final class NeuraOnnxInt4SpeechEngine implements NeuraSpeechEngine {
       StreamController<NeuraSpeechSegment>.broadcast();
   bool _listening = false;
   bool _starting = false;
+  bool _closureUnconfirmed = false;
+  bool get closureUnconfirmed => _closureUnconfirmed;
   bool _nativeStartPending = false;
   bool _disposed = false;
   Future<String>? _stopping;
@@ -86,6 +88,9 @@ final class NeuraOnnxInt4SpeechEngine implements NeuraSpeechEngine {
       return listeningAllowed && available == true;
     } on MissingPluginException {
       return false;
+    } on PlatformException catch (error) {
+      if (error.code == 'capture_unconfirmed') _closureUnconfirmed = true;
+      return false;
     } catch (error, stack) {
       await AppLog.instance.caught(
         'onnx_speech_availability_failed',
@@ -98,7 +103,12 @@ final class NeuraOnnxInt4SpeechEngine implements NeuraSpeechEngine {
 
   @override
   Future<bool> start() async {
-    if (!listeningAllowed || _starting || _stopping != null) return false;
+    if (!listeningAllowed ||
+        _closureUnconfirmed ||
+        _starting ||
+        _stopping != null) {
+      return false;
+    }
     if (_listening) return true;
     final generation = ++_startGeneration;
     final settled = Completer<void>();
@@ -142,7 +152,7 @@ final class NeuraOnnxInt4SpeechEngine implements NeuraSpeechEngine {
   @override
   Future<String> stop() async {
     _startGeneration++;
-    final shouldStop = _listening || _nativeStartPending;
+    final shouldStop = _listening || _nativeStartPending || _closureUnconfirmed;
     _listening = false;
     final stopping = _stopping;
     if (stopping != null) return stopping;
@@ -171,14 +181,20 @@ final class NeuraOnnxInt4SpeechEngine implements NeuraSpeechEngine {
     try {
       final text = await _channel.invokeMethod<String>('stop', {
         'discard': discard,
-      });
+      }).timeout(const Duration(seconds: 3));
+      _closureUnconfirmed = false;
       if (discard || !listeningAllowed || generation != _startGeneration) {
         return '';
       }
       return text ?? '';
-    } catch (error, stack) {
-      await AppLog.instance.caught('onnx_speech_stop_failed', error, stack);
-      return '';
+    } on PlatformException catch (error) {
+      _closureUnconfirmed = error.code != 'decode_failed';
+      throw StateError(_closureUnconfirmed
+          ? 'Microphone closure unconfirmed.'
+          : 'Speech decoding failed.');
+    } catch (_) {
+      _closureUnconfirmed = true;
+      throw StateError('Microphone closure unconfirmed.');
     }
   }
 
@@ -211,7 +227,7 @@ final class NeuraOnnxInt4SpeechEngine implements NeuraSpeechEngine {
   }
 
   void _onSafeModeChanged() {
-    if (!listeningAllowed) unawaited(stop());
+    if (!listeningAllowed) unawaited(stop().catchError((Object _) => ''));
   }
 
   Future<void> dispose() async {

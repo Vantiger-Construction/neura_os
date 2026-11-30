@@ -1,3 +1,6 @@
+import '../../companion_tools/companion_care_screen.dart';
+import '../../companion_tools/companion_care_models.dart';
+import '../../companion_tools/companion_locale.dart';
 import '../../companion_tools/companion_tools_models.dart';
 import '../../day_companion/day_companion_screen.dart';
 import '../../companion_tools/companion_tools_screen.dart';
@@ -46,6 +49,7 @@ import '../../neura_link/reply_speech_queue.dart';
 import '../../neura_link/local_conversation_session.dart';
 import '../../relationships/services/crisis_text_scan.dart';
 import '../../relationships/services/promise_catcher.dart';
+import '../../relationships/services/promise_review_copy.dart';
 import '../../relationships/services/promise_service.dart';
 import '../../guardrails/support_resources.dart';
 import '../../services/crisis_playbook_surface.dart';
@@ -110,6 +114,7 @@ class NeuraChatScreen extends StatefulWidget {
     this.listenNow = false,
     this.speechInput,
     this.initialDraft,
+    this.initialCare,
   });
 
   /// Requires the saved startup-voice opt-in; never uses online OS dictation.
@@ -124,6 +129,7 @@ class NeuraChatScreen extends StatefulWidget {
 
   /// A reviewed bookmark or correction. Never sent or spoken automatically.
   final String? initialDraft;
+  final CompanionCareSelection? initialCare;
 
   /// Optional test seam. The screen owns and disposes the supplied session.
   final LocalConversationSession? localSession;
@@ -152,6 +158,54 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   ];
 
   bool _speechEnabled = true;
+  CompanionSupportStyle? _careStyle;
+  bool _understandFirst = false, _lowDemand = false;
+  CompanionCareContext? _careContext;
+
+  void _applyCare(CompanionCareSelection selection) {
+    _careContext?.revoke();
+    _careStyle = selection.style;
+    _understandFirst = selection.understandFirst;
+    _lowDemand = selection.lowDemand;
+    _careContext = selection.context;
+    if (selection.localOnly) _localOllama = true;
+    if (selection.draft.isNotEmpty) _controller.text = selection.draft;
+    if (_lowDemand) {
+      _speechEnabled = false;
+      _continuousMode = false;
+    }
+  }
+
+  void _clearCare() {
+    _careContext?.revoke();
+    _careContext = null;
+    _careStyle = null;
+    _understandFirst = false;
+    _lowDemand = false;
+  }
+
+  Future<void> _openCare() async {
+    final initial = CompanionCareSelection(
+        style: _careStyle,
+        understandFirst: _understandFirst,
+        lowDemand: _lowDemand);
+    await _endConversation();
+    if (!mounted || !_foreground || SafeBoot.instance.safeMode.value) return;
+    final selection = await Navigator.of(context).push<CompanionCareSelection>(
+        MaterialPageRoute(
+            builder: (_) =>
+                CompanionCareScreen(returnToChat: true, initial: initial)));
+    if (selection != null &&
+        mounted &&
+        _foreground &&
+        !SafeBoot.instance.safeMode.value &&
+        !SafeBoot.instance.restartRequired.value &&
+        !CompanionPrivacy.active.value) {
+      setState(() => _applyCare(selection));
+    } else {
+      selection?.context?.revoke();
+    }
+  }
 
   /// Mirrors this screen's turn state onto the avatar (listening/thinking).
   final ConversationPresenceSignal _presence = ConversationPresenceSignal();
@@ -273,7 +327,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     final unfinished = NeuraTurnPatience.soundsUnfinished(_heard);
     setState(() {
       _waitingForMore = unfinished;
-      _controller.text = NeuraSpokenLexiconStore.instance.apply(_heard);
+      _controller.text = _heard;
       _controller.selection = TextSelection.collapsed(
         offset: _controller.text.length,
       );
@@ -306,6 +360,11 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   @override
   void initState() {
     super.initState();
+    if (widget.initialCare != null) {
+      _applyCare(widget.initialCare!);
+      _lines.first.text =
+          ct('We can take this at your pace. What would help right now?');
+    }
     if (widget.initialDraft != null) _controller.text = widget.initialDraft!;
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
@@ -374,9 +433,10 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     // Without an approved cloud provider the standard route can only give
     // canned keyword replies. On Windows, start on the private Ollama model
     // instead so spoken and typed questions get a real answer.
-    _localOllama = !kIsWeb &&
-        defaultTargetPlatform == TargetPlatform.windows &&
-        !_ai.isConfigured;
+    _localOllama = widget.initialCare?.localOnly == true ||
+        !kIsWeb &&
+            defaultTargetPlatform == TargetPlatform.windows &&
+            !_ai.isConfigured;
     _controller.addListener(_onDraftChanged);
     _localSession = widget.localSession ?? LocalConversationSession();
     _localSession.addListener(_onLocalChanged);
@@ -627,6 +687,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         !SafeBoot.instance.restartRequired.value) {
       return;
     }
+    _notes.pause();
     _clearThread();
     _notes.pause();
     _memoryPermission?.revoke();
@@ -792,6 +853,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   }
 
   void _clearThread() {
+    _clearCare();
     _lastSpokenForRepair = null;
     _threadEpoch++;
     _thread.clear();
@@ -958,10 +1020,15 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _patienceTimer = null;
     try {
       final last = await _voiceInput.stopRecording();
-      // Every phrase of the turn, not only the latest one, with the person's
-      // confirmed corrections applied.
-      final text = NeuraSpokenLexiconStore.instance
-          .apply(_heard.isNotEmpty ? _heard : last);
+      final router = _voiceInput;
+      if (router is NeuraVoiceInputRouter &&
+          (router.lastFailure == 'capture_unconfirmed' ||
+              router.lastFailure == 'decode_failed')) {
+        await _endConversation();
+        return;
+      }
+      // Route literal commands and note intent before any dictionary correction.
+      final text = _heard.isNotEmpty ? _heard : last;
       _clearPatience();
       if (!_voiceSessionActive(session)) return;
       final command = NeuraVoiceCommand.match(text);
@@ -981,6 +1048,30 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         // Not awaited: this turn ends first, so listening can resume after
         // the note is saved (or note-taking starts) without being refused.
         unawaited(_handleNoteCommand(note));
+        return;
+      }
+      final suggested = NeuraSpokenLexiconStore.instance.apply(text);
+      if (text != suggested && !CrisisTextScan.of(text).distress) {
+        final thread = _threadEpoch;
+        await _endConversation();
+        if (!mounted ||
+            !_foreground ||
+            !_routeVisible ||
+            thread != _threadEpoch ||
+            session + 1 != _voiceSession ||
+            SafeBoot.instance.safeMode.value ||
+            CompanionPrivacy.active.value) {
+          return;
+        }
+        final actionable = NeuraVoiceCommand.match(suggested) != null ||
+            NeuraNoteCommand.parse(suggested, typed: true) != null;
+        setState(() {
+          _controller.text = actionable ? text : suggested;
+          _controller.selection =
+              TextSelection.collapsed(offset: _controller.text.length);
+          _heardText = text;
+        });
+        _showVoiceNotice('Heard “$text”. Review the words, then tap Send.');
         return;
       }
       _heardLanguageCode = _reportedLanguage();
@@ -1051,8 +1142,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         _patienceTimer?.cancel();
         _patienceTimer = null;
         setState(() {
-          _controller.text =
-              NeuraSpokenLexiconStore.instance.apply(_withHeard(partial));
+          _controller.text = _withHeard(partial);
           _controller.selection = TextSelection.collapsed(
             offset: _controller.text.length,
           );
@@ -1062,6 +1152,15 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         (phrase) => _onPhraseHeard(phrase, session),
       );
 
+      final dictionary = NeuraSpokenLexiconStore.instance;
+      if (dictionary.canLearn) {
+        try {
+          await dictionary.load();
+        } on Exception {/* Raw dictation remains available. */} on StateError {
+          /* A revoked dictionary cannot authorize capture. */
+        }
+      }
+      if (!_voiceSessionActive(session)) return;
       final ok = await _voiceInput.startRecording();
       if (!ok) {
         if (_voiceSessionActive(session)) {
@@ -1239,6 +1338,22 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         !NeuraSpokenLexiconStore.instance.canLearn) {
       return;
     }
+    final epoch = LocalProfileService.instance.epoch;
+    final thread = _threadEpoch;
+    final voice = _voiceSession;
+    final store = NeuraSpokenLexiconStore.instance;
+    final revision = store.revision.value;
+    final expires = DateTime.now().add(const Duration(seconds: 8));
+    bool allowed() =>
+        mounted &&
+        _foreground &&
+        _routeVisible &&
+        store.canLearn &&
+        voice == _voiceSession &&
+        thread == _threadEpoch &&
+        epoch == LocalProfileService.instance.epoch &&
+        revision == store.revision.value &&
+        DateTime.now().isBefore(expires);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -1252,9 +1367,16 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
           duration: const Duration(seconds: 8),
           action: SnackBarAction(
             label: 'Remember',
-            onPressed: () => unawaited(
-              NeuraSpokenLexiconStore.instance.remember(correction),
-            ),
+            onPressed: () async {
+              if (!allowed()) return;
+              try {
+                await store.remember(correction, stillAllowed: allowed);
+              } catch (_) {
+                if (mounted && _foreground) {
+                  _showVoiceNotice('The correction could not be saved.');
+                }
+              }
+            },
           ),
         ),
       );
@@ -1637,6 +1759,47 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     if (first > 0) _lines.removeRange(1, first + 1);
   }
 
+  bool _manualSendPending = false;
+
+  Future<void> _sendFromComposer() async {
+    if (_manualSendPending || _turnEnding) return;
+    if (!_listening && !_startingListening && !_voiceInput.isListening) {
+      await _send();
+      return;
+    }
+    final draft = _controller.text.trim();
+    if (draft.isEmpty) return;
+    final session = _voiceSession;
+    final thread = _threadEpoch;
+    _manualSendPending = true;
+    try {
+      await _endConversation();
+      if (!mounted ||
+          session + 1 != _voiceSession ||
+          thread != _threadEpoch ||
+          !_foreground ||
+          !_routeVisible ||
+          SafeBoot.instance.safeMode.value ||
+          CompanionPrivacy.active.value ||
+          _controller.text.isNotEmpty) {
+        return;
+      }
+      _controller.text = draft;
+      final input = _voiceInput;
+      if (input is NeuraVoiceInputRouter &&
+              input.lastFailure == 'capture_unconfirmed' ||
+          input is NeuraLocalSpeechInput &&
+              input.lastFailure == 'capture_unconfirmed') {
+        _showVoiceNotice(
+            'Microphone stop could not be confirmed. Your draft is still here.');
+        return;
+      }
+      await _send();
+    } finally {
+      _manualSendPending = false;
+    }
+  }
+
   Future<void> _send({String? imageBase64, String? imageMediaType}) async {
     if (CompanionPrivacy.active.value ||
         !_foreground ||
@@ -1671,10 +1834,22 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
           tool: CompanionTool.routines, routineProposal: teaching));
       return;
     }
+    final followup = hasImage || CrisisTextScan.of(text).crisis
+        ? null
+        : CompanionFollowup.proposalFrom(text, DateTime.now());
+    if (followup != null) {
+      await _openCompanionTool(CompanionCareScreen(followupProposal: followup));
+      return;
+    }
     final routine = CompanionToolsService.instance.matchRoutine(text);
     if (routine != null) {
       await _openCompanionTool(
           CompanionToolsScreen(tool: CompanionTool.routines, routine: routine));
+      return;
+    }
+    if (_careContext != null && (!_localOllama || _localSelected)) {
+      _showVoiceNotice(
+          ct('Selected context is only available in local Ollama chat.'));
       return;
     }
     final heard = _heardText?.trim();
@@ -1686,6 +1861,19 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     final correction = heard != null && heard.isNotEmpty && !spoken
         ? NeuraSpokenLexicon.proposeFrom(heard: heard, sent: text)
         : null;
+    // Consume intentional notes before either model route or its context.
+    final noteCommand = !CrisisTextScan.of(text).crisis
+        ? NeuraNoteCommand.parse(text, typed: true)
+        : null;
+    if (noteCommand != null) {
+      if (hasImage) {
+        _showVoiceNotice(
+            'Notes keep text only. Remove the photo to save a note.');
+        return;
+      }
+      await _handleNoteCommand(noteCommand);
+      return;
+    }
     if (_localSelected) {
       await _sendLocalText(text, hasImage: hasImage);
       return;
@@ -1716,12 +1904,6 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
       await _saveFutureNote(futureNote);
       return;
     }
-    final noteCommand =
-        private ? NeuraNoteCommand.parse(text, typed: true) : null;
-    if (noteCommand != null) {
-      await _handleNoteCommand(noteCommand);
-      return;
-    }
     // Answer in the language they used: what the recognizer reported for a
     // spoken turn, else a clear guess from the words, else the language the
     // conversation was already in.
@@ -1729,7 +1911,11 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         (spoken ? NeuraLanguage.fromCode(heardLanguage) : null) ??
             NeuraLanguageGuess.of(text);
     if (turnLanguage != null) _conversationLanguage = turnLanguage;
-    final replyLanguage = turnLanguage ?? _conversationLanguage;
+    final replyLanguage = turnLanguage ??
+        _conversationLanguage ??
+        ((_careStyle != null || _understandFirst || _lowDemand)
+            ? CompanionLocale.language
+            : null);
     final worry = private ? NeuraWorryParking.worryFrom(text) : null;
     if (worry != null) {
       await _parkWorry(worry);
@@ -1749,13 +1935,31 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     final localOllama = _localOllama;
     if (localOllama) _thread.observeUserTurn(text);
     final threadContext = localOllama ? _thread.context : '';
+    final careSelection = _careContext;
+    String careText = '';
+    try {
+      careText = _careContext?.consume() ?? '';
+    } catch (_) {
+      _careContext = null;
+      _showVoiceNotice(ct('This context selection expired.'));
+      return;
+    }
+    _careContext = null;
+    final careTurn = CompanionCareTurn(
+        style: _careStyle,
+        understandFirst: _understandFirst,
+        lowDemand: _lowDemand,
+        context: careText,
+        contextSelection: careSelection);
     final selectedContext = _selectedContext;
     final includeMemory = _includeMemory && policy.persistMemory;
     final historyIncludedPrivateContext = _privateContextUsed;
     // Derived replies remain in the visible history after next-reply controls
     // reset. Keep their privacy restrictions for the lifetime of this chat.
-    _privateContextUsed =
-        _privateContextUsed || selectedContext != null || includeMemory;
+    _privateContextUsed = _privateContextUsed ||
+        selectedContext != null ||
+        includeMemory ||
+        careText.isNotEmpty;
     // Raw conversations are not an admitted scoped-memory class.
     const persistMemory = false;
     final memoryPermission = includeMemory ? _memoryPermission : null;
@@ -1769,6 +1973,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
       usedVisibleHistory: true,
       usedSelectedText: selectedContext != null,
       usedPermittedMemory: includeMemory,
+      usedSelectedCare: careText.isNotEmpty,
       historyIncludedPrivateContext: historyIncludedPrivateContext,
       usedImage: hasImage,
       savedToLongTermMemory: persistMemory,
@@ -1884,9 +2089,11 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         offlineBudget: _offlineBudget,
         // Spoken replies stay short: each offline token costs ~0.5 s on a
         // laptop CPU, and a listener waits for the whole answer.
-        offlineMaxTokens:
-            useStreamSpeech ? NeuraOllamaChat.spokenMaxTokens : null,
+        offlineMaxTokens: _lowDemand
+            ? 80
+            : (useStreamSpeech ? NeuraOllamaChat.spokenMaxTokens : null),
         threadContext: threadContext,
+        companionCare: careTurn,
         generationId: generationId,
         selectedContext: selectedContext,
         includePermittedMemory: includeMemory,
@@ -1921,8 +2128,10 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
           botLine.text.trim().isNotEmpty) {
         await _tts.speak(botLine.text);
       }
+      if (!mounted || _activeReplyId != generationId) return;
       unawaited(_offerFutureNote(text));
-      _offerPromiseCatch(text);
+      _offerPromiseCatch(text,
+          reportedLanguageCode: spoken ? heardLanguage : null);
       if (!mounted || _activeReplyId != generationId) return;
       await _settleRoomMove(generationId);
     } on NeuraGenerationCancelled catch (e) {
@@ -2377,8 +2586,12 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   }
 
   bool get _notesAllowed =>
-      !LocalProfileService.instance.enabled &&
-      !SafeBoot.instance.safeMode.value;
+      mounted &&
+      _foreground &&
+      _routeVisible &&
+      NeuraQuickNotes.instance.available &&
+      !SafeBoot.instance.safeMode.value &&
+      !SafeBoot.instance.restartRequired.value;
 
   /// Says a short note-taking confirmation in the language it was asked in.
   Future<void> _sayNoteReply(String message, NeuraLanguage language) async {
@@ -2472,6 +2685,10 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   /// everyone being written down knows. Foreground chat only; Safe Mode,
   /// leaving chat or the background pause it.
   Future<void> _startNoteTaking(NeuraLanguage language) async {
+    if (_localSelected) {
+      _showVoiceNotice('Conversation notes need the standard foreground chat.');
+      return;
+    }
     if (mounted) setState(_controller.clear);
     if (_notes.active.value) {
       _showVoiceNotice('Already taking notes.');
@@ -2506,6 +2723,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     );
     if (confirmed != true ||
         !mounted ||
+        _voiceSession != session + 1 ||
         !_notesAllowed ||
         !_foreground ||
         !_routeVisible) {
@@ -2527,7 +2745,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   }
 
   void _onNotePhrase(String phrase, int session) {
-    final heard = NeuraSpokenLexiconStore.instance.apply(phrase.trim());
+    final heard = phrase.trim();
     if (heard.isEmpty) return;
     final command = NeuraVoiceCommand.match(heard);
     if (command != null && command.command.isImmediateStop) {
@@ -2701,9 +2919,9 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   }
 
   /// After a reply, offers to keep a small commitment the user just made
-  /// ("I'll call my sister") as a promise. Only the short commitment is kept,
-  /// and only if they tap; the message itself is never stored.
-  void _offerPromiseCatch(String userText) {
+  /// ("I'll call my sister") as a promise. The reviewed wording is kept,
+  /// only after explicit review and save approval.
+  void _offerPromiseCatch(String userText, {String? reportedLanguageCode}) {
     if (!mounted ||
         !_foreground ||
         !_routeVisible ||
@@ -2713,8 +2931,11 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         CrisisTextScan.of(userText).distress) {
       return;
     }
-    final commitment = PromiseCatcher.commitmentFrom(userText);
-    if (commitment == null) return;
+    final candidate = PromiseCatcher.candidateFrom(userText,
+        reportedLanguageCode: reportedLanguageCode);
+    if (candidate == null) return;
+    final commitment = candidate.description;
+    final copy = PromiseReviewCopy.forLanguage(candidate.language);
     final epoch = LocalProfileService.instance.epoch;
     final thread = _threadEpoch;
     final turn = _generationSerial;
@@ -2732,50 +2953,57 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         turn == _generationSerial;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       duration: const Duration(seconds: 10),
-      content: Text('Would you like to review “$commitment”?'),
+      content: Text('${copy.offer}\n“$commitment”'),
       action: SnackBarAction(
-        label: 'Review',
+        label: copy.review,
         onPressed: () {
           if (used || !current() || !DateTime.now().isBefore(expires)) return;
           used = true;
-          unawaited(_keepCaughtPromise(commitment, current));
+          unawaited(_keepCaughtPromise(candidate, current));
         },
       ),
     ));
   }
 
   Future<void> _keepCaughtPromise(
-      String commitment, bool Function() current) async {
+      CaughtCommitment candidate, bool Function() current) async {
     if (!current()) return;
+    final commitment = candidate.description;
+    final copy = PromiseReviewCopy.forLanguage(candidate.language);
     final expires = DateTime.now().add(const Duration(minutes: 1));
     final save = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Save this commitment?'),
-        content: Text('“$commitment”\n\nThis saves only this commitment in '
-            'your local promise list. That list is stored as text on this '
-            'device. It does not set a reminder or send a message.'),
+        title: Text(copy.title),
+        content: SingleChildScrollView(
+          child: Text('“$commitment”\n\n${copy.body}'),
+        ),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('No thanks')),
+              child: Text(copy.decline)),
           FilledButton(
               onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Save commitment')),
+              child: Text(copy.save)),
         ],
       ),
     );
-    if (save != true || !current() || !DateTime.now().isBefore(expires)) return;
+    if (save != true || !current()) return;
     final messenger = ScaffoldMessenger.of(context);
+    if (!DateTime.now().isBefore(expires)) {
+      messenger.showSnackBar(SnackBar(content: Text(copy.expired)));
+      return;
+    }
     String message;
     try {
       await PromiseService.instance.create(
         description: commitment,
+        sourceLanguage: candidate.language,
         stillAllowed: () => current() && DateTime.now().isBefore(expires),
       );
-      message = 'Saved. You can change or drop it in your promises.';
+      message = copy.saved;
     } catch (_) {
-      message = 'The commitment could not be saved on this device.';
+      message = copy.failure;
     }
     if (!current()) return;
     messenger.showSnackBar(SnackBar(content: Text(message)));
@@ -2841,7 +3069,25 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
       roomId: NeuraShell.of(context).room.id,
       imageAttached: imageAttached,
     );
-    final reply = offline.text;
+    final guided = _understandFirst
+        ? 'What matters most for me to understand before we look for a next step?'
+        : switch (_careStyle) {
+            CompanionSupportStyle.listen =>
+              'I am listening. What would you like to say next?',
+            CompanionSupportStyle.comfort =>
+              'We can take this slowly. Would you prefer a quiet moment or to keep talking?',
+            CompanionSupportStyle.plan =>
+              'What is one small step that feels manageable? Rest can be that step.',
+            CompanionSupportStyle.perspective =>
+              'What do you know for sure, and what might have another explanation?',
+            null => null,
+          };
+    final reply = guided != null &&
+            offline.intent != 'urgent_safety' &&
+            !imageAttached &&
+            !CrisisTextScan.of(text).crisis
+        ? '${ct('Guided support — no model')}: ${ct(guided)}'
+        : offline.text;
     unawaited(
       AppLog.instance.info('chat_offline_reply', <String, Object?>{
         'intent': offline.intent,
@@ -3192,7 +3438,9 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
             tooltip: 'Chat options',
             icon: const Icon(Icons.more_vert),
             onSelected: (option) {
-              if (option == 'companion_upgrades') {
+              if (option == 'care') {
+                unawaited(_openCare());
+              } else if (option == 'companion_upgrades') {
                 unawaited(_openCompanionTool(const CompanionToolsScreen()));
               } else if (option == 'repair_spoken') {
                 unawaited(_repairLastSpoken());
@@ -3234,6 +3482,8 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
               }
             },
             itemBuilder: (_) => [
+              PopupMenuItem(
+                  value: 'care', child: Text(ct('Everyday Companion'))),
               const PopupMenuItem(
                   value: 'day_companion', child: Text('Day Companion')),
               const PopupMenuItem(
@@ -3516,29 +3766,55 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
             ),
           ),
           if (_notes.active.value || _notes.hasUnsaved) _noteTakingBar(context),
+          Wrap(spacing: 8, children: [
+            TextButton.icon(
+                onPressed: _localSelected ? null : _openCare,
+                icon: const Icon(Icons.favorite_outline),
+                label: Text(ct(_careStyle?.name ?? 'How can I support you?'))),
+            if (_lowDemand)
+              TextButton(
+                  onPressed: () => setState(() => _lowDemand = false),
+                  child: Text(ct('Leave low-demand mode'))),
+            if (_understandFirst && !_busy && _lines.length > 1)
+              TextButton(
+                  onPressed: () => setState(() {
+                        _understandFirst = false;
+                        _controller.text =
+                            ct('That is right. Please continue.');
+                      }),
+                  child: Text(ct('That’s right — continue'))),
+            if (_careContext != null)
+              InputChip(
+                  label: Text(ct('Selected context: one local reply')),
+                  onDeleted: () => setState(() {
+                        _careContext?.revoke();
+                        _careContext = null;
+                      })),
+          ]),
           if (_selectedContext != null)
             InputChip(
               label: Text('Next reply: ${_selectedContext!.name}'),
               onDeleted:
                   _busy ? null : () => setState(() => _selectedContext = null),
             ),
-          CheckboxListTile(
-            dense: true,
-            title: const Text('Use saved companion notes for the next reply'),
-            subtitle: Text(
-              _localOllama
-                  ? 'Use only notes you explicitly saved. Expires in 5 minutes. Notes stay on this computer.'
-                  : 'Use only notes you explicitly saved. Expires in 5 minutes. Review the cloud preview before sending.',
+          if (!_lowDemand)
+            CheckboxListTile(
+              dense: true,
+              title: const Text('Use saved companion notes for the next reply'),
+              subtitle: Text(
+                _localOllama
+                    ? 'Use only notes you explicitly saved. Expires in 5 minutes. Notes stay on this computer.'
+                    : 'Use only notes you explicitly saved. Expires in 5 minutes. Review the cloud preview before sending.',
+              ),
+              value: _includeMemory,
+              onChanged: _localSelected ||
+                      _busy ||
+                      _preparingMemory ||
+                      !NeuraChatPolicy.forRoom(NeuraShell.of(context).room.id)
+                          .persistMemory
+                  ? null
+                  : (value) => _setMemoryForNextReply(value ?? false),
             ),
-            value: _includeMemory,
-            onChanged: _localSelected ||
-                    _busy ||
-                    _preparingMemory ||
-                    !NeuraChatPolicy.forRoom(NeuraShell.of(context).room.id)
-                        .persistMemory
-                ? null
-                : (value) => _setMemoryForNextReply(value ?? false),
-          ),
           if (_lastSpokenForRepair != null)
             TextButton.icon(
                 onPressed: _repairLastSpoken,
@@ -3578,7 +3854,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
                               : null,
                       enabled: true,
                       enableIMEPersonalizedLearning: !_localSelected,
-                      onSubmitted: (_) => _send(),
+                      onSubmitted: (_) => _sendFromComposer(),
                       decoration: InputDecoration(
                         hintText: _listening
                             ? 'Listening…'
@@ -3595,18 +3871,20 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
                     ),
                   ),
                   const SizedBox(width: 8),
-                  IconButton(
-                    tooltip: 'Select text for the next reply',
-                    onPressed:
-                        _localSelected || _busy ? null : _pickTextContext,
-                    icon: const Icon(Icons.attach_file),
-                  ),
-                  IconButton(
-                    tooltip: 'Attach a photo',
-                    onPressed:
-                        _localSelected || _busy ? null : _pickAndSendImage,
-                    icon: const Icon(Icons.image_outlined),
-                  ),
+                  if (!_lowDemand)
+                    IconButton(
+                      tooltip: 'Select text for the next reply',
+                      onPressed:
+                          _localSelected || _busy ? null : _pickTextContext,
+                      icon: const Icon(Icons.attach_file),
+                    ),
+                  if (!_lowDemand)
+                    IconButton(
+                      tooltip: 'Attach a photo',
+                      onPressed:
+                          _localSelected || _busy ? null : _pickAndSendImage,
+                      icon: const Icon(Icons.image_outlined),
+                    ),
                   IconButton(
                     tooltip: _listening
                         ? 'Done — send it'
@@ -3624,8 +3902,9 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
                   ),
                   IconButton(
                     tooltip: _busy ? 'Interrupt and send' : 'Send',
-                    onPressed:
-                        _localSelected && !_localSession.canSend ? null : _send,
+                    onPressed: _localSelected && !_localSession.canSend
+                        ? null
+                        : _sendFromComposer,
                     icon: const Icon(Icons.send),
                   ),
                 ],

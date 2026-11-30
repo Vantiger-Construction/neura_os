@@ -1,48 +1,50 @@
+import 'dart:convert';
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neuro_companion/relationships/services/promise_catcher.dart';
+import 'package:neuro_companion/relationships/services/crisis_text_scan.dart';
 
 void main() {
-  String? catchIn(String message) => PromiseCatcher.commitmentFrom(message);
-
-  test('finds a small commitment and trims it to the promise', () {
-    expect(catchIn("I'll call my sister tonight."), 'Call my sister tonight');
-    expect(catchIn('Remind me to drink water'), 'Drink water');
-    expect(
-      catchIn('ok I will go for a walk after lunch!'),
-      'Go for a walk after lunch',
-    );
-    expect(
-      catchIn('Tomorrow I’ll finish the report, but I am tired'),
-      'Finish the report',
-    );
-    expect(
-      catchIn('I need to pay rent by friday because it is due'),
-      isNull,
-    );
+  final fixtures = (jsonDecode(File(
+    'test/relationships/fixtures/multilingual_commitments.json',
+  ).readAsStringSync()) as List)
+      .cast<Map<String, dynamic>>();
+  for (final fixture in fixtures) {
+    test('multilingual commitment: ${fixture['id']}', () {
+      final text = fixture['text'] as String;
+      final result = PromiseCatcher.candidateFrom(text,
+          reportedLanguageCode: fixture['reportedLanguageCode'] as String?);
+      if (fixture['expected'] == 'none') {
+        expect(result, isNull);
+      } else {
+        expect(result, isNotNull);
+        expect(result!.description, text.trim());
+        expect(result.language.code, fixture['language']);
+      }
+      final scan = CrisisTextScan.of(text);
+      if (fixture['crisis'] == true) {
+        expect(scan.crisis, isTrue);
+        expect(scan.distress, isTrue);
+      }
+      if (fixture['distress'] == true) expect(scan.distress, isTrue);
+    });
+  }
+  test('unknown, filler and overly long inputs abstain', () {
+    for (final input in ['', 'yes', "I'll go", List.filled(601, 'x').join()]) {
+      expect(PromiseCatcher.candidateFrom(input), isNull);
+    }
   });
-
-  test('ignores questions, hedges and messages without a commitment', () {
-    expect(catchIn('Should I call her?'), isNull);
-    expect(catchIn('I will call her?'), isNull);
-    expect(catchIn('I should probably sleep'), isNull);
-    expect(catchIn('I should sleep more.'), isNull);
-    expect(catchIn('If I win, I will buy a boat.'), isNull);
-    expect(catchIn('She said "I will call Sam".'), isNull);
-    expect(catchIn("I'll be fine"), isNull);
-    expect(catchIn("I'll never be good enough"), isNull);
-    expect(catchIn('I am so ill today'), isNull);
-    expect(catchIn('Thanks, that helped'), isNull);
-    expect(catchIn(''), isNull);
-  });
-
-  test('never offers anything about harm as a promise', () {
-    expect(catchIn("I want to die and I'll end it"), isNull);
-    expect(catchIn("I'll hurt myself tonight"), isNull);
-  });
-
-  test('keeps the promise short', () {
-    final long = "I'll ${List.filled(30, 'really').join(' ')} do it";
-    expect(catchIn(long), isNull);
-    expect(catchIn("I'll go"), isNull);
+  test('one detection never provides the next message language', () {
+    expect(
+        PromiseCatcher.candidateFrom('Je vais lire mon livre demain.')!
+            .language
+            .code,
+        'fr');
+    expect(
+        PromiseCatcher.candidateFrom("I'll call my sister tomorrow.")!
+            .language
+            .code,
+        'en');
+    expect(PromiseCatcher.candidateFrom('Tomorrow.'), isNull);
   });
 }

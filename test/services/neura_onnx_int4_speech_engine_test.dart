@@ -255,6 +255,24 @@ void main() {
     expect(calls, ['isAvailable', 'start', 'stop']);
   });
 
+  test('a new adapter retains the native microphone quarantine', () async {
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel,
+        (call) async {
+      if (call.method == 'isAvailable' || call.method == 'stop') {
+        throw PlatformException(code: 'capture_unconfirmed');
+      }
+      fail('A quarantined microphone must never start.');
+    });
+    expect(await engine.isAvailable(), isFalse);
+    expect(engine.closureUnconfirmed, isTrue);
+    expect(await engine.start(), isFalse);
+    await expectLater(engine.stop(), throwsStateError);
+    // Simulate acknowledgment for fixture teardown only.
+    binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (_) async => '');
+    await engine.stop();
+  });
+
   test('restart waits for the native stop acknowledgement', () async {
     final reply = Completer<String>();
     binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
