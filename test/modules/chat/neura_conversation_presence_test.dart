@@ -912,8 +912,10 @@ void main() {
         }
       } finally {
         await close(tester);
-        await router.dispose();
-        await speech.close();
+        await tester.runAsync(() async {
+          await router.dispose();
+          await speech.close();
+        });
       }
     });
   }
