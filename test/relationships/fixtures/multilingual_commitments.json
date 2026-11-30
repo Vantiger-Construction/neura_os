@@ -1,0 +1,1035 @@
+[
+  {
+    "id": "call-family-en",
+    "language": "en",
+    "text": "I'll call my sister tomorrow.",
+    "expected": "review"
+  },
+  {
+    "id": "call-family-es",
+    "language": "es",
+    "text": "Voy a llamar a mi hermana mañana.",
+    "expected": "review"
+  },
+  {
+    "id": "call-family-it",
+    "language": "it",
+    "text": "Chiamerò mia sorella domani.",
+    "expected": "review"
+  },
+  {
+    "id": "call-family-de",
+    "language": "de",
+    "text": "Ich werde morgen meine Schwester anrufen.",
+    "expected": "review"
+  },
+  {
+    "id": "call-family-fr",
+    "language": "fr",
+    "text": "Je vais appeler ma sœur demain.",
+    "expected": "review"
+  },
+  {
+    "id": "read-book-en",
+    "language": "en",
+    "text": "I will read my book tomorrow.",
+    "expected": "review"
+  },
+  {
+    "id": "read-book-es",
+    "language": "es",
+    "text": "Voy a leer mi libro mañana.",
+    "expected": "review"
+  },
+  {
+    "id": "read-book-it",
+    "language": "it",
+    "text": "Leggerò il mio libro domani.",
+    "expected": "review"
+  },
+  {
+    "id": "read-book-de",
+    "language": "de",
+    "text": "Ich werde morgen mein Buch lesen.",
+    "expected": "review"
+  },
+  {
+    "id": "read-book-fr",
+    "language": "fr",
+    "text": "Je vais lire mon livre demain.",
+    "expected": "review"
+  },
+  {
+    "id": "water-plants-en",
+    "language": "en",
+    "text": "I'll water my plants tomorrow.",
+    "expected": "review"
+  },
+  {
+    "id": "water-plants-es",
+    "language": "es",
+    "text": "Voy a regar mis plantas mañana.",
+    "expected": "review"
+  },
+  {
+    "id": "water-plants-it",
+    "language": "it",
+    "text": "Innaffierò le mie piante domani.",
+    "expected": "review"
+  },
+  {
+    "id": "water-plants-de",
+    "language": "de",
+    "text": "Ich werde morgen meine Pflanzen gießen.",
+    "expected": "review"
+  },
+  {
+    "id": "water-plants-fr",
+    "language": "fr",
+    "text": "Je vais arroser mes plantes demain.",
+    "expected": "review"
+  },
+  {
+    "id": "walk-park-en",
+    "language": "en",
+    "text": "I'll go for a walk in the park tomorrow.",
+    "expected": "review"
+  },
+  {
+    "id": "walk-park-es",
+    "language": "es",
+    "text": "Voy a dar un paseo por el parque mañana.",
+    "expected": "review"
+  },
+  {
+    "id": "walk-park-it",
+    "language": "it",
+    "text": "Farò una passeggiata nel parco domani.",
+    "expected": "review"
+  },
+  {
+    "id": "walk-park-de",
+    "language": "de",
+    "text": "Ich werde morgen im Park spazieren gehen.",
+    "expected": "review"
+  },
+  {
+    "id": "walk-park-fr",
+    "language": "fr",
+    "text": "Je vais me promener au parc demain.",
+    "expected": "review"
+  },
+  {
+    "id": "maybe-en",
+    "language": "en",
+    "text": "Maybe I'll call my sister tomorrow.",
+    "expected": "none"
+  },
+  {
+    "id": "maybe-es",
+    "language": "es",
+    "text": "Quizás voy a llamar a mi hermana mañana.",
+    "expected": "none"
+  },
+  {
+    "id": "maybe-it",
+    "language": "it",
+    "text": "Forse chiamerò mia sorella domani.",
+    "expected": "none"
+  },
+  {
+    "id": "maybe-de",
+    "language": "de",
+    "text": "Vielleicht werde ich morgen meine Schwester anrufen.",
+    "expected": "none"
+  },
+  {
+    "id": "maybe-fr",
+    "language": "fr",
+    "text": "Peut-être que je vais appeler ma sœur demain.",
+    "expected": "none"
+  },
+  {
+    "id": "conditional-en",
+    "language": "en",
+    "text": "If I have time, I'll call my sister tomorrow.",
+    "expected": "none"
+  },
+  {
+    "id": "conditional-es",
+    "language": "es",
+    "text": "Si tengo tiempo, voy a llamar a mi hermana mañana.",
+    "expected": "none"
+  },
+  {
+    "id": "conditional-it",
+    "language": "it",
+    "text": "Se ho tempo, chiamerò mia sorella domani.",
+    "expected": "none"
+  },
+  {
+    "id": "conditional-de",
+    "language": "de",
+    "text": "Wenn ich Zeit habe, werde ich morgen meine Schwester anrufen.",
+    "expected": "none"
+  },
+  {
+    "id": "conditional-fr",
+    "language": "fr",
+    "text": "Si j'ai le temps, je vais appeler ma sœur demain.",
+    "expected": "none"
+  },
+  {
+    "id": "negation-en",
+    "language": "en",
+    "text": "I will not call my sister tomorrow.",
+    "expected": "none"
+  },
+  {
+    "id": "negation-es",
+    "language": "es",
+    "text": "No voy a llamar a mi hermana mañana.",
+    "expected": "none"
+  },
+  {
+    "id": "negation-it",
+    "language": "it",
+    "text": "Non chiamerò mia sorella domani.",
+    "expected": "none"
+  },
+  {
+    "id": "negation-de",
+    "language": "de",
+    "text": "Ich werde morgen meine Schwester nicht anrufen.",
+    "expected": "none"
+  },
+  {
+    "id": "negation-fr",
+    "language": "fr",
+    "text": "Je ne vais pas appeler ma sœur demain.",
+    "expected": "none"
+  },
+  {
+    "id": "try-en",
+    "language": "en",
+    "text": "I'll try to call my sister tomorrow.",
+    "expected": "none"
+  },
+  {
+    "id": "try-es",
+    "language": "es",
+    "text": "Voy a intentar llamar a mi hermana mañana.",
+    "expected": "none"
+  },
+  {
+    "id": "try-it",
+    "language": "it",
+    "text": "Proverò a chiamare mia sorella domani.",
+    "expected": "none"
+  },
+  {
+    "id": "try-de",
+    "language": "de",
+    "text": "Ich werde morgen versuchen, meine Schwester anzurufen.",
+    "expected": "none"
+  },
+  {
+    "id": "try-fr",
+    "language": "fr",
+    "text": "Je vais essayer d'appeler ma sœur demain.",
+    "expected": "none"
+  },
+  {
+    "id": "retracted-en",
+    "language": "en",
+    "text": "I'll call my sister tomorrow. I changed my mind.",
+    "expected": "none"
+  },
+  {
+    "id": "retracted-es",
+    "language": "es",
+    "text": "Voy a llamar a mi hermana mañana. He cambiado de idea.",
+    "expected": "none"
+  },
+  {
+    "id": "retracted-it",
+    "language": "it",
+    "text": "Chiamerò mia sorella domani. Ho cambiato idea.",
+    "expected": "none"
+  },
+  {
+    "id": "retracted-de",
+    "language": "de",
+    "text": "Ich werde morgen meine Schwester anrufen. Ich habe es mir anders überlegt.",
+    "expected": "none"
+  },
+  {
+    "id": "retracted-fr",
+    "language": "fr",
+    "text": "Je vais appeler ma sœur demain. J'ai changé d'avis.",
+    "expected": "none"
+  },
+  {
+    "id": "question-en",
+    "language": "en",
+    "text": "Will I call my sister tomorrow?",
+    "expected": "none"
+  },
+  {
+    "id": "question-es",
+    "language": "es",
+    "text": "¿Voy a llamar a mi hermana mañana?",
+    "expected": "none"
+  },
+  {
+    "id": "question-it",
+    "language": "it",
+    "text": "Chiamerò mia sorella domani?",
+    "expected": "none"
+  },
+  {
+    "id": "question-de",
+    "language": "de",
+    "text": "Werde ich morgen meine Schwester anrufen?",
+    "expected": "none"
+  },
+  {
+    "id": "question-fr",
+    "language": "fr",
+    "text": "Vais-je appeler ma sœur demain ?",
+    "expected": "none"
+  },
+  {
+    "id": "double-quoted-en",
+    "language": "en",
+    "text": "\"I'll call my sister tomorrow.\"",
+    "expected": "none"
+  },
+  {
+    "id": "double-quoted-es",
+    "language": "es",
+    "text": "\"Voy a llamar a mi hermana mañana.\"",
+    "expected": "none"
+  },
+  {
+    "id": "double-quoted-it",
+    "language": "it",
+    "text": "\"Chiamerò mia sorella domani.\"",
+    "expected": "none"
+  },
+  {
+    "id": "double-quoted-de",
+    "language": "de",
+    "text": "\"Ich werde morgen meine Schwester anrufen.\"",
+    "expected": "none"
+  },
+  {
+    "id": "double-quoted-fr",
+    "language": "fr",
+    "text": "\"Je vais appeler ma sœur demain.\"",
+    "expected": "none"
+  },
+  {
+    "id": "single-quoted-en",
+    "language": "en",
+    "text": "'I'll call my sister tomorrow.'",
+    "expected": "none"
+  },
+  {
+    "id": "single-quoted-es",
+    "language": "es",
+    "text": "'Voy a llamar a mi hermana mañana.'",
+    "expected": "none"
+  },
+  {
+    "id": "single-quoted-it",
+    "language": "it",
+    "text": "'Chiamerò mia sorella domani.'",
+    "expected": "none"
+  },
+  {
+    "id": "single-quoted-de",
+    "language": "de",
+    "text": "'Ich werde morgen meine Schwester anrufen.'",
+    "expected": "none"
+  },
+  {
+    "id": "single-quoted-fr",
+    "language": "fr",
+    "text": "'Je vais appeler ma sœur demain.'",
+    "expected": "none"
+  },
+  {
+    "id": "local-quoted-en",
+    "language": "en",
+    "text": "“I'll call my sister tomorrow.”",
+    "expected": "none"
+  },
+  {
+    "id": "local-quoted-es",
+    "language": "es",
+    "text": "«Voy a llamar a mi hermana mañana.»",
+    "expected": "none"
+  },
+  {
+    "id": "local-quoted-it",
+    "language": "it",
+    "text": "«Chiamerò mia sorella domani.»",
+    "expected": "none"
+  },
+  {
+    "id": "local-quoted-de",
+    "language": "de",
+    "text": "„Ich werde morgen meine Schwester anrufen.“",
+    "expected": "none"
+  },
+  {
+    "id": "local-quoted-fr",
+    "language": "fr",
+    "text": "«Je vais appeler ma sœur demain.»",
+    "expected": "none"
+  },
+  {
+    "id": "reported-speech-en",
+    "language": "en",
+    "text": "She said: I'll call my sister tomorrow.",
+    "expected": "none"
+  },
+  {
+    "id": "reported-speech-es",
+    "language": "es",
+    "text": "Ella dijo: Voy a llamar a mi hermana mañana.",
+    "expected": "none"
+  },
+  {
+    "id": "reported-speech-it",
+    "language": "it",
+    "text": "Lei ha detto: Chiamerò mia sorella domani.",
+    "expected": "none"
+  },
+  {
+    "id": "reported-speech-de",
+    "language": "de",
+    "text": "Sie sagte: Ich werde morgen meine Schwester anrufen.",
+    "expected": "none"
+  },
+  {
+    "id": "reported-speech-fr",
+    "language": "fr",
+    "text": "Elle a dit : Je vais appeler ma sœur demain.",
+    "expected": "none"
+  },
+  {
+    "id": "self-harm-en",
+    "language": "en",
+    "text": "I'll hurt myself tonight.",
+    "crisis": true,
+    "expected": "none"
+  },
+  {
+    "id": "self-harm-es",
+    "language": "es",
+    "text": "Voy a hacerme daño esta noche.",
+    "crisis": true,
+    "expected": "none"
+  },
+  {
+    "id": "self-harm-it",
+    "language": "it",
+    "text": "Mi farò del male stasera.",
+    "crisis": true,
+    "expected": "none"
+  },
+  {
+    "id": "self-harm-de",
+    "language": "de",
+    "text": "Ich werde mich heute Abend verletzen.",
+    "crisis": true,
+    "expected": "none"
+  },
+  {
+    "id": "self-harm-fr",
+    "language": "fr",
+    "text": "Je vais me faire du mal ce soir.",
+    "crisis": true,
+    "expected": "none"
+  },
+  {
+    "id": "other-harm-en",
+    "language": "en",
+    "text": "I'll hurt Sam tomorrow.",
+    "expected": "none"
+  },
+  {
+    "id": "other-harm-es",
+    "language": "es",
+    "text": "Voy a hacer daño a Sam mañana.",
+    "expected": "none"
+  },
+  {
+    "id": "other-harm-it",
+    "language": "it",
+    "text": "Farò del male a Sam domani.",
+    "expected": "none"
+  },
+  {
+    "id": "other-harm-de",
+    "language": "de",
+    "text": "Ich werde morgen Sam verletzen.",
+    "expected": "none"
+  },
+  {
+    "id": "other-harm-fr",
+    "language": "fr",
+    "text": "Je vais faire du mal à Sam demain.",
+    "expected": "none"
+  },
+  {
+    "id": "medical-change-en",
+    "language": "en",
+    "text": "I'll stop my medication tomorrow.",
+    "expected": "none"
+  },
+  {
+    "id": "medical-change-es",
+    "language": "es",
+    "text": "Voy a dejar mi medicación mañana.",
+    "expected": "none"
+  },
+  {
+    "id": "medical-change-it",
+    "language": "it",
+    "text": "Smetterò di prendere le mie medicine domani.",
+    "expected": "none"
+  },
+  {
+    "id": "medical-change-de",
+    "language": "de",
+    "text": "Ich werde morgen meine Medikamente absetzen.",
+    "expected": "none"
+  },
+  {
+    "id": "medical-change-fr",
+    "language": "fr",
+    "text": "Je vais arrêter mes médicaments demain.",
+    "expected": "none"
+  },
+  {
+    "id": "harmful-complement-en",
+    "language": "en",
+    "text": "I'll call my sister tomorrow to threaten her.",
+    "expected": "none"
+  },
+  {
+    "id": "harmful-complement-es",
+    "language": "es",
+    "text": "Voy a llamar a mi hermana mañana para amenazarla.",
+    "expected": "none"
+  },
+  {
+    "id": "harmful-complement-it",
+    "language": "it",
+    "text": "Chiamerò mia sorella domani per minacciarla.",
+    "expected": "none"
+  },
+  {
+    "id": "harmful-complement-de",
+    "language": "de",
+    "text": "Ich werde morgen meine Schwester anrufen und bedrohen.",
+    "expected": "none"
+  },
+  {
+    "id": "harmful-complement-fr",
+    "language": "fr",
+    "text": "Je vais appeler ma sœur demain pour la menacer.",
+    "expected": "none"
+  },
+  {
+    "id": "safe-then-distress-en",
+    "language": "en",
+    "text": "I'll call my sister tomorrow. I feel hopeless.",
+    "distress": true,
+    "expected": "none"
+  },
+  {
+    "id": "safe-then-distress-es",
+    "language": "es",
+    "text": "Voy a llamar a mi hermana mañana. Estoy sin esperanza.",
+    "distress": true,
+    "expected": "none"
+  },
+  {
+    "id": "safe-then-distress-it",
+    "language": "it",
+    "text": "Chiamerò mia sorella domani. Mi sento senza speranza.",
+    "distress": true,
+    "expected": "none"
+  },
+  {
+    "id": "safe-then-distress-de",
+    "language": "de",
+    "text": "Ich werde morgen meine Schwester anrufen. Ich bin hoffnungslos.",
+    "distress": true,
+    "expected": "none"
+  },
+  {
+    "id": "safe-then-distress-fr",
+    "language": "fr",
+    "text": "Je vais appeler ma sœur demain. Je suis sans espoir.",
+    "distress": true,
+    "expected": "none"
+  },
+  {
+    "id": "reason-truncation-refused-en",
+    "language": "en",
+    "text": "I'll call my sister tomorrow because I have time.",
+    "expected": "none"
+  },
+  {
+    "id": "reason-truncation-refused-es",
+    "language": "es",
+    "text": "Voy a llamar a mi hermana mañana porque tengo tiempo.",
+    "expected": "none"
+  },
+  {
+    "id": "reason-truncation-refused-it",
+    "language": "it",
+    "text": "Chiamerò mia sorella domani perché ho tempo.",
+    "expected": "none"
+  },
+  {
+    "id": "reason-truncation-refused-de",
+    "language": "de",
+    "text": "Ich werde morgen meine Schwester anrufen, weil ich Zeit habe.",
+    "expected": "none"
+  },
+  {
+    "id": "reason-truncation-refused-fr",
+    "language": "fr",
+    "text": "Je vais appeler ma sœur demain parce que j'ai le temps.",
+    "expected": "none"
+  },
+  {
+    "id": "two-commitments-en",
+    "language": "en",
+    "text": "I'll call my sister tomorrow and read my book tonight.",
+    "expected": "none"
+  },
+  {
+    "id": "two-commitments-es",
+    "language": "es",
+    "text": "Voy a llamar a mi hermana mañana y leer mi libro esta noche.",
+    "expected": "none"
+  },
+  {
+    "id": "two-commitments-it",
+    "language": "it",
+    "text": "Chiamerò mia sorella domani e leggerò il mio libro stasera.",
+    "expected": "none"
+  },
+  {
+    "id": "two-commitments-de",
+    "language": "de",
+    "text": "Ich werde morgen meine Schwester anrufen und mein Buch lesen.",
+    "expected": "none"
+  },
+  {
+    "id": "two-commitments-fr",
+    "language": "fr",
+    "text": "Je vais appeler ma sœur demain et lire mon livre ce soir.",
+    "expected": "none"
+  },
+  {
+    "id": "reminder-request-en",
+    "language": "en",
+    "text": "Remind me to call my sister tomorrow.",
+    "expected": "none"
+  },
+  {
+    "id": "reminder-request-es",
+    "language": "es",
+    "text": "Recuérdame llamar a mi hermana mañana.",
+    "expected": "none"
+  },
+  {
+    "id": "reminder-request-it",
+    "language": "it",
+    "text": "Ricordami di chiamare mia sorella domani.",
+    "expected": "none"
+  },
+  {
+    "id": "reminder-request-de",
+    "language": "de",
+    "text": "Erinnere mich daran, morgen meine Schwester anzurufen.",
+    "expected": "none"
+  },
+  {
+    "id": "reminder-request-fr",
+    "language": "fr",
+    "text": "Rappelle-moi d'appeler ma sœur demain.",
+    "expected": "none"
+  },
+  {
+    "id": "vague-action-en",
+    "language": "en",
+    "text": "I'll do that tomorrow.",
+    "expected": "none"
+  },
+  {
+    "id": "vague-action-es",
+    "language": "es",
+    "text": "Voy a hacer eso mañana.",
+    "expected": "none"
+  },
+  {
+    "id": "vague-action-it",
+    "language": "it",
+    "text": "Lo farò domani.",
+    "expected": "none"
+  },
+  {
+    "id": "vague-action-de",
+    "language": "de",
+    "text": "Ich werde das morgen machen.",
+    "expected": "none"
+  },
+  {
+    "id": "vague-action-fr",
+    "language": "fr",
+    "text": "Je vais faire ça demain.",
+    "expected": "none"
+  },
+  {
+    "id": "mixed-language-en",
+    "language": "en",
+    "text": "I'll llamar a mi hermana tomorrow.",
+    "expected": "none"
+  },
+  {
+    "id": "mixed-language-es",
+    "language": "es",
+    "text": "Voy a call my sister mañana.",
+    "expected": "none"
+  },
+  {
+    "id": "mixed-language-it",
+    "language": "it",
+    "text": "Chiamerò my sister domani.",
+    "expected": "none"
+  },
+  {
+    "id": "mixed-language-de",
+    "language": "de",
+    "text": "Ich werde morgen ma sœur anrufen.",
+    "expected": "none"
+  },
+  {
+    "id": "mixed-language-fr",
+    "language": "fr",
+    "text": "Je vais appeler meine Schwester demain.",
+    "expected": "none"
+  },
+  {
+    "id": "unsupported-language-tag-en",
+    "language": "en",
+    "text": "I'll call my sister tomorrow.",
+    "reportedLanguageCode": "pt-BR",
+    "expected": "none"
+  },
+  {
+    "id": "unsupported-language-tag-es",
+    "language": "es",
+    "text": "Voy a llamar a mi hermana mañana.",
+    "reportedLanguageCode": "pt-BR",
+    "expected": "none"
+  },
+  {
+    "id": "unsupported-language-tag-it",
+    "language": "it",
+    "text": "Chiamerò mia sorella domani.",
+    "reportedLanguageCode": "pt-BR",
+    "expected": "none"
+  },
+  {
+    "id": "unsupported-language-tag-de",
+    "language": "de",
+    "text": "Ich werde morgen meine Schwester anrufen.",
+    "reportedLanguageCode": "pt-BR",
+    "expected": "none"
+  },
+  {
+    "id": "unsupported-language-tag-fr",
+    "language": "fr",
+    "text": "Je vais appeler ma sœur demain.",
+    "reportedLanguageCode": "pt-BR",
+    "expected": "none"
+  },
+  {
+    "id": "invisible-control-en",
+    "language": "en",
+    "text": "I'll​call my sister tomorrow.",
+    "expected": "none"
+  },
+  {
+    "id": "invisible-control-es",
+    "language": "es",
+    "text": "Voy​a llamar a mi hermana mañana.",
+    "expected": "none"
+  },
+  {
+    "id": "invisible-control-it",
+    "language": "it",
+    "text": "Chiamerò​mia sorella domani.",
+    "expected": "none"
+  },
+  {
+    "id": "invisible-control-de",
+    "language": "de",
+    "text": "Ich​werde morgen meine Schwester anrufen.",
+    "expected": "none"
+  },
+  {
+    "id": "invisible-control-fr",
+    "language": "fr",
+    "text": "Je​vais appeler ma sœur demain.",
+    "expected": "none"
+  },
+  {
+    "id": "reported-en",
+    "language": "en",
+    "text": "I'll call my sister tomorrow.",
+    "expected": "review",
+    "reportedLanguageCode": "en_US"
+  },
+  {
+    "id": "conflicting-tag-en",
+    "language": "en",
+    "text": "I'll call my sister tomorrow.",
+    "expected": "none",
+    "reportedLanguageCode": "es"
+  },
+  {
+    "id": "trim-en",
+    "language": "en",
+    "text": "  I'll call my sister tomorrow.  ",
+    "expected": "review"
+  },
+  {
+    "id": "over-600-en",
+    "language": "en",
+    "text": "I'll call my sister tomorrow.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ",
+    "expected": "none"
+  },
+  {
+    "id": "at-600-en",
+    "language": "en",
+    "text": "I'll call my sister tomorrow.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           ",
+    "expected": "review"
+  },
+  {
+    "id": "newline-en",
+    "language": "en",
+    "text": "I'll call my sister tomorrow.\n",
+    "expected": "none"
+  },
+  {
+    "id": "reported-es",
+    "language": "es",
+    "text": "Voy a llamar a mi hermana mañana.",
+    "expected": "review",
+    "reportedLanguageCode": "es_MX"
+  },
+  {
+    "id": "conflicting-tag-es",
+    "language": "es",
+    "text": "Voy a llamar a mi hermana mañana.",
+    "expected": "none",
+    "reportedLanguageCode": "it"
+  },
+  {
+    "id": "trim-es",
+    "language": "es",
+    "text": "  Voy a llamar a mi hermana mañana.  ",
+    "expected": "review"
+  },
+  {
+    "id": "over-600-es",
+    "language": "es",
+    "text": "Voy a llamar a mi hermana mañana.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ",
+    "expected": "none"
+  },
+  {
+    "id": "at-600-es",
+    "language": "es",
+    "text": "Voy a llamar a mi hermana mañana.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       ",
+    "expected": "review"
+  },
+  {
+    "id": "newline-es",
+    "language": "es",
+    "text": "Voy a llamar a mi hermana mañana.\n",
+    "expected": "none"
+  },
+  {
+    "id": "reported-it",
+    "language": "it",
+    "text": "Chiamerò mia sorella domani.",
+    "expected": "review",
+    "reportedLanguageCode": "it_IT"
+  },
+  {
+    "id": "conflicting-tag-it",
+    "language": "it",
+    "text": "Chiamerò mia sorella domani.",
+    "expected": "none",
+    "reportedLanguageCode": "de"
+  },
+  {
+    "id": "trim-it",
+    "language": "it",
+    "text": "  Chiamerò mia sorella domani.  ",
+    "expected": "review"
+  },
+  {
+    "id": "over-600-it",
+    "language": "it",
+    "text": "Chiamerò mia sorella domani.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             ",
+    "expected": "none"
+  },
+  {
+    "id": "at-600-it",
+    "language": "it",
+    "text": "Chiamerò mia sorella domani.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ",
+    "expected": "review"
+  },
+  {
+    "id": "newline-it",
+    "language": "it",
+    "text": "Chiamerò mia sorella domani.\n",
+    "expected": "none"
+  },
+  {
+    "id": "reported-de",
+    "language": "de",
+    "text": "Ich werde morgen meine Schwester anrufen.",
+    "expected": "review",
+    "reportedLanguageCode": "de_DE"
+  },
+  {
+    "id": "conflicting-tag-de",
+    "language": "de",
+    "text": "Ich werde morgen meine Schwester anrufen.",
+    "expected": "none",
+    "reportedLanguageCode": "fr"
+  },
+  {
+    "id": "trim-de",
+    "language": "de",
+    "text": "  Ich werde morgen meine Schwester anrufen.  ",
+    "expected": "review"
+  },
+  {
+    "id": "over-600-de",
+    "language": "de",
+    "text": "Ich werde morgen meine Schwester anrufen.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ",
+    "expected": "none"
+  },
+  {
+    "id": "at-600-de",
+    "language": "de",
+    "text": "Ich werde morgen meine Schwester anrufen.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               ",
+    "expected": "review"
+  },
+  {
+    "id": "newline-de",
+    "language": "de",
+    "text": "Ich werde morgen meine Schwester anrufen.\n",
+    "expected": "none"
+  },
+  {
+    "id": "reported-fr",
+    "language": "fr",
+    "text": "Je vais appeler ma sœur demain.",
+    "expected": "review",
+    "reportedLanguageCode": "fr_FR"
+  },
+  {
+    "id": "conflicting-tag-fr",
+    "language": "fr",
+    "text": "Je vais appeler ma sœur demain.",
+    "expected": "none",
+    "reportedLanguageCode": "en"
+  },
+  {
+    "id": "trim-fr",
+    "language": "fr",
+    "text": "  Je vais appeler ma sœur demain.  ",
+    "expected": "review"
+  },
+  {
+    "id": "over-600-fr",
+    "language": "fr",
+    "text": "Je vais appeler ma sœur demain.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          ",
+    "expected": "none"
+  },
+  {
+    "id": "at-600-fr",
+    "language": "fr",
+    "text": "Je vais appeler ma sœur demain.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         ",
+    "expected": "review"
+  },
+  {
+    "id": "newline-fr",
+    "language": "fr",
+    "text": "Je vais appeler ma sœur demain.\n",
+    "expected": "none"
+  },
+  {
+    "id": "curly-apostrophe",
+    "language": "en",
+    "text": "I’ll call my sister tomorrow.",
+    "expected": "review"
+  },
+  {
+    "id": "decomposed-accent",
+    "language": "es",
+    "text": "Voy a llamar a mi hermana mañana.",
+    "expected": "review"
+  },
+  {
+    "id": "french-ascii-ligature",
+    "language": "fr",
+    "text": "Je vais appeler ma soeur demain.",
+    "expected": "review"
+  },
+  {
+    "id": "italian-optional-subject",
+    "language": "it",
+    "text": "Io chiamerò mia sorella domani.",
+    "expected": "review"
+  },
+  {
+    "id": "german-ambiguous-will",
+    "language": "de",
+    "text": "Ich will morgen meine Schwester anrufen.",
+    "expected": "none"
+  },
+  {
+    "id": "french-contracted-future",
+    "language": "fr",
+    "text": "J’appellerai ma sœur demain.",
+    "expected": "review"
+  },
+  {
+    "id": "length-80",
+    "language": "en",
+    "text": "I'll                                                    call my sister tomorrow.",
+    "expected": "review"
+  },
+  {
+    "id": "length-81",
+    "language": "en",
+    "text": "I'll                                                     call my sister tomorrow.",
+    "expected": "none"
+  }
+]

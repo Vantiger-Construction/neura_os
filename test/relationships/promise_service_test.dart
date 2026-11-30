@@ -1,3 +1,4 @@
+import '../helpers/synthetic_device_key.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -25,8 +26,11 @@ class _RecordingScheduler implements PromiseReminderScheduler {
 }
 
 void main() {
-  setUp(() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    await resetSyntheticDeviceKey();
   });
 
   test('creating a promise with a due date schedules exactly one reminder',

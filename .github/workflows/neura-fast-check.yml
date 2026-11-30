@@ -172,6 +172,69 @@ jobs:
         if: steps.client_config.outputs.configured == 'true'
         id: configured_package
         run: ./tools/Save-NeuraConfiguredPackage.ps1 -SourceRoot $env:GITHUB_WORKSPACE -Platform windows -BuildVolume $env:NEURA_BUILD_VOLUME
+      - name: Rehearse portable payload rollback against merged Companion Tools
+        if: steps.client_config.outputs.configured == 'true'
+        shell: pwsh
+        env:
+          CANDIDATE_PACKAGE: ${{ steps.configured_package.outputs.package_path }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+            throw 'Payload rehearsal requires an ephemeral hosted runner.'
+          }
+          # This is the distinct, published #284 payload matching merged Neura.
+          # No installed application or user-data directory is accessed.
+          $previousUrl = 'https://github.com/Vantiger-Construction/neura_os/releases/download/neura-ci-pr-284-66b502f20742-7c3f7da1a245/NeuraCompanion-Windows-66b502f20742-46304056407-1.zip'
+          $previousHash = '44367831acb3f102f8f5310ec3c489699c156229c836bf4911371470a24375f3'
+          $work = Join-Path $env:RUNNER_TEMP ('neura-payload-rehearsal-' + [guid]::NewGuid())
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $previousZip = Join-Path $work 'previous.zip'
+          $candidateZips = @(Get-ChildItem -LiteralPath $env:CANDIDATE_PACKAGE -Filter '*.zip' -File)
+          if ($candidateZips.Count -ne 1) { throw 'Expected exactly one preserved candidate ZIP.' }
+          $candidateZip = $candidateZips[0].FullName
+          Invoke-WebRequest -Uri $previousUrl -OutFile $previousZip
+          if ((Get-FileHash -LiteralPath $previousZip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $previousHash) {
+            throw 'Previous published ZIP checksum mismatch.'
+          }
+          $previous = Join-Path $work 'previous'
+          $candidate = Join-Path $work 'candidate'
+          [IO.Compression.ZipFile]::ExtractToDirectory($previousZip, $previous)
+          [IO.Compression.ZipFile]::ExtractToDirectory($candidateZip, $candidate)
+          if (Test-Path -LiteralPath (Join-Path $previous 'app/neuro_companion.exe')) {
+            $previous = Join-Path $previous 'app'
+          }
+          if (Test-Path -LiteralPath (Join-Path $candidate 'app/neuro_companion.exe')) {
+            $candidate = Join-Path $candidate 'app'
+          }
+          $evidence = Join-Path $work 'evidence'
+          ./tools/release/Test-NeuraReleaseReadiness.Tests.ps1
+          ./tools/release/Test-NeuraReleaseReadiness.ps1 -ArtifactRoot $candidate -PreviousArtifactRoot $previous -OutputRoot $evidence
+          $candidateTree = & git rev-parse 'HEAD^{tree}'
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve candidate tree.' }
+          [ordered]@{
+            schema = 1
+            previousCommit = '7c3f7da1a245acaee7e538f053c325568d7fc21a'
+            previousTree = 'c53e50c58d79d050b571a1883404604b0eb3acf5'
+            previousZipSha256 = $previousHash
+            candidatePrHead = $env:PR_HEAD
+            candidatePackagedCommit = $env:GITHUB_SHA
+            candidateTree = $candidateTree
+            candidateZipSha256 = (Get-FileHash -LiteralPath $candidateZip -Algorithm SHA256).Hash.ToLowerInvariant()
+            rehearsalKind = 'temporary payload copies only'
+            productionSigning = 'NOT VERIFIED: development rehearsal'
+            installedDataMigration = 'NOT RUN'
+            physicalDeviceAcceptance = 'NOT RUN'
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence 'BUILD_PAIR.json') -Encoding utf8
+          "NEURA_ROLLBACK_EVIDENCE=$evidence" >> $env:GITHUB_ENV
+      - name: Preserve portable rollback receipts
+        if: steps.client_config.outputs.configured == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: neura-portable-rollback-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.NEURA_ROLLBACK_EVIDENCE }}
+          if-no-files-found: error
+          retention-days: 30
       - name: Publish required Windows release assets
         if: steps.client_config.outputs.configured == 'true'
         timeout-minutes: 25

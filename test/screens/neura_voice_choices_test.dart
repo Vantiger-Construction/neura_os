@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -166,7 +167,10 @@ void main() {
     expect(native.selections.last['locale'], 'en-GB');
     expect(
         find.text('Selected: Sample voice · British English'), findsOneWidget);
-    expect(NeuraPrefsCache.prefs.getString('neura.tts.voice_locale'), 'en-GB');
+    expect(
+        jsonDecode(NeuraPrefsCache.prefs
+            .getString('neura.tts.voice_for.v2.en')!)['locale'],
+        'en-GB');
     await close(tester);
   });
 
@@ -178,20 +182,30 @@ void main() {
       ('normal', .5),
       ('faster', .65)
     ]) {
-      final chip = find.byKey(ValueKey('speech-speed-${preset.$1}'));
+      final chip = find.byKey(ValueKey('shared-speech-speed-${preset.$1}'));
       await reveal(tester, chip);
       await tester.tap(chip);
       await tester.pumpAndSettle();
       expect(
           tester
-              .widget<Slider>(find.byKey(const Key('speech-rate-slider')))
+              .widget<Slider>(
+                  find.byKey(const Key('shared-speech-rate-slider')))
               .value,
           preset.$2);
       expect(
           NeuraPrefsCache.prefs.getDouble('neura.tts.speech_rate'), preset.$2);
+      final before = native.spoken;
+      final american = find.byKey(const ValueKey('voice-en-us:Sample voice'));
+      await reveal(tester, american);
+      await tester.tap(find.descendant(
+          of: american, matching: find.byTooltip('Play a sample')));
+      await tester.pumpAndSettle();
       expect(native.rates.last, preset.$2);
+      expect(native.spoken, before + 1);
+      await tester.tap(find.byKey(const Key('stop-voice-sample')));
+      await tester.pumpAndSettle();
     }
-    expect(native.spoken, 0);
+    expect(native.spoken, 3);
     await close(tester);
   });
 
@@ -210,8 +224,9 @@ void main() {
     await tester.tap(stop);
     await tester.pumpAndSettle();
     expect(native.selections.last['locale'], 'en-US');
-    expect(NeuraPrefsCache.prefs.getString('neura.tts.voice_locale'), isNull);
-    expect(tester.widget<OutlinedButton>(stop).onPressed, isNull);
+    expect(
+        NeuraPrefsCache.prefs.getString('neura.tts.voice_for.v2.en'), isNull);
+    expect(tester.widget<IconButton>(stop).onPressed, isNotNull);
     await close(tester);
   });
 
@@ -245,7 +260,8 @@ void main() {
     await reveal(tester, british);
     await tester.tap(british);
     await tester.pumpAndSettle();
-    expect(find.text('That voice could not be selected.'), findsOneWidget);
+    expect(find.text('That installed local voice could not be selected.'),
+        findsOneWidget);
     expect(
         find.text('Selected: Sample voice · American English'), findsOneWidget);
     await close(tester);
@@ -273,7 +289,7 @@ void main() {
     final voice = find.byKey(const ValueKey('voice-en-gb:Sample voice'));
     await reveal(tester, voice);
     expect(tester.takeException(), isNull);
-    final slower = find.byKey(const ValueKey('speech-speed-slower'));
+    final slower = find.byKey(const ValueKey('shared-speech-speed-slower'));
     await reveal(tester, slower);
     await tester.tap(slower);
     await tester.pumpAndSettle();

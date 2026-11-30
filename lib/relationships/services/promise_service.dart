@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/memory/memory_crypto.dart';
+import '../../core/memory/session_preference.dart';
+import '../../startup/neura_prefs_cache.dart';
 import '../../profiles/local_profile_service.dart';
+import '../../services/neura_language.dart';
 import '../../notifications/neura_notifications_prefs.dart';
 import '../../notifications/neura_notifications_service.dart';
 import '../models/neura_promise.dart';
@@ -78,7 +81,11 @@ class PromiseService {
     _generation++;
   }
 
-  void invalidateSession() => _generation++;
+  void invalidateSession() {
+    _generation++;
+    _cache = [];
+  }
+
   Future<void> drainForDataWipe() => _tail.timeout(const Duration(seconds: 30));
 
   @visibleForTesting
@@ -122,39 +129,47 @@ class PromiseService {
     return next;
   }
 
-  Future<void> _loadIfNeeded() async {
+  Future<void> _loadIfNeeded(void Function() requireCurrent) async {
     if (_cache.isNotEmpty) return;
-    final prefs = await SharedPreferences.getInstance();
+    await NeuraPrefsCache.init();
+    final prefs = NeuraPrefsCache.prefs;
+    requireCurrent();
     final raw = prefs.getString(_storageKey);
-    if (raw == null) {
-      _cache = [];
-      return;
-    }
-    final list =
-        (jsonDecode(raw) as List<dynamic>).cast<Map<String, dynamic>>();
-    _cache = list.map(NeuraPromise.fromJson).toList();
+    if (raw == null) return;
+    requireCurrent();
+    final legacy = raw.trimLeft().startsWith('[');
+    final data = legacy
+        ? jsonDecode(raw)
+        : (await (await MemoryCrypto.demo()).decryptJson(raw))['promises'];
+    requireCurrent();
+    _cache = (data as List)
+        .cast<Map<String, dynamic>>()
+        .map(NeuraPromise.fromJson)
+        .toList();
+    // Replace the old list in place only after authenticated encryption succeeds.
+    if (legacy) await _save(requireCurrent);
   }
 
   Future<void> _save(void Function() requireCurrent) async {
-    final prefs = await SharedPreferences.getInstance();
+    await NeuraPrefsCache.init();
     requireCurrent();
-    final data = jsonEncode(_cache.map((p) => p.toJson()).toList());
-    final saved = await prefs.setString(_storageKey, data);
+    final crypto = await MemoryCrypto.demo();
+    crypto.requireOsBackedKey();
     requireCurrent();
-    if (!saved) {
-      await prefs.reload();
-      throw StateError('The promise could not be saved on this device.');
-    }
+    final data = await crypto
+        .encryptJson({'promises': _cache.map((p) => p.toJson()).toList()});
+    await writeSessionPreference(
+        NeuraPrefsCache.prefs, _storageKey, data, requireCurrent);
   }
 
   Future<List<NeuraPromise>> all() => _run((requireCurrent) async {
-        await _loadIfNeeded();
+        await _loadIfNeeded(requireCurrent);
         requireCurrent();
         return List.unmodifiable(_cache);
       });
 
   Future<List<NeuraPromise>> openPromises() => _run((requireCurrent) async {
-        await _loadIfNeeded();
+        await _loadIfNeeded(requireCurrent);
         requireCurrent();
         return _cache.where((p) => p.status == PromiseStatus.pending).toList()
           ..sort((a, b) {
@@ -166,7 +181,7 @@ class PromiseService {
 
   Future<List<NeuraPromise>> forProfile(String profileId) =>
       _run((requireCurrent) async {
-        await _loadIfNeeded();
+        await _loadIfNeeded(requireCurrent);
         requireCurrent();
         return _cache.where((p) => p.profileId == profileId).toList();
       });
@@ -174,16 +189,18 @@ class PromiseService {
   Future<NeuraPromise> create({
     String? profileId,
     required String description,
+    NeuraLanguage? sourceLanguage,
     DateTime? dueAt,
     bool Function()? stillAllowed,
   }) =>
       _run((requireCurrent) async {
-        await _loadIfNeeded();
+        await _loadIfNeeded(requireCurrent);
         requireCurrent();
         final now = DateTime.now();
         final promise = NeuraPromise(
           id: _uuid.v4(),
           description: description,
+          sourceLanguageCode: sourceLanguage?.code,
           profileId: profileId,
           createdAt: now,
           dueAt: dueAt,
@@ -206,7 +223,7 @@ class PromiseService {
     bool clearDueAt = false,
   }) =>
       _run((requireCurrent) async {
-        await _loadIfNeeded();
+        await _loadIfNeeded(requireCurrent);
         requireCurrent();
         final idx = _cache.indexWhere((p) => p.id == id);
         if (idx == -1) return null;
@@ -215,6 +232,7 @@ class PromiseService {
           id: current.id,
           profileId: current.profileId,
           description: description ?? current.description,
+          sourceLanguageCode: current.sourceLanguageCode,
           createdAt: current.createdAt,
           dueAt: clearDueAt ? null : (dueAt ?? current.dueAt),
           status: current.status,
@@ -228,7 +246,7 @@ class PromiseService {
 
   Future<void> updateStatus(String id, PromiseStatus status) =>
       _run((requireCurrent) async {
-        await _loadIfNeeded();
+        await _loadIfNeeded(requireCurrent);
         requireCurrent();
         final idx = _cache.indexWhere((p) => p.id == id);
         if (idx == -1) return;
@@ -247,7 +265,7 @@ class PromiseService {
   /// Call this after the promise-reminders toggle changes, so existing
   /// scheduled reminders are cancelled (or (re)scheduled) to match.
   Future<void> syncAllReminders() => _run((requireCurrent) async {
-        await _loadIfNeeded();
+        await _loadIfNeeded(requireCurrent);
         requireCurrent();
         for (final promise in _cache) {
           if (promise.dueAt != null) {
@@ -273,7 +291,7 @@ class PromiseService {
   }
 
   Future<int> openCount() => _run((requireCurrent) async {
-        await _loadIfNeeded();
+        await _loadIfNeeded(requireCurrent);
         requireCurrent();
         return _cache.where((p) => p.status == PromiseStatus.pending).length;
       });

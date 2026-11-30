@@ -52,6 +52,17 @@ class NeuraOnDeviceSpeechInput
   NeuraPresenceLease? _presence;
   Timer? _silence;
   bool _listening = false;
+  bool _starting = false;
+  bool _closureUnconfirmed = false;
+  Future<String>? _stopping;
+  bool get blocksFallback {
+    final engine = _engine;
+    return _starting ||
+        _stopping != null ||
+        _closureUnconfirmed ||
+        (engine is NeuraOnnxInt4SpeechEngine && engine.closureUnconfirmed);
+  }
+
   bool _disposed = false;
   int _generation = 0;
   String _committed = '';
@@ -112,6 +123,16 @@ class NeuraOnDeviceSpeechInput
       _lastFailure = blocked;
       return false;
     }
+    if (blocksFallback) return false;
+    _starting = true;
+    try {
+      return await _start();
+    } finally {
+      _starting = false;
+    }
+  }
+
+  Future<bool> _start() async {
     if (_listening) return true;
     final generation = ++_generation;
     _lastFailure = null;
@@ -125,7 +146,14 @@ class NeuraOnDeviceSpeechInput
       if (generation != _generation || _blockedReason != null) return;
       _onSegment(segment, generation);
     });
-    final started = await _engine.start();
+    bool started;
+    try {
+      started = await _engine.start();
+    } catch (_) {
+      _closureUnconfirmed = true;
+      _lastFailure = 'capture_unconfirmed';
+      return false;
+    }
     if (generation != _generation || _blockedReason != null) {
       if (started) await _engine.stop();
       _lastFailure ??= _blockedReason ?? 'superseded';
@@ -180,7 +208,15 @@ class NeuraOnDeviceSpeechInput
   }
 
   @override
-  Future<String> stopRecording() async {
+  Future<String> stopRecording() {
+    final existing = _stopping;
+    if (existing != null) return existing;
+    final stopping = _stop().whenComplete(() => _stopping = null);
+    _stopping = stopping;
+    return stopping;
+  }
+
+  Future<String> _stop() async {
     _generation++;
     final wasListening = _listening;
     final shown = _text;
@@ -191,8 +227,31 @@ class NeuraOnDeviceSpeechInput
     _presence = null;
     await _segmentSub?.cancel();
     _segmentSub = null;
-    if (!wasListening && !_engine.isListening) return '';
-    final stopped = NeuraSpokenText.normalize(await _engine.stop());
+    final native = _engine;
+    if (!wasListening &&
+        !native.isListening &&
+        !_starting &&
+        !_closureUnconfirmed &&
+        !(native is NeuraOnnxInt4SpeechEngine && native.closureUnconfirmed)) {
+      return '';
+    }
+    String stopped;
+    try {
+      stopped = NeuraSpokenText.normalize(await native.stop());
+      _closureUnconfirmed = false;
+    } catch (_) {
+      _closureUnconfirmed =
+          native is! NeuraOnnxInt4SpeechEngine || native.closureUnconfirmed;
+      _lastFailure =
+          _closureUnconfirmed ? 'capture_unconfirmed' : 'decode_failed';
+      _committed = _partial = '';
+      if (!_disposed) {
+        _statuses.add(_closureUnconfirmed
+            ? 'Microphone stop could not be confirmed. Restart Neura before listening again.'
+            : 'Speech recognition failed. Please try again.');
+      }
+      return '';
+    }
     if (_blockedReason != null) return '';
     // The native stop flushes the tail; prefer it, else what was shown.
     return stopped.isNotEmpty ? stopped : shown;
@@ -209,6 +268,7 @@ class NeuraOnDeviceSpeechInput
 
   Future<void> shutdownForDataWipe() async {
     await stopRecording().timeout(const Duration(seconds: 3));
+    if (blocksFallback) throw StateError('Microphone closure unconfirmed.');
   }
 
   Future<void> dispose() async {
