@@ -34,6 +34,9 @@ import 'package:neuro_companion/neura_shell/neura_shell_state.dart';
 import 'package:neuro_companion/neura_link/local_conversation_session.dart';
 import 'package:neuro_companion/reliability/safe_boot.dart';
 import 'package:neuro_companion/services/neura_local_speech_input.dart';
+import 'package:neuro_companion/services/neura_on_device_speech_input.dart';
+import 'package:neuro_companion/services/neura_speech_engine.dart';
+import 'package:neuro_companion/services/neura_voice_input_router.dart';
 import 'package:neuro_companion/services/neura_tts_service.dart';
 import 'package:neuro_companion/services/neura_turn_patience.dart';
 import 'package:neuro_companion/services/wake_word_prefs.dart';
@@ -296,7 +299,11 @@ void main() {
     }
   });
 
-  Future<void> chat(WidgetTester tester, {bool rustSession = false}) async {
+  Future<void> chat(
+    WidgetTester tester, {
+    bool rustSession = false,
+    NeuraVoiceInputRouter? voiceInput,
+  }) async {
     final shell = NeuraShellState();
     addTearDown(shell.dispose);
     await tester.pumpWidget(
@@ -306,6 +313,7 @@ void main() {
             home: NeuraChatScreen(
                 aiService: ai,
                 ttsService: tts,
+                speechInput: voiceInput,
                 localSession:
                     LocalConversationSession(supported: rustSession))),
       ),
@@ -870,6 +878,46 @@ void main() {
     expect(nativeCalls.where((c) => c == 'asr:start'), hasLength(2));
   });
 
+  for (final result in ['full transcript', 'empty transcript', 'failure']) {
+    conversationTest('Sherpa stop after a pause: $result', (tester) async {
+      const first = 'Could you check the garden?';
+      const full = '$first Then tell me what needs watering.';
+      final speech = _FlushTailEngine(
+        stopText: result == 'full transcript' ? full : '',
+        failStop: result == 'failure',
+      );
+      final router = NeuraVoiceInputRouter(
+        onDevice: () => NeuraOnDeviceSpeechInput(engine: speech),
+        optedIn: () => true,
+      );
+      try {
+        await chat(tester, voiceInput: router);
+        await tester.tap(find.byTooltip('Talk freely (hands-free)'));
+        await drain(tester);
+        expect(speech.isListening, isTrue);
+        speech.finalPhrase(first);
+        await drain(tester);
+        expect(payloads, isEmpty);
+        await tester.pump(NeuraTurnPatience.settled);
+        await drain(tester);
+        if (result == 'failure') {
+          expect(payloads, isEmpty);
+          expect(find.byTooltip('End hands-free conversation'), findsNothing);
+        } else {
+          expect(payloads, hasLength(1));
+          expect((payloads.single['messages'] as List).last, {
+            'role': 'user',
+            'content': result == 'full transcript' ? full : first,
+          });
+        }
+      } finally {
+        await close(tester);
+        await router.dispose();
+        await speech.close();
+      }
+    });
+  }
+
   for (final cancelled in [false, true]) {
     conversationTest(
         'Ollama ${cancelled ? 'cancellation' : 'failure'} ends hands-free mode without restarting capture',
@@ -1180,4 +1228,58 @@ void main() {
     expect(jsonEncode(payloads.single),
         isNot(contains('Synthetic private continuity marker')));
   });
+}
+
+class _FlushTailEngine implements NeuraSpeechEngine {
+  _FlushTailEngine({required this.stopText, required this.failStop});
+
+  final String stopText;
+  final bool failStop;
+  final _segments = StreamController<NeuraSpeechSegment>.broadcast();
+
+  @override
+  String get id => 'synthetic-sherpa';
+
+  @override
+  NeuraSpeechEngineCapabilities get capabilities =>
+      const NeuraSpeechEngineCapabilities(
+        onDevice: true,
+        supportsPartialResults: false,
+        supportsConfidence: false,
+        supportedPlatforms: {'windows'},
+      );
+
+  @override
+  Stream<NeuraSpeechSegment> get segments => _segments.stream;
+
+  @override
+  bool isListening = false;
+
+  @override
+  Future<bool> isAvailable() async => true;
+
+  @override
+  Future<bool> start() async {
+    isListening = true;
+    return true;
+  }
+
+  void finalPhrase(String text) {
+    _segments.add(NeuraSpeechSegment(
+      engineId: id,
+      text: text,
+      isFinal: true,
+      observedAtUtc: DateTime.utc(2026),
+    ));
+  }
+
+  @override
+  Future<String> stop() async {
+    if (!isListening) return '';
+    isListening = false;
+    if (failStop) throw StateError('Synthetic stop failure');
+    return stopText;
+  }
+
+  Future<void> close() async => _segments.close();
 }
