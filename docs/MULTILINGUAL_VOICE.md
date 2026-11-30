@@ -43,7 +43,11 @@ recognizer or language pack is missing instead.
 
 For spoken replies, install a voice per language in the system speech
 settings (Windows: *Time & language → Speech*; Android: *Text-to-speech*,
-downloaded voices only). The Languages section lists what is installed.
+downloaded voices only). The voice picker saves name and locale per language. If an older name
+matches multiple installed accents, choose the intended one again. Android
+requires explicit offline metadata. An unavailable voice leaves a text reply.
+Each language can inherit shared speed or save its own. Samples are temporary
+and Stop interrupts playback.
 
 ## Notes
 

@@ -32,6 +32,9 @@ class NeuraVoiceInputRouter
   final bool Function() _optedIn;
   NeuraOnDeviceSpeechInput? _onDevice;
   NeuraSpeechInput? _active;
+  int _generation = 0;
+  bool _starting = false;
+  Future<String>? _stopping;
 
   final _transcripts = StreamController<String>.broadcast();
   final _finals = StreamController<String>.broadcast();
@@ -105,25 +108,48 @@ class NeuraVoiceInputRouter
 
   @override
   Future<bool> startRecording() async {
+    if (_starting || _stopping != null || _onDevice?.blocksFallback == true) {
+      return false;
+    }
+    final generation = ++_generation;
+    _starting = true;
+    try {
+      return await _start(generation);
+    } finally {
+      _starting = false;
+    }
+  }
+
+  Future<bool> _start(int generation) async {
     final active = _active;
     if (active != null && active.isListening) return true;
     if (await _streamingAvailable()) {
+      if (generation != _generation) return false;
       _follow(_streaming);
       if (await _streaming.startRecording()) return true;
+    }
+    if (generation != _generation || _onDevice?.blocksFallback == true) {
+      return false;
     }
     _follow(_local);
     return _local.startRecording();
   }
 
   @override
-  Future<String> stopRecording() async {
-    final active = _active;
-    if (active == null) return _local.stopRecording();
-    return active.stopRecording();
+  Future<String> stopRecording() {
+    ++_generation;
+    final existing = _stopping;
+    if (existing != null) return existing;
+    final stopping = (_active ?? _local)
+        .stopRecording()
+        .whenComplete(() => _stopping = null);
+    _stopping = stopping;
+    return stopping;
   }
 
   /// Stops both recognizers; used by data wipe and profile boundaries.
   Future<void> shutdownForDataWipe() async {
+    ++_generation;
     final onDevice = _onDevice;
     if (onDevice != null) await onDevice.shutdownForDataWipe();
     await _local.shutdownForDataWipe();
@@ -132,6 +158,7 @@ class NeuraVoiceInputRouter
   /// Stops only the streaming recognizer, if it was ever created. The SAPI
   /// recognizer keeps its own, separately reported shutdown step.
   Future<void> shutdownOnDeviceForDataWipe() async {
+    ++_generation;
     final onDevice = _onDevice;
     if (onDevice != null) await onDevice.shutdownForDataWipe();
   }

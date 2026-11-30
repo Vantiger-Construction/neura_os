@@ -6,6 +6,8 @@ import '../profiles/local_profile_service.dart';
 import '../reliability/safe_boot.dart';
 import '../startup/neura_prefs_cache.dart';
 import 'companion_privacy.dart';
+import 'companion_care_models.dart';
+import 'companion_followup_notifications.dart';
 import 'companion_tools_models.dart';
 import 'companion_tools_store.dart';
 
@@ -25,10 +27,12 @@ class CompanionToolsPermit {
 class CompanionToolsService extends ChangeNotifier with WidgetsBindingObserver {
   CompanionToolsService(
       {CompanionToolsStore? store,
+      CompanionFollowupDelivery? delivery,
       DateTime Function()? now,
       bool Function()? profileMode,
       bool requirePreferences = true})
       : _store = store ?? EncryptedCompanionToolsStore(),
+        _delivery = delivery ?? CompanionFollowupNotifications.instance,
         _now = now ?? DateTime.now,
         _profileMode =
             profileMode ?? (() => LocalProfileService.instance.enabled),
@@ -63,6 +67,7 @@ class CompanionToolsService extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   final CompanionToolsStore _store;
+  final CompanionFollowupDelivery _delivery;
   final DateTime Function() _now;
   final bool Function() _profileMode;
   final bool _requirePreferences;
@@ -135,7 +140,9 @@ class CompanionToolsService extends ChangeNotifier with WidgetsBindingObserver {
       p.current() &&
       !_now().isBefore(p.issued) &&
       _now().isBefore(p.issued.add(const Duration(minutes: 2)));
-  Future<void> _save(CompanionToolsPermit permit, CompanionToolsData next) {
+  Future<void> _save(CompanionToolsPermit permit, CompanionToolsData next,
+      {Future<void> Function()? beforeWrite,
+      Future<CompanionToolsData> Function()? afterWrite}) {
     if (!_valid(permit) || permit.used || _busy) {
       return Future.error(StateError('This change expired.'));
     }
@@ -143,9 +150,18 @@ class CompanionToolsService extends ChangeNotifier with WidgetsBindingObserver {
     _busy = true;
     return _track(() async {
       try {
+        if (beforeWrite != null) await beforeWrite();
+        if (!_valid(permit)) throw StateError('This tools session ended.');
         await _store.write(next, current: () => _valid(permit));
         if (!_valid(permit)) throw StateError('This tools session ended.');
         _data = next;
+        if (afterWrite != null) {
+          final confirmed = await afterWrite();
+          if (!_valid(permit)) throw StateError('This tools session ended.');
+          await _store.write(confirmed, current: () => _valid(permit));
+          _data = confirmed;
+        }
+        if (!_valid(permit)) throw StateError('This tools session ended.');
         _revision++;
       } catch (_) {
         _loaded = false;
@@ -159,51 +175,113 @@ class CompanionToolsService extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
-  Future<void> saveRoutine(CompanionToolsPermit p, CompanionRoutine routine) =>
+  Future<void> saveRoutine(CompanionToolsPermit p, CompanionRoutine v) => _save(
+      p,
+      data.copyWith(
+          routines: [...data.routines.where((x) => x.id != v.id), v]));
+  Future<void> saveBookmark(CompanionToolsPermit p, CompanionBookmark v) =>
       _save(
           p,
-          CompanionToolsData(routines: [
-            ...data.routines.where((r) => r.id != routine.id),
-            routine
-          ], bookmarks: data.bookmarks, decisions: data.decisions));
-  Future<void> saveBookmark(
-          CompanionToolsPermit p, CompanionBookmark bookmark) =>
+          data.copyWith(
+              bookmarks: [...data.bookmarks.where((x) => x.id != v.id), v]));
+  Future<void> saveDecision(CompanionToolsPermit p, CompanionDecision v) =>
       _save(
           p,
-          CompanionToolsData(
-              routines: data.routines,
-              bookmarks: [
-                ...data.bookmarks.where((b) => b.id != bookmark.id),
-                bookmark
-              ],
-              decisions: data.decisions));
-  Future<void> saveDecision(
-          CompanionToolsPermit p, CompanionDecision decision) =>
+          data.copyWith(
+              decisions: [...data.decisions.where((x) => x.id != v.id), v]));
+  Future<void> saveChapter(CompanionToolsPermit p, CompanionChapter v) => _save(
+      p,
+      data.copyWith(
+          chapters: [...data.chapters.where((x) => x.id != v.id), v]));
+  Future<void> saveFollowup(CompanionToolsPermit p, CompanionFollowup v) {
+    if (data.followups.any((x) =>
+        x.id != v.id &&
+        CompanionFollowupNotifications.notificationId(x.id) ==
+            CompanionFollowupNotifications.notificationId(v.id))) {
+      throw StateError('Choose a different follow-up identity.');
+    }
+    final requested = v.change(deliveryConfirmed: false);
+    final next = data.copyWith(
+        followups: [...data.followups.where((x) => x.id != v.id), requested]);
+    return _save(p, next, afterWrite: () async {
+      await _delivery.sync(requested, current: () => _valid(p));
+      return next.copyWith(followups: [
+        ...next.followups.where((x) => x.id != v.id),
+        requested.change(deliveryConfirmed: requested.notify && !requested.done)
+      ]);
+    });
+  }
+
+  Future<void> saveApproach(
+          CompanionToolsPermit p, CompanionHelpfulApproach v) =>
       _save(
           p,
-          CompanionToolsData(
-              routines: data.routines,
-              bookmarks: data.bookmarks,
-              decisions: [
-                ...data.decisions.where((d) => d.id != decision.id),
-                decision
-              ]));
+          data.copyWith(
+              approaches: [...data.approaches.where((x) => x.id != v.id), v]));
   Future<void> remove(CompanionToolsPermit p, String kind, String id) {
-    if (!{'routine', 'bookmark', 'decision'}.contains(kind)) {
+    if (!{'routine', 'bookmark', 'decision', 'chapter', 'followup', 'approach'}
+        .contains(kind)) {
       throw ArgumentError('Unknown tool.');
     }
     return _save(
         p,
-        CompanionToolsData(
+        data.copyWith(
             routines: data.routines
-                .where((r) => kind != 'routine' || r.id != id)
+                .where((x) => kind != 'routine' || x.id != id)
                 .toList(),
             bookmarks: data.bookmarks
-                .where((r) => kind != 'bookmark' || r.id != id)
+                .where((x) => kind != 'bookmark' || x.id != id)
                 .toList(),
             decisions: data.decisions
-                .where((r) => kind != 'decision' || r.id != id)
-                .toList()));
+                .where((x) => kind != 'decision' || x.id != id)
+                .toList(),
+            chapters: data.chapters
+                .where((x) => kind != 'chapter' || x.id != id)
+                .toList(),
+            followups: data.followups
+                .where((x) => kind != 'followup' || x.id != id)
+                .toList(),
+            approaches: data.approaches
+                .where((x) => kind != 'approach' || x.id != id)
+                .toList()),
+        beforeWrite: kind == 'followup' ? () => _delivery.cancel(id) : null);
+  }
+
+  CompanionCareContext selectCareContext(
+      {String? chapterId,
+      String? approachId,
+      required bool directUserGesture}) {
+    if (!directUserGesture || !loaded || _busy) {
+      throw StateError('Review saved tools first.');
+    }
+    final epoch = _epoch, revision = _revision;
+    final issued = _now();
+    final expires = issued.add(const Duration(minutes: 2));
+    final selected = <String>[];
+    if (chapterId != null) {
+      final chapter = data.chapters.singleWhere((v) => v.id == chapterId);
+      if (!chapter.usable(_now())) {
+        throw StateError('Review this chapter date first.');
+      }
+      selected
+          .add('Current circumstance: ${chapter.title}: ${chapter.context}');
+    }
+    if (approachId != null) {
+      final approach = data.approaches.singleWhere((v) => v.id == approachId);
+      selected.add(
+          'User feedback: ${approach.situation}: ${approach.approach}; ${approach.result.name}. This is their report, not evidence of cause.');
+    }
+    if (selected.isEmpty) throw StateError('Select a chapter or feedback.');
+    return CompanionCareContext(
+        text: selected.join('\n'),
+        listen: addListener,
+        unlisten: removeListener,
+        isCurrent: () =>
+            loaded &&
+            _epoch == epoch &&
+            _revision == revision &&
+            !_now().isBefore(issued) &&
+            _now().isBefore(expires));
   }
 
   CompanionRoutine? matchRoutine(String request) {

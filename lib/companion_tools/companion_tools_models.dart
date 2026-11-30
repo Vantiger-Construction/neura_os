@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'companion_care_models.dart';
 
 import '../services/neura_selected_context.dart';
 
@@ -41,7 +42,9 @@ class CompanionRoutine {
       .trim()
       .replaceFirst(RegExp(r'[.!?]+$'), '');
   bool matches(String request) {
-    final addressed = RegExp(r'^(?:hey )?neura[, ]+(.+)$', caseSensitive: false)
+    final addressed = RegExp(
+            r'^(?:(?:hey|oye|ehi|hallo|salut) )?neura[, ]+(.+)$',
+            caseSensitive: false)
         .firstMatch(_normal(request));
     return addressed != null && _normal(addressed.group(1)!) == _normal(phrase);
   }
@@ -50,11 +53,18 @@ class CompanionRoutine {
   /// routine or an executable action.
   static CompanionRoutine? teachingRequest(String request) {
     if (request.length > 4096) return null;
-    final match = RegExp(
+    RegExpMatch? match;
+    for (final pattern in [
       r'^(?:hey )?neura[, ]+when I say (.{1,102}?),?\s+guide me through[: ]+(.+)$',
-      caseSensitive: false,
-      dotAll: true,
-    ).firstMatch(request.trim());
+      r'^(?:oye )?neura[, ]+cuando diga (.{1,102}?),?\s+guíame por[: ]+(.+)$',
+      r'^(?:ehi )?neura[, ]+quando dico (.{1,102}?),?\s+guidami attraverso[: ]+(.+)$',
+      r'^(?:hallo )?neura[, ]+wenn ich sage (.{1,102}?),?\s+führe mich durch[: ]+(.+)$',
+      r'^(?:salut )?neura[, ]+quand je dis (.{1,102}?),?\s+guide-moi pour[: ]+(.+)$',
+    ]) {
+      match = RegExp(pattern, caseSensitive: false, dotAll: true)
+          .firstMatch(request.trim());
+      if (match != null) break;
+    }
     if (match == null) return null;
     var phrase = match.group(1)!.trim();
     if ((phrase.startsWith('"') && phrase.endsWith('"')) ||
@@ -63,7 +73,8 @@ class CompanionRoutine {
     }
     final steps = match
         .group(2)!
-        .split(RegExp(r';|\n|\s+then\s+', caseSensitive: false))
+        .split(RegExp(r';|\n|\s+(?:then|luego|poi|dann|puis)\s+',
+            caseSensitive: false))
         .where((step) => step.trim().isNotEmpty)
         .toList();
     try {
@@ -210,10 +221,25 @@ class CompanionToolsData {
   CompanionToolsData(
       {List<CompanionRoutine> routines = const [],
       List<CompanionBookmark> bookmarks = const [],
-      List<CompanionDecision> decisions = const []})
+      List<CompanionDecision> decisions = const [],
+      List<CompanionChapter> chapters = const [],
+      List<CompanionFollowup> followups = const [],
+      List<CompanionHelpfulApproach> approaches = const []})
       : routines = List.unmodifiable(routines),
         bookmarks = List.unmodifiable(bookmarks),
-        decisions = List.unmodifiable(decisions) {
+        decisions = List.unmodifiable(decisions),
+        chapters = List.unmodifiable(chapters),
+        followups = List.unmodifiable(followups),
+        approaches = List.unmodifiable(approaches) {
+    for (final ids in [
+      chapters.map((x) => x.id),
+      followups.map((x) => x.id),
+      approaches.map((x) => x.id)
+    ]) {
+      if (ids.length > 20 || ids.toSet().length != ids.length) {
+        throw const FormatException('Keep up to 20 unique items of each kind.');
+      }
+    }
     if (routines.length > 20 ||
         bookmarks.length > 20 ||
         decisions.length > 20 ||
@@ -231,19 +257,56 @@ class CompanionToolsData {
   final List<CompanionRoutine> routines;
   final List<CompanionBookmark> bookmarks;
   final List<CompanionDecision> decisions;
+  final List<CompanionChapter> chapters;
+  final List<CompanionFollowup> followups;
+  final List<CompanionHelpfulApproach> approaches;
+  CompanionToolsData copyWith(
+          {List<CompanionRoutine>? routines,
+          List<CompanionBookmark>? bookmarks,
+          List<CompanionDecision>? decisions,
+          List<CompanionChapter>? chapters,
+          List<CompanionFollowup>? followups,
+          List<CompanionHelpfulApproach>? approaches}) =>
+      CompanionToolsData(
+          routines: routines ?? this.routines,
+          bookmarks: bookmarks ?? this.bookmarks,
+          decisions: decisions ?? this.decisions,
+          chapters: chapters ?? this.chapters,
+          followups: followups ?? this.followups,
+          approaches: approaches ?? this.approaches);
   bool get isEmpty =>
-      routines.isEmpty && bookmarks.isEmpty && decisions.isEmpty;
+      routines.isEmpty &&
+      bookmarks.isEmpty &&
+      decisions.isEmpty &&
+      chapters.isEmpty &&
+      followups.isEmpty &&
+      approaches.isEmpty;
   Map<String, dynamic> toJson() => {
-        'version': 1,
+        'version': 2,
+        'chapters': chapters.map((v) => v.toJson()).toList(),
+        'followups': followups.map((v) => v.toJson()).toList(),
+        'approaches': approaches.map((v) => v.toJson()).toList(),
         'routines': routines.map((r) => r.toJson()).toList(),
         'bookmarks': bookmarks.map((b) => b.toJson()).toList(),
         'decisions': decisions.map((d) => d.toJson()).toList()
       };
   factory CompanionToolsData.fromJson(Map<String, dynamic> json) {
-    if (json['version'] != 1) {
+    if (json['version'] != 1 && json['version'] != 2) {
       throw const FormatException('Unsupported tools format.');
     }
     return CompanionToolsData(
+        chapters: (json['chapters'] as List? ?? [])
+            .map((v) =>
+                CompanionChapter.fromJson(Map<String, dynamic>.from(v as Map)))
+            .toList(),
+        followups: (json['followups'] as List? ?? [])
+            .map((v) =>
+                CompanionFollowup.fromJson(Map<String, dynamic>.from(v as Map)))
+            .toList(),
+        approaches: (json['approaches'] as List? ?? [])
+            .map((v) => CompanionHelpfulApproach.fromJson(
+                Map<String, dynamic>.from(v as Map)))
+            .toList(),
         routines: (json['routines'] as List)
             .map((r) =>
                 CompanionRoutine.fromJson(Map<String, dynamic>.from(r as Map)))
@@ -286,14 +349,14 @@ class CompanionDocument {
       ];
   List<CompanionDocumentLine> get datesAndAmounts => lines
       .where((l) => RegExp(
-              r'(\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[/.]\d{1,2}(?:[/.]\d{2,4})?\b|[$€£]\s*\d|\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\b)',
+              r'(\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[/.]\d{1,2}(?:[/.]\d{2,4})?\b|[$€£]\s*\d|\b(?:January|February|March|April|May|June|July|August|September|October|November|December|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre|gennaio|febbraio|aprile|maggio|giugno|luglio|settembre|ottobre|novembre|dicembre|Januar|Februar|März|Mai|Juni|Juli|Oktober|Dezember|janvier|février|mars|avril|juin|juillet|août|septembre|octobre|novembre|décembre)\b)',
               caseSensitive: false)
           .hasMatch(l.text))
       .take(30)
       .toList();
   List<CompanionDocumentLine> get suggestedChecks => lines
       .where((l) => RegExp(
-              r'\b(?:due|deadline|return|complete|sign|bring|submit|pay|contact|required|please)\b',
+              r'\b(?:due|deadline|return|complete|sign|bring|submit|pay|contact|required|please|plazo|devolver|completar|firmar|traer|entregar|pagar|contactar|obligatorio|scadenza|restituire|completare|firmare|portare|inviare|pagare|contattare|richiesto|Frist|zurücksenden|ausfüllen|unterschreiben|mitbringen|einreichen|zahlen|kontaktieren|erforderlich|échéance|retourner|compléter|signer|apporter|soumettre|payer|contacter|obligatoire)\b',
               caseSensitive: false)
           .hasMatch(l.text))
       .take(20)
