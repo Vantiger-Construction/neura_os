@@ -157,7 +157,34 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     ),
   ];
 
-  bool _speechEnabled = true;
+  bool _regularSpeechEnabled = true;
+  bool _lowDemandSpeechEnabled = false;
+
+  bool get _speechEnabled =>
+      _lowDemand ? _lowDemandSpeechEnabled : _regularSpeechEnabled;
+
+  void _setSpeechEnabled(bool enabled) {
+    if (_lowDemand) {
+      _lowDemandSpeechEnabled = enabled;
+    } else {
+      _regularSpeechEnabled = enabled;
+    }
+  }
+
+  void _setLowDemand(bool enabled) {
+    if (_lowDemand == enabled) return;
+    // Keep optional speech in this mode separate from the regular chat choice.
+    final stopOptionalSpeech =
+        !enabled && _lowDemandSpeechEnabled && !_regularSpeechEnabled;
+    _lowDemandSpeechEnabled = false;
+    _lowDemand = enabled;
+    if (stopOptionalSpeech) {
+      // Do not let a reply interrupted by this transition reopen the mic.
+      if (!_listening) _continuousMode = false;
+      _stopReplySpeech();
+    }
+  }
+
   CompanionSupportStyle? _careStyle;
   bool _understandFirst = false, _lowDemand = false;
   CompanionCareContext? _careContext;
@@ -166,12 +193,11 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _careContext?.revoke();
     _careStyle = selection.style;
     _understandFirst = selection.understandFirst;
-    _lowDemand = selection.lowDemand;
+    _setLowDemand(selection.lowDemand);
     _careContext = selection.context;
     if (selection.localOnly) _localOllama = true;
     if (selection.draft.isNotEmpty) _controller.text = selection.draft;
     if (_lowDemand) {
-      _speechEnabled = false;
       _continuousMode = false;
     }
   }
@@ -181,7 +207,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _careContext = null;
     _careStyle = null;
     _understandFirst = false;
-    _lowDemand = false;
+    _setLowDemand(false);
   }
 
   Future<void> _openCare() async {
@@ -1447,7 +1473,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         _showVoiceNotice('Reply stopped. Tap the mic when you want to talk.');
         return;
       case NeuraVoiceCommand.muteReplies:
-        setState(() => _speechEnabled = false);
+        setState(() => _setSpeechEnabled(false));
         _showVoiceNotice('Replies are muted in this chat.');
         return;
       case NeuraVoiceCommand.unmuteReplies:
@@ -1455,7 +1481,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
           _showVoiceNotice('Enable reply speech in Voice settings first.');
           return;
         }
-        setState(() => _speechEnabled = true);
+        setState(() => _setSpeechEnabled(true));
         _showVoiceNotice('Replies are unmuted in this chat.');
         return;
       case NeuraVoiceCommand.chooseCompanion:
@@ -3310,11 +3336,13 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
       return;
     }
 
-    setState(() => _speechEnabled = !_speechEnabled);
-    if (!_speechEnabled) {
-      _replySpeech?.cancel();
-      unawaited(_tts.stop().catchError((_) {}));
-    }
+    setState(() => _setSpeechEnabled(!_speechEnabled));
+    if (!_speechEnabled) _stopReplySpeech();
+  }
+
+  void _stopReplySpeech() {
+    _replySpeech?.cancel();
+    unawaited(_tts.stop().catchError((_) {}));
   }
 
   void _showAiDiagnostics() {
@@ -3779,7 +3807,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
                 label: Text(ct(_careStyle?.name ?? 'How can I support you?'))),
             if (_lowDemand)
               TextButton(
-                  onPressed: () => setState(() => _lowDemand = false),
+                  onPressed: () => setState(() => _setLowDemand(false)),
                   child: Text(ct('Leave low-demand mode'))),
             if (_understandFirst && !_busy && _lines.length > 1)
               TextButton(

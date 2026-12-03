@@ -518,6 +518,61 @@ void main() {
     expect(asrListening, isFalse);
   });
 
+  for (final initiallyMuted in [false, true]) {
+    conversationTest(
+        'leaving low-demand restores regular reply speech (muted: $initiallyMuted)',
+        (tester) async {
+      await chat(tester);
+      if (initiallyMuted) {
+        await tester.tap(find.byTooltip('Mute Neura'));
+        await drain(tester);
+      }
+      await tester.tap(find.text('How can I support you?'));
+      await tester.pumpAndSettle();
+      final lowDemand = find.text('Low-demand companion mode');
+      await tester.ensureVisible(lowDemand);
+      await tester.tap(lowDemand);
+      await tester.pump();
+      final apply = find.text('Use these conversation controls');
+      await tester.ensureVisible(apply);
+      await tester.tap(apply);
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Unmute Neura'), findsOneWidget);
+      expect(asrListening, isFalse);
+      if (initiallyMuted) {
+        // Optional unmute is temporary and must not change regular chat.
+        await tester.tap(find.byTooltip('Unmute Neura'));
+        await tester.pump();
+        expect(find.byTooltip('Mute Neura'), findsOneWidget);
+        await tester.tap(find.byTooltip('Talk freely (hands-free)'));
+        await drain(tester);
+        await native(tester, 'onFinal', 'Synthetic private question');
+        await drain(tester);
+        await tester.pump(NeuraTurnPatience.settled);
+        await drain(tester);
+        expect(payloads, hasLength(1));
+        await answer(tester);
+        expect(avatar.signals.isTalking, isTrue);
+      }
+      expect(nativeCalls.where((call) => call == 'asr:start'),
+          hasLength(initiallyMuted ? 1 : 0));
+      nativeCalls.clear();
+      await tester.tap(find.text('Leave low-demand mode'));
+      await drain(tester);
+      if (initiallyMuted) {
+        expect(nativeCalls, contains('sapi:stop'));
+        expect(avatar.signals.isTalking, isFalse);
+      }
+      expect(
+        find.byTooltip(initiallyMuted ? 'Unmute Neura' : 'Mute Neura'),
+        findsOneWidget,
+      );
+      expect(asrListening, isFalse);
+      expect(nativeCalls, isNot(contains('asr:start')));
+    });
+  }
+
   conversationTest(
       'reviewed bookmark draft does not request a model or start voice',
       (tester) async {
