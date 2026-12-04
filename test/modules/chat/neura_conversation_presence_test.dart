@@ -62,6 +62,7 @@ void main() {
   final nativeCalls = <String>[];
   Completer<void>? asrStop;
   Completer<void>? speechStop;
+  var rejectNextStop = false;
   Completer<Object?>? oldSpeechPoll;
   String? modelReply;
   bool failModel = false;
@@ -153,6 +154,7 @@ void main() {
     asrListening = false;
     asrPacket = null;
     asrStop = speechStop = null;
+    rejectNextStop = false;
     oldSpeechPoll = null;
     speechState = 'speaking';
     viseme = 21;
@@ -198,7 +200,13 @@ void main() {
       if (call.method == 'speak') {
         speechId = (call.arguments as Map)['id'] as int;
       }
-      if (call.method == 'stop' && speechStop != null) await speechStop!.future;
+      if (call.method == 'stop') {
+        if (speechStop != null) await speechStop!.future;
+        if (rejectNextStop) {
+          rejectNextStop = false;
+          throw PlatformException(code: 'synthetic-stop');
+        }
+      }
       if (call.method == 'poll') {
         final gate = oldSpeechPoll;
         if (gate != null) return gate.future;
@@ -510,9 +518,79 @@ void main() {
     expect(asrListening, isFalse);
   });
 
-  for (final initiallyMuted in [false, true]) {
+  conversationTest('duplicate spoken mute waits for one stop and stays muted',
+      (tester) async {
+    await chat(tester);
+    await tester.tap(find.byTooltip('Talk freely (hands-free)'));
+    await drain(tester);
+    nativeCalls.clear();
+    speechStop = Completer<void>();
+    await native(tester, 'onFinal', 'Neura, mute replies');
+    await drain(tester);
+    await native(tester, 'onFinal', 'Neura, mute replies');
+    await drain(tester);
+    expect(find.text('Stopping reply speech…'), findsOneWidget);
+    expect(nativeCalls.where((c) => c == 'sapi:stop'), hasLength(1));
+    speechStop!.complete();
+    await drain(tester);
+    expect(find.byTooltip('Unmute Neura'), findsOneWidget);
+    expect(find.textContaining('Speech may still be playing.'), findsNothing);
+    expect(nativeCalls, isNot(contains('asr:start')));
+    expect(payloads, isEmpty);
+  });
+
+  for (final safeMode in [false, true]) {
     conversationTest(
-        'leaving low-demand restores regular reply speech (muted: $initiallyMuted)',
+        'uncertain stop keeps text and blocks chat voice (Safe Mode: $safeMode)',
+        (tester) async {
+      await chat(tester);
+      await ask(tester);
+      await answer(tester);
+      nativeCalls.clear();
+      speechStop = Completer<void>();
+      if (safeMode) {
+        SafeBoot.instance.safeMode.value = true;
+        await drain(tester);
+        // Exit before the held native call answers.
+        SafeBoot.instance.safeMode.value = false;
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 11));
+      } else {
+        rejectNextStop = true;
+        await tester.tap(find.byTooltip('Mute Neura'));
+        await tester.pump();
+        speechStop!.complete();
+      }
+      await drain(tester);
+      expect(
+          find.textContaining('Speech may still be playing.'), findsOneWidget);
+      expect(find.text('Synthetic local answer.'), findsOneWidget);
+      expect(avatar.signals.isTalking, isFalse);
+      expect(asrListening, isFalse);
+      if (!speechStop!.isCompleted) speechStop!.complete();
+      await drain(tester);
+      expect(tts.stopUnconfirmed.value, isTrue);
+      expect(nativeCalls, isNot(contains('asr:start')));
+      expect(nativeCalls, isNot(contains('sapi:speak')));
+
+      await tester.enterText(
+          find.byType(TextField), 'A second fictional question');
+      modelReply = 'A second fictional answer.';
+      await tester.tap(find.byTooltip('Send'));
+      await drain(tester);
+      expect(find.text('A second fictional answer.'), findsOneWidget);
+      expect(nativeCalls, isNot(contains('sapi:speak')));
+      expect(nativeCalls, isNot(contains('asr:start')));
+    });
+  }
+
+  for (final (initiallyMuted, stopFails) in [
+    (false, false),
+    (true, false),
+    (true, true)
+  ]) {
+    conversationTest(
+        'leaving low-demand restores regular reply speech (muted: $initiallyMuted, stop fails: $stopFails)',
         (tester) async {
       await chat(tester);
       if (initiallyMuted) {
@@ -550,16 +628,22 @@ void main() {
       expect(nativeCalls.where((call) => call == 'asr:start'),
           hasLength(initiallyMuted ? 1 : 0));
       nativeCalls.clear();
+      rejectNextStop = stopFails;
       await tester.tap(find.text('Leave low-demand mode'));
       await drain(tester);
       if (initiallyMuted) {
         expect(nativeCalls, contains('sapi:stop'));
         expect(avatar.signals.isTalking, isFalse);
       }
-      expect(
-        find.byTooltip(initiallyMuted ? 'Unmute Neura' : 'Mute Neura'),
-        findsOneWidget,
-      );
+      if (stopFails) {
+        expect(find.textContaining('Speech may still be playing.'),
+            findsOneWidget);
+        expect(find.text('Synthetic local answer.'), findsOneWidget);
+        expect(tts.stopUnconfirmed.value, isTrue);
+      } else {
+        expect(find.byTooltip(initiallyMuted ? 'Unmute Neura' : 'Mute Neura'),
+            findsOneWidget);
+      }
       expect(asrListening, isFalse);
       expect(nativeCalls, isNot(contains('asr:start')));
     });

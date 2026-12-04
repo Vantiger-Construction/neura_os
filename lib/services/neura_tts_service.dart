@@ -135,6 +135,17 @@ class NeuraTtsService with WidgetsBindingObserver {
   _TtsPlayback? _playing;
   bool _acceptCallbacks = false;
   bool _nativeUncertain = false;
+  final _stopUnconfirmed = ValueNotifier<bool>(false);
+  ValueListenable<bool> get stopUnconfirmed => _stopUnconfirmed;
+  bool get stopInFlight => _stopBarrier != null;
+
+  // Sticky for this engine. A late callback or a second stop cannot prove
+  // what happened to the original utterance.
+  void _markStopUnconfirmed() {
+    _nativeUncertain = true;
+    _stopUnconfirmed.value = true;
+  }
+
   bool _disposed = false;
   bool _foreground = true;
   bool _observingLifecycle = false;
@@ -715,10 +726,17 @@ class NeuraTtsService with WidgetsBindingObserver {
     NeuraFlutterTtsVisemeBridge.reset(_tts);
     Object? failure = error;
     try {
-      final result = await _tts?.stop();
-      if (result == 0) throw StateError('Local speech stop was rejected.');
+      final engine = _tts;
+      if (engine != null) {
+        final result = await engine.stop().timeout(_nativeCommandTimeout);
+        final needsAck = engine is NeuraWindowsTts ||
+            (!kIsWeb && defaultTargetPlatform == TargetPlatform.android);
+        if (needsAck ? (result is! int || result != 1) : result == 0) {
+          throw StateError('Local speech stop was not acknowledged.');
+        }
+      }
     } catch (stopError) {
-      _nativeUncertain = true;
+      _markStopUnconfirmed();
       failure = stopError;
       rethrow;
     } finally {
@@ -955,12 +973,7 @@ class NeuraTtsService with WidgetsBindingObserver {
     final existing = _stopBarrier;
     if (existing != null) return existing;
     late final Future<void> barrier;
-    barrier = _stopPlayback().timeout(_nativeCommandTimeout, onTimeout: () {
-      _nativeUncertain = true;
-      final error = TimeoutException('Local speech stop timed out.');
-      _finish(_playing, error: error);
-      throw error;
-    }).whenComplete(() {
+    barrier = _stopPlayback().whenComplete(() {
       if (identical(_stopBarrier, barrier)) _stopBarrier = null;
     });
     _stopBarrier = barrier;
