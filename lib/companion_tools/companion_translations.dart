@@ -1,5 +1,31 @@
 /// English keys with Spanish, Italian, German and French copy.
 const companionTranslations = <String, List<String>>{
+  "Stopping reply speech…": [
+    "Deteniendo la voz…",
+    "Interruzione della voce…",
+    "Sprachausgabe wird gestoppt…",
+    "Arrêt de la voix…"
+  ],
+  "Speech may still be playing. Lower your media volume if needed. You can keep typing. Fully close and reopen Neura to use voice again.":
+      [
+    "Es posible que aún se oiga la voz. Baja el volumen multimedia si lo necesitas. Puedes seguir escribiendo. Cierra Neura por completo y vuelve a abrirla para usar la voz.",
+    "La voce potrebbe essere ancora attiva. Se serve, abbassa il volume multimediale. Puoi continuare a scrivere. Per usare di nuovo la voce, chiudi completamente Neura e riaprila.",
+    "Die Sprachausgabe läuft möglicherweise noch. Senke bei Bedarf die Medienlautstärke. Du kannst weiterschreiben. Beende Neura vollständig und öffne die App erneut, um die Stimme wieder zu nutzen.",
+    "La voix est peut-être encore audible. Baisse le volume multimédia si nécessaire. Tu peux continuer à écrire. Pour réutiliser la voix, ferme complètement Neura et rouvre l’application."
+  ],
+  "Voice unavailable until Neura restarts": [
+    "Voz no disponible hasta que reinicies Neura",
+    "Voce non disponibile fino al riavvio di Neura",
+    "Sprachfunktionen erst nach einem Neustart von Neura verfügbar",
+    "Voix indisponible jusqu’au redémarrage de Neura"
+  ],
+  "To keep the chat mic off when you reopen Neura, first turn off “Voice on startup” in Voice settings.":
+      [
+    "Para que el micrófono del chat siga apagado cuando vuelvas a abrir Neura, desactiva primero «Voice on startup» en los ajustes de voz.",
+    "Per mantenere spento il microfono della chat quando riapri Neura, disattiva prima «Voice on startup» nelle impostazioni della voce.",
+    "Damit das Chat-Mikrofon beim nächsten Öffnen von Neura aus bleibt, deaktiviere zuerst „Voice on startup“ in den Spracheinstellungen.",
+    "Pour que le micro du chat reste éteint à la réouverture de Neura, désactive d’abord « Voice on startup » dans les réglages de voix."
+  ],
   "Everyday Companion": [
     "Compañera cotidiana",
     "Compagna quotidiana",
