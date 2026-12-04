@@ -535,7 +535,9 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   Future<void> _greetAndListen() async {
     if (!mounted ||
         _micBlocked ||
-        !NeuraStartupVoicePrefs.instance.enabled.value) return;
+        !NeuraStartupVoicePrefs.instance.enabled.value) {
+      return;
+    }
     _continuousMode = true;
     final session = ++_voiceSession;
     if (!_voiceSessionActive(session)) {

@@ -539,9 +539,13 @@ void main() {
     expect(payloads, isEmpty);
   });
 
-  for (final safeMode in [false, true]) {
+  for (final (safeMode, timeout) in [
+    (false, false),
+    (false, true),
+    (true, true)
+  ]) {
     conversationTest(
-        'uncertain stop keeps text and blocks chat voice (Safe Mode: $safeMode)',
+        'uncertain stop keeps text and blocks chat voice (Safe Mode: $safeMode, timeout: $timeout)',
         (tester) async {
       await chat(tester);
       await ask(tester);
@@ -554,11 +558,14 @@ void main() {
         // Exit before the held native call answers.
         SafeBoot.instance.safeMode.value = false;
         await tester.pump();
-        await tester.pump(const Duration(seconds: 11));
       } else {
-        rejectNextStop = true;
+        rejectNextStop = !timeout;
         await tester.tap(find.byTooltip('Mute Neura'));
         await tester.pump();
+      }
+      if (timeout) {
+        await tester.pump(const Duration(seconds: 11));
+      } else {
         speechStop!.complete();
       }
       await drain(tester);
@@ -575,10 +582,22 @@ void main() {
 
       await tester.enterText(
           find.byType(TextField), 'A second fictional question');
+      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          'A second fictional question');
       modelReply = 'A second fictional answer.';
       await tester.tap(find.byTooltip('Send'));
       await drain(tester);
-      expect(find.text('A second fictional answer.'), findsOneWidget);
+      if (safeMode) {
+        // Safe Mode revokes this process's Ollama session until restart.
+        expect(nativeCalls, contains('engine:blockOllama'));
+        expect(payloads, hasLength(1));
+        expect(find.text('A second fictional answer.'), findsNothing);
+      } else {
+        expect(payloads, hasLength(2));
+        expect(find.text('A second fictional answer.'), findsOneWidget);
+      }
+      expect(
+          find.textContaining('Speech may still be playing.'), findsOneWidget);
       expect(nativeCalls, isNot(contains('sapi:speak')));
       expect(nativeCalls, isNot(contains('asr:start')));
     });
