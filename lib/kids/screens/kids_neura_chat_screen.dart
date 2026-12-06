@@ -28,7 +28,10 @@ import '../../widgets/neura_cloud_request_preview.dart';
 /// silently feed the same long-term memory/profile summary built from the
 /// adult's own chats.
 class KidsNeuraChatScreen extends StatefulWidget {
-  const KidsNeuraChatScreen({super.key});
+  const KidsNeuraChatScreen({super.key, this.aiService});
+
+  /// Defaults to [NeuraAiService.instance]; tests pass their own.
+  final NeuraAiService? aiService;
 
   @override
   State<KidsNeuraChatScreen> createState() => _KidsNeuraChatScreenState();
@@ -43,6 +46,11 @@ class _KidsNeuraChatScreenState extends State<KidsNeuraChatScreen> {
 
   bool _busy = false;
   NeuraAudience? _previousAudience;
+
+  NeuraAiService get _ai => widget.aiService ?? NeuraAiService.instance;
+
+  StreamSubscription<String>? _reply;
+  Completer<void>? _replyDone;
 
   @override
   void initState() {
@@ -63,6 +71,10 @@ class _KidsNeuraChatScreenState extends State<KidsNeuraChatScreen> {
       unawaited(NeuraAudienceService.instance.setAudience(previous));
     }
     unawaited(NeuraTtsService.instance.stop());
+    // Leaving mid-reply stops the reply now, not at its next chunk.
+    unawaited(_reply?.cancel());
+    final done = _replyDone;
+    if (done != null && !done.isCompleted) done.complete();
     _controller.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -83,8 +95,9 @@ class _KidsNeuraChatScreenState extends State<KidsNeuraChatScreen> {
     final text = _controller.text.trim();
     if (text.isEmpty || _busy) return;
 
+    final question = _ChatLine.user(text);
     setState(() {
-      _lines.add(_ChatLine.user(text));
+      _lines.add(question);
       _controller.clear();
       _busy = true;
     });
@@ -92,13 +105,14 @@ class _KidsNeuraChatScreenState extends State<KidsNeuraChatScreen> {
 
     final history = _lines
         .skip(1)
-        .where((l) => l.text.isNotEmpty)
+        .where((l) => !l.failed && l.text.isNotEmpty)
         .map((l) => NeuraChatTurn(isUser: l.isUser, text: l.text))
         .toList();
 
-    if (!NeuraAiService.instance.isConfigured) {
+    if (!_ai.isConfigured) {
       setState(() {
-        _lines.add(_ChatLine.bot(
+        question.failed = true;
+        _lines.add(_ChatLine.notice(
             "I can't chat for real right now -- ask a grown-up to check the app setup."));
         _busy = false;
       });
@@ -110,25 +124,45 @@ class _KidsNeuraChatScreenState extends State<KidsNeuraChatScreen> {
     setState(() => _lines.add(botLine));
     _scrollToEnd();
 
-    try {
-      await for (final delta in NeuraAiService.instance.streamReply(
-        history,
-        agentId: AgentPersonaCatalog.generalId,
-        requestCloudApproval: (preview) =>
-            showNeuraCloudRequestPreview(context, preview),
-      )) {
+    // Held so dispose can cancel it; dispose also completes [done].
+    final done = _replyDone = Completer<void>();
+    _reply = _ai
+        .streamReply(
+      history,
+      agentId: AgentPersonaCatalog.generalId,
+      requestCloudApproval: (preview) =>
+          showNeuraCloudRequestPreview(context, preview),
+    )
+        .listen(
+      (delta) {
+        if (!mounted) return;
         setState(() => botLine.text += delta);
         _scrollToEnd();
-      }
+      },
+      onError: (Object error, StackTrace stack) {
+        if (!done.isCompleted) done.completeError(error, stack);
+      },
+      onDone: () {
+        if (!done.isCompleted) done.complete();
+      },
+      cancelOnError: true,
+    );
+    try {
+      await done.future;
+      if (!mounted) return;
       await NeuraTtsService.instance.speak(botLine.text);
     } catch (_) {
+      if (!mounted) return;
       setState(() {
+        question.failed = true;
         _lines.remove(botLine);
-        _lines.add(_ChatLine.bot(
+        _lines.add(_ChatLine.notice(
             "Hmm, I couldn't think of a reply just then. Try again?"));
       });
       _scrollToEnd();
     } finally {
+      _reply = null;
+      _replyDone = null;
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -208,7 +242,12 @@ class _KidsNeuraChatScreenState extends State<KidsNeuraChatScreen> {
 class _ChatLine {
   final bool isUser;
   String text;
-  _ChatLine(this.isUser, this.text);
+
+  /// Shown but never sent to the model: an app-written notice in Neura's
+  /// place, or a question whose reply never arrived (the child asks again).
+  bool failed;
+  _ChatLine(this.isUser, this.text, {this.failed = false});
   factory _ChatLine.user(String t) => _ChatLine(true, t);
   factory _ChatLine.bot(String t) => _ChatLine(false, t);
+  factory _ChatLine.notice(String t) => _ChatLine(false, t, failed: true);
 }
