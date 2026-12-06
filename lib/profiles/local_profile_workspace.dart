@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../avatar/avatar_globals.dart';
 import '../avatar/avatar_registry.dart';
 import '../avatar/avatar_view.dart';
+import '../modules/chat/neura_reply_text.dart';
 import '../persona/models/neura_audience.dart';
 import '../persona/models/neura_persona_preset.dart';
 import '../persona/screens/persona_tuning_screen.dart';
@@ -358,15 +359,18 @@ class _ProfileChatState extends State<_ProfileChat> {
                   'Turning this off still requires approval for every configured cloud request.'),
               onChanged:
                   _busy ? null : (value) => setState(() => _local = value)),
+          // Selectable so a reply can be copied, like the main chat.
           Expanded(
-              child: ListView(padding: const EdgeInsets.all(16), children: [
+              child: SelectionArea(
+                  child: ListView(padding: const EdgeInsets.all(16), children: [
             for (final turn in _history)
               Padding(
                   padding: const EdgeInsets.only(bottom: 12),
-                  child:
-                      Text('${turn.isUser ? 'You' : 'Neura'}: ${turn.text}')),
+                  child: turn.isUser
+                      ? Text('You: ${turn.text}')
+                      : NeuraReplyText.widget(turn.text, prefix: 'Neura: ')),
             if (_status != null) Text(_status!),
-          ])),
+          ]))),
           Padding(
               padding: const EdgeInsets.all(12),
               child: Row(children: [
