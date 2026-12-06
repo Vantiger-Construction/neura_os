@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -375,6 +376,34 @@ void main() {
     expectIdle();
   });
 
+  lifecycleTest('overlapping stops share a single native acknowledgement',
+      (tester) async {
+    final ack = Completer<int>();
+    native.onStop = () => ack.future;
+    final first = service.stop();
+    final second = service.stop();
+    expect(identical(first, second), isTrue);
+    expect(native.calls, ['stop']);
+    expect(service.stopUnconfirmed.value, isFalse);
+    ack.complete(1);
+    await tester.pump();
+    await Future.wait([first, second]);
+    expect(service.stopUnconfirmed.value, isFalse);
+  });
+
+  for (final ack in <Object?>[null, false, -1, '1']) {
+    lifecycleTest('Android rejects invalid stop receipt $ack', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      try {
+        native.onStop = () async => ack;
+        await expectLater(service.stop(), throwsStateError);
+        expect(service.stopUnconfirmed.value, isTrue);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+  }
+
   lifecycleTest('stop failure releases leases and prevents further speech', (
     tester,
   ) async {
@@ -383,6 +412,7 @@ void main() {
     await tester.pump();
     native.onStop = () async => throw StateError('Synthetic stop failure');
     await expectLater(service.stop(), throwsStateError);
+    expect(service.stopUnconfirmed.value, isTrue);
     await failure;
     await expectLater(service.speak('Synthetic retry.'), throwsStateError);
     expectIdle();
@@ -406,9 +436,11 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await speechFailure;
     await stopFailure;
+    expect(service.stopUnconfirmed.value, isTrue);
     expectIdle();
     acknowledgement.complete(1);
     await tester.pump();
+    expect(service.stopUnconfirmed.value, isTrue);
     await expectLater(service.speak('Synthetic retry.'), throwsStateError);
     expect(native.spoken, ['Synthetic alpha.']);
   });
