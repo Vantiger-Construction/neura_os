@@ -91,6 +91,33 @@ void main() {
     expect(shown('**'), '');
   });
 
+  test('pipe tables read as rows with a bold header', () {
+    const reply = 'Here is a comparison:\n\n'
+        '| Drink | Caffeine |\n'
+        '|-------|:--------:|\n'
+        '| Coffee | **High** |\n'
+        '| Herbal tea | None |';
+    expect(
+      shown(reply),
+      'Here is a comparison:\n\n'
+      'Drink · Caffeine\n'
+      'Coffee · High\n'
+      'Herbal tea · None',
+    );
+    expect(bold(reply), ['Drink · Caffeine', 'High']);
+    // A rule or a single pipe in prose is not a table.
+    expect(shown('Before\n---\nAfter'), 'Before\n\nAfter');
+    expect(NeuraReplyText.hasMarkdown('Pick A | B, either works.'), isFalse);
+  });
+
+  test('a prefix stays plain before the reply', () {
+    final plain = NeuraReplyText.widget('Hi there', prefix: 'Neura: ') as Text;
+    expect(plain.data, 'Neura: Hi there');
+    final rich =
+        NeuraReplyText.widget('Hi **there**', prefix: 'Neura: ') as Text;
+    expect(rich.textSpan!.toPlainText(), 'Neura: Hi there');
+  });
+
   testWidgets('renders inside a bubble', (tester) async {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(body: NeuraReplyText.widget('Hi **there**')),
