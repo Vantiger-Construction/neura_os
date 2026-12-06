@@ -957,6 +957,55 @@ void main() {
     });
   }
 
+  bool mentionsFailure(Map<String, dynamic> payload) =>
+      (payload['messages'] as List).any((m) =>
+          (m['content'] as String).contains('Offline reply unavailable'));
+
+  conversationTest(
+      'a failed offline reply can be tried again and is never sent to the model',
+      (tester) async {
+    await chat(tester);
+    failModel = true;
+    await ask(tester);
+    await drain(tester);
+    expect(find.textContaining('Offline reply unavailable.'), findsOneWidget);
+    expect(find.text('Try again'), findsOneWidget);
+
+    failModel = false;
+    modelReply = 'Synthetic local answer.';
+    await tester.tap(find.text('Try again'));
+    await tester.pump(const Duration(milliseconds: 120));
+    await drain(tester);
+    expect(payloads, hasLength(2));
+    final messages = payloads.last['messages'] as List;
+    expect(messages.where((m) => m['content'] == 'Synthetic private question'),
+        hasLength(1));
+    expect(mentionsFailure(payloads.last), isFalse);
+    expect(find.textContaining('Offline reply unavailable.'), findsNothing);
+    expect(find.text('Try again'), findsNothing);
+    expect(find.text('Synthetic local answer.'), findsWidgets);
+  });
+
+  conversationTest('a failure notice left in chat is not history for the model',
+      (tester) async {
+    await chat(tester);
+    failModel = true;
+    await ask(tester);
+    await drain(tester);
+    expect(find.textContaining('Offline reply unavailable.'), findsOneWidget);
+
+    failModel = false;
+    modelReply = 'Synthetic local answer.';
+    await tester.enterText(find.byType(TextField), 'Second synthetic question');
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump(const Duration(milliseconds: 120));
+    await drain(tester);
+    expect(payloads, hasLength(2));
+    expect(mentionsFailure(payloads.last), isFalse);
+    // The notice stays visible for the user.
+    expect(find.textContaining('Offline reply unavailable.'), findsOneWidget);
+  });
+
   for (final keyboard in [false, true]) {
     conversationTest(
         'explicit composer send waits for microphone closure (keyboard: $keyboard)',

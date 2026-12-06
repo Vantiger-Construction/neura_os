@@ -2039,7 +2039,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
 
     final history = _lines
         .skip(1)
-        .where((l) => l.text.isNotEmpty || l.imageBase64 != null)
+        .where((l) => !l.failed && (l.text.isNotEmpty || l.imageBase64 != null))
         .map(
           (l) => NeuraChatTurn(
             isUser: l.isUser,
@@ -2193,6 +2193,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
               'Offline reply unavailable. Check that Ollama is open and '
               'qwen3:4b-instruct is installed. No cloud request was made.';
           botLine.interrupted = true;
+          botLine.failed = true;
         });
         if (_continuousMode) await _endConversation();
         return;
@@ -2229,6 +2230,36 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     if (_continuousMode && mounted && !_busy) {
       unawaited(_startListeningTurn());
     }
+  }
+
+  /// The typed message whose reply failed, if it can simply be sent again.
+  _ChatLine? _failedRequest(_ChatLine failed) {
+    for (final line in _lines) {
+      if (line.isUser && line.utteranceId == failed.utteranceId) {
+        return line.imageBase64 == null && line.text.trim().isNotEmpty
+            ? line
+            : null;
+      }
+    }
+    return null;
+  }
+
+  bool _retryable(_ChatLine failed) => _failedRequest(failed) != null;
+
+  /// Sends a failed message again as if retyped: the failed exchange is
+  /// removed first so the model never sees it twice.
+  Future<void> _retry(_ChatLine failed) async {
+    final request = _failedRequest(failed);
+    if (_busy || request == null) return;
+    setState(() {
+      _lines.remove(failed);
+      _lines.remove(request);
+      _controller.text = request.text;
+    });
+    await AppLog.instance.info('chat_retry', {
+      'utterance_id': failed.utteranceId,
+    });
+    await _send();
   }
 
   bool _canRate(_ChatLine line) =>
@@ -3775,6 +3806,16 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
                                   ],
                                 ),
                               ],
+                              if (line.failed && _retryable(line))
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: TextButton.icon(
+                                    onPressed:
+                                        _busy ? null : () => _retry(line),
+                                    icon: const Icon(Icons.refresh, size: 16),
+                                    label: const Text('Try again'),
+                                  ),
+                                ),
                               if (!line.isUser &&
                                   line.contextReceipt != null) ...<Widget>[
                                 const SizedBox(height: 6),
@@ -3955,6 +3996,10 @@ class _ChatLine {
   final NeuraContextReceipt? contextReceipt;
   int seq = 0;
   bool interrupted = false;
+
+  /// An app-written failure notice standing in for a reply that never
+  /// arrived. It is not Neura's words, so it is never sent to the model.
+  bool failed = false;
 
   /// The user's thumbs up (true) or down (false) for this reply, if any.
   bool? rating;
