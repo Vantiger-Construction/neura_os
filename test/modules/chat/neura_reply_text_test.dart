@@ -110,6 +110,34 @@ void main() {
     expect(NeuraReplyText.hasMarkdown('Pick A | B, either works.'), isFalse);
   });
 
+  test('tables without outer pipes, one column and escaped pipes', () {
+    expect(shown('Drink | Note\n--- | ---\nTea | a \\| b'),
+        'Drink · Note\nTea · a | b');
+    expect(shown('| Step |\n|---|\n| Breathe |'), 'Step\nBreathe');
+    expect(bold('| Step |\n|---|\n| Breathe |'), ['Step']);
+    // A table ends at the first line without a pipe.
+    expect(shown('| A | B |\n|---|---|\n| 1 | 2 |\nAfter.'),
+        'A · B\n1 · 2\nAfter.');
+  });
+
+  test('a separator-shaped line outside a table is kept as text', () {
+    expect(shown('Look:\n|---|---|\nok'), 'Look:\n|---|---|\nok');
+  });
+
+  test('a table inside a code fence is shown exactly as written', () {
+    const reply = 'Example:\n```\n| A | B |\n|---|---|\n| **1** | 2 |\n```';
+    expect(shown(reply), 'Example:\n| A | B |\n|---|---|\n| **1** | 2 |');
+    expect(bold(reply), isEmpty);
+  });
+
+  test('a long line of pipes renders in linear time', () {
+    final line = '|${'a|' * 20000}a';
+    final clock = Stopwatch()..start();
+    NeuraReplyText.span('$line\n|---|');
+    NeuraReplyText.span(line);
+    expect(clock.elapsed, lessThan(const Duration(seconds: 2)));
+  });
+
   test('a prefix stays plain before the reply', () {
     final plain = NeuraReplyText.widget('Hi there', prefix: 'Neura: ') as Text;
     expect(plain.data, 'Neura: Hi there');

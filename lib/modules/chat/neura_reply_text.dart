@@ -23,9 +23,7 @@ abstract final class NeuraReplyText {
   static final _italic =
       RegExp(r'(?<![\w*])\*(?=[^\s*\d])([^*\n]+?)(?<=\S)\*(?![\w*])');
   static final _strike = RegExp(r'~~(?=\S)(.+?)(?<=\S)~~');
-  static final _tableRow = RegExp(r'^\s*\|(.+\|.*)\|\s*$');
-  static final _tableRule =
-      RegExp(r'^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$');
+  static final _ruleCell = RegExp(r'^:?-+:?$');
 
   /// Whether [text] has anything to render; plain text is shown untouched.
   static bool hasMarkdown(String text) => span(text).toPlainText() != text;
@@ -44,23 +42,39 @@ abstract final class NeuraReplyText {
     final children = <InlineSpan>[];
     final lines = text.replaceAll('\r\n', '\n').split('\n');
     var first = true;
+    var inFence = false;
+    var inTable = false;
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i];
-      if (_fence.hasMatch(line) || _tableRule.hasMatch(line)) continue;
-      if (!first) children.add(const TextSpan(text: '\n'));
-      first = false;
-      if (_rule.hasMatch(line)) continue;
-      final row = _tableRow.firstMatch(line);
-      if (row != null) {
-        final cells = row.group(1)!.split('|').map((c) => c.trim()).join(' · ');
-        final header =
-            i + 1 < lines.length && _tableRule.hasMatch(lines[i + 1]);
-        children.add(TextSpan(
-          style: header ? const TextStyle(fontWeight: FontWeight.bold) : null,
-          children: _inline(cells),
-        ));
+      if (_fence.hasMatch(line)) {
+        inFence = !inFence;
         continue;
       }
+      // A table starts at a row followed by a separator, and continues while
+      // lines still contain a pipe. A separator anywhere else is plain text.
+      final tableStart = !inFence &&
+          line.contains('|') &&
+          i + 1 < lines.length &&
+          _isTableRule(lines[i + 1]);
+      if (inTable && (inFence || !line.contains('|'))) inTable = false;
+      if (inTable && _isTableRule(line)) continue;
+      if (!first) children.add(const TextSpan(text: '\n'));
+      first = false;
+      if (inFence) {
+        // Code is shown exactly as written.
+        children.add(TextSpan(text: line));
+        continue;
+      }
+      if (tableStart || inTable) {
+        children.add(TextSpan(
+          style:
+              tableStart ? const TextStyle(fontWeight: FontWeight.bold) : null,
+          children: _inline(_cells(line).join(' · ')),
+        ));
+        inTable = true;
+        continue;
+      }
+      if (_rule.hasMatch(line)) continue;
       final heading = _heading.firstMatch(line);
       if (heading != null) {
         children.add(TextSpan(
@@ -74,6 +88,40 @@ abstract final class NeuraReplyText {
       children.addAll(_inline(line));
     }
     return TextSpan(children: children);
+  }
+
+  /// Splits a table row on unescaped pipes in one pass; `\|` is a literal
+  /// pipe. Leading and trailing outer pipes are optional.
+  static List<String> _cells(String line) {
+    final cells = <String>[];
+    final cell = StringBuffer();
+    for (var i = 0; i < line.length; i++) {
+      final char = line[i];
+      if (char == r'\' && i + 1 < line.length && line[i + 1] == '|') {
+        cell.write('|');
+        i++;
+      } else if (char == '|') {
+        cells.add(cell.toString().trim());
+        cell.clear();
+      } else {
+        cell.write(char);
+      }
+    }
+    cells.add(cell.toString().trim());
+    final trimmed = line.trim();
+    if (cells.length > 1 && trimmed.startsWith('|')) cells.removeAt(0);
+    if (cells.length > 1 && trimmed.endsWith('|') && !trimmed.endsWith(r'\|')) {
+      cells.removeLast();
+    }
+    return cells;
+  }
+
+  /// A separator row such as `|---|:---:|` or `--- | ---`: it has a pipe and
+  /// every cell is dashes with optional alignment colons.
+  static bool _isTableRule(String line) {
+    if (!line.contains('|')) return false;
+    final cells = _cells(line);
+    return cells.isNotEmpty && cells.every(_ruleCell.hasMatch);
   }
 
   static List<InlineSpan> _inline(String line) {
