@@ -1779,10 +1779,16 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   }
 
   void _trimOllamaVisibleHistory() {
+    // Failure notices are never sent to the model, so they do not count
+    // against its visible-history budget; they go when older turns go.
+    final counted = <int>[
+      for (var i = 1; i < _lines.length; i++)
+        if (!_lines[i].failed) i,
+    ];
     final first = NeuraOllamaChat.firstRetainedVisibleMessage(
-      _lines.skip(1).map((line) => line.text).toList(),
+      [for (final i in counted) _lines[i].text],
     );
-    if (first > 0) _lines.removeRange(1, first + 1);
+    if (first > 0) _lines.removeRange(1, counted[first - 1] + 1);
   }
 
   bool _manualSendPending = false;
@@ -2016,7 +2022,8 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
           utteranceId: generationId,
           imageBase64: imageBase64,
           imageMediaType: imageMediaType,
-        ),
+        )..retryable =
+            selectedContext == null && !includeMemory && careSelection == null,
       );
       if (localOllama) _trimOllamaVisibleHistory();
       _controller.clear();
@@ -2039,7 +2046,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
 
     final history = _lines
         .skip(1)
-        .where((l) => l.text.isNotEmpty || l.imageBase64 != null)
+        .where((l) => !l.failed && (l.text.isNotEmpty || l.imageBase64 != null))
         .map(
           (l) => NeuraChatTurn(
             isUser: l.isUser,
@@ -2193,6 +2200,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
               'Offline reply unavailable. Check that Ollama is open and '
               'qwen3:4b-instruct is installed. No cloud request was made.';
           botLine.interrupted = true;
+          botLine.failed = true;
         });
         if (_continuousMode) await _endConversation();
         return;
@@ -2229,6 +2237,51 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     if (_continuousMode && mounted && !_busy) {
       unawaited(_startListeningTurn());
     }
+  }
+
+  /// The typed message whose reply failed, if it can simply be sent again.
+  /// Only the latest exchange can be retried, so a retry never lands after
+  /// later turns, and only a plain typed request with no one-time context.
+  _ChatLine? _failedRequest(_ChatLine failed) {
+    if (_lines.isEmpty || !identical(_lines.last, failed)) return null;
+    for (final line in _lines.reversed) {
+      if (line.isUser && line.utteranceId == failed.utteranceId) {
+        return line.retryable &&
+                line.imageBase64 == null &&
+                line.text.trim().isNotEmpty
+            ? line
+            : null;
+      }
+    }
+    return null;
+  }
+
+  bool _retryable(_ChatLine failed) => _failedRequest(failed) != null;
+
+  /// Whether Try again can run now: nothing in flight, no microphone, and
+  /// an empty composer, so a draft is never overwritten.
+  bool get _canRetryNow =>
+      !_busy &&
+      !_listening &&
+      !_startingListening &&
+      !_voiceInput.isListening &&
+      _controller.text.trim().isEmpty;
+
+  /// Sends a failed message again as if retyped: the failed exchange is
+  /// removed first so the model never sees it twice. Nothing is awaited
+  /// before `_send` reads the composer.
+  Future<void> _retry(_ChatLine failed) async {
+    final request = _failedRequest(failed);
+    if (!_canRetryNow || request == null) return;
+    setState(() {
+      _lines.remove(failed);
+      _lines.remove(request);
+      _controller.text = request.text;
+    });
+    unawaited(AppLog.instance.info('chat_retry', {
+      'utterance_id': failed.utteranceId,
+    }));
+    await _send();
   }
 
   bool _canRate(_ChatLine line) =>
@@ -3775,6 +3828,23 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
                                   ],
                                 ),
                               ],
+                              if (line.failed && _retryable(line))
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  // Rebuilds as the composer changes, so the
+                                  // button is off while a draft is typed.
+                                  child: ValueListenableBuilder(
+                                    valueListenable: _controller,
+                                    builder: (context, _, __) =>
+                                        TextButton.icon(
+                                      onPressed: _canRetryNow
+                                          ? () => _retry(line)
+                                          : null,
+                                      icon: const Icon(Icons.refresh, size: 16),
+                                      label: const Text('Try again'),
+                                    ),
+                                  ),
+                                ),
                               if (!line.isUser &&
                                   line.contextReceipt != null) ...<Widget>[
                                 const SizedBox(height: 6),
@@ -3955,6 +4025,14 @@ class _ChatLine {
   final NeuraContextReceipt? contextReceipt;
   int seq = 0;
   bool interrupted = false;
+
+  /// An app-written failure notice standing in for a reply that never
+  /// arrived. It is not Neura's words, so it is never sent to the model.
+  bool failed = false;
+
+  /// For a user line: whether resending its text alone repeats the request.
+  /// False when it carried one-time selected text, memory or care context.
+  bool retryable = true;
 
   /// The user's thumbs up (true) or down (false) for this reply, if any.
   bool? rating;
