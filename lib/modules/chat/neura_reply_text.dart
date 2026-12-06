@@ -8,7 +8,8 @@ import 'package:flutter/widgets.dart';
 /// model history, guardrail screening and speech all keep the original text.
 ///
 /// Handles emphasis, headings, bullets, quotes, rules, code fences, inline
-/// code and links. Anything else is shown as written. A link keeps its
+/// code, links and simple pipe tables (cells joined by " · ", header in bold).
+/// Anything else is shown as written. A link keeps its
 /// address visible so a reply cannot hide where it points.
 abstract final class NeuraReplyText {
   static final _fence = RegExp(r'^\s*```.*$');
@@ -22,26 +23,44 @@ abstract final class NeuraReplyText {
   static final _italic =
       RegExp(r'(?<![\w*])\*(?=[^\s*\d])([^*\n]+?)(?<=\S)\*(?![\w*])');
   static final _strike = RegExp(r'~~(?=\S)(.+?)(?<=\S)~~');
+  static final _tableRow = RegExp(r'^\s*\|(.+\|.*)\|\s*$');
+  static final _tableRule =
+      RegExp(r'^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$');
 
   /// Whether [text] has anything to render; plain text is shown untouched.
   static bool hasMarkdown(String text) => span(text).toPlainText() != text;
 
   /// The reply as a [Text] widget: the original string when it has no
-  /// markdown, otherwise rich text with the markers rendered.
-  static Widget widget(String text) {
-    if (!hasMarkdown(text)) return Text(text);
-    return Text.rich(span(text));
+  /// markdown, otherwise rich text with the markers rendered. A [prefix]
+  /// such as "Neura: " is shown as written before the reply.
+  static Widget widget(String text, {String prefix = ''}) {
+    if (!hasMarkdown(text)) return Text('$prefix$text');
+    final reply = span(text);
+    if (prefix.isEmpty) return Text.rich(reply);
+    return Text.rich(TextSpan(children: [TextSpan(text: prefix), reply]));
   }
 
   static TextSpan span(String text) {
     final children = <InlineSpan>[];
     final lines = text.replaceAll('\r\n', '\n').split('\n');
     var first = true;
-    for (var line in lines) {
-      if (_fence.hasMatch(line)) continue;
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (_fence.hasMatch(line) || _tableRule.hasMatch(line)) continue;
       if (!first) children.add(const TextSpan(text: '\n'));
       first = false;
       if (_rule.hasMatch(line)) continue;
+      final row = _tableRow.firstMatch(line);
+      if (row != null) {
+        final cells = row.group(1)!.split('|').map((c) => c.trim()).join(' · ');
+        final header =
+            i + 1 < lines.length && _tableRule.hasMatch(lines[i + 1]);
+        children.add(TextSpan(
+          style: header ? const TextStyle(fontWeight: FontWeight.bold) : null,
+          children: _inline(cells),
+        ));
+        continue;
+      }
       final heading = _heading.firstMatch(line);
       if (heading != null) {
         children.add(TextSpan(

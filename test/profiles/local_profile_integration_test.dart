@@ -221,6 +221,12 @@ void main() {
     await tester.tap(find.byTooltip('Send'));
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.textContaining('Alex synthetic session text'), findsOneWidget);
+    // Session text can be selected and copied.
+    expect(
+        find.ancestor(
+            of: find.textContaining('Alex synthetic session text'),
+            matching: find.byType(SelectionArea)),
+        findsOneWidget);
     await tester.tap(find.byTooltip('End chat and switch profile'));
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.textContaining('Alex synthetic session text'), findsNothing);
