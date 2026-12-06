@@ -971,6 +971,16 @@ void main() {
     expect(find.textContaining('Offline reply unavailable.'), findsOneWidget);
     expect(find.text('Try again'), findsOneWidget);
 
+    // A typed draft is never overwritten: the button waits for an empty box.
+    TextButton retryButton() => tester.widget<TextButton>(find.ancestor(
+        of: find.text('Try again'), matching: find.byType(TextButton)));
+    await tester.enterText(find.byType(TextField), 'Unsent synthetic draft');
+    await tester.pump();
+    expect(retryButton().onPressed, isNull);
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pump();
+    expect(retryButton().onPressed, isNotNull);
+
     failModel = false;
     modelReply = 'Synthetic local answer.';
     await tester.tap(find.text('Try again'));
@@ -1002,6 +1012,8 @@ void main() {
     await drain(tester);
     expect(payloads, hasLength(2));
     expect(mentionsFailure(payloads.last), isFalse);
+    // An earlier failure cannot be retried after a later turn.
+    expect(find.text('Try again'), findsNothing);
     // The notice stays visible for the user.
     expect(find.textContaining('Offline reply unavailable.'), findsOneWidget);
   });
