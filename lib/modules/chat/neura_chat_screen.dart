@@ -1054,7 +1054,13 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         return;
       }
       // Route literal commands and note intent before any dictionary correction.
-      final text = _heard.isNotEmpty ? _heard : last;
+      final completeTurn =
+          router is NeuraVoiceInputRouter && router.stopReturnsWholeTurn;
+      // Sherpa returns the entire turn, not a suffix to append. SAPI may
+      // return just the last phrase, so keep the accumulated text for SAPI.
+      final text = completeTurn && last.isNotEmpty
+          ? last
+          : (_heard.isNotEmpty ? _heard : last);
       _clearPatience();
       if (!_voiceSessionActive(session)) return;
       final command = NeuraVoiceCommand.match(text);
