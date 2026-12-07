@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../theme/neura_accent.dart';
 import 'human_prefs.dart';
 import 'human_prefs_controller.dart';
 
@@ -63,6 +64,16 @@ class ThemeScreen extends StatelessWidget {
                 },
               ),
               const Divider(),
+              const ListTile(
+                title: Text('Accent colour'),
+                subtitle: Text('Tints buttons, highlights and your messages.'),
+              ),
+              NeuraAccentPicker(
+                selected: prefs.accent,
+                onChanged: (accent) => HumanPrefsController.instance
+                    .update(prefs.copyWith(accent: accent)),
+              ),
+              const Divider(),
               SwitchListTile(
                 value: prefs.highContrast,
                 onChanged: (v) => HumanPrefsController.instance
@@ -83,6 +94,43 @@ class ThemeScreen extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// One chip per accent, each showing its colour for the current brightness.
+class NeuraAccentPicker extends StatelessWidget {
+  const NeuraAccentPicker({
+    super.key,
+    required this.selected,
+    required this.onChanged,
+  });
+
+  final NeuraAccent selected;
+  final ValueChanged<NeuraAccent> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final brightness = Theme.of(context).brightness;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final accent in NeuraAccent.values)
+            ChoiceChip(
+              key: ValueKey('accent-${accent.name}'),
+              avatar: CircleAvatar(
+                radius: 8,
+                backgroundColor: accent.primaryFor(brightness),
+              ),
+              label: Text(accent.label),
+              selected: accent == selected,
+              onSelected: (_) => onChanged(accent),
+            ),
+        ],
+      ),
     );
   }
 }

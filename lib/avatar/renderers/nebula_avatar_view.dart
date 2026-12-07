@@ -52,6 +52,7 @@ class _NebulaAvatarViewState extends State<NebulaAvatarView>
     with SingleTickerProviderStateMixin {
   late final Ticker _ticker;
   final ValueNotifier<double> _seconds = ValueNotifier<double>(0);
+  final NebulaPulseClock _pulses = NebulaPulseClock();
   double _carried = 0;
   bool _reduceMotion = false;
 
@@ -59,6 +60,18 @@ class _NebulaAvatarViewState extends State<NebulaAvatarView>
   void initState() {
     super.initState();
     _ticker = createTicker(_onTick);
+    _pulses.adopt(widget.controller.signals);
+    widget.controller.addListener(_onSignals);
+  }
+
+  /// Blink and wave pulses play only while she is animating; a still or
+  /// reduced-motion surface just notes them so they never replay later.
+  void _onSignals() {
+    _pulses.observe(
+      widget.controller.signals,
+      now: _seconds.value,
+      animate: _ticker.isActive,
+    );
   }
 
   void _onTick(Duration elapsed) {
@@ -75,6 +88,11 @@ class _NebulaAvatarViewState extends State<NebulaAvatarView>
   @override
   void didUpdateWidget(NebulaAvatarView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      oldWidget.controller.removeListener(_onSignals);
+      _pulses.adopt(widget.controller.signals);
+      widget.controller.addListener(_onSignals);
+    }
     _sync();
   }
 
@@ -91,6 +109,7 @@ class _NebulaAvatarViewState extends State<NebulaAvatarView>
 
   @override
   void dispose() {
+    widget.controller.removeListener(_onSignals);
     _ticker.dispose();
     _seconds.dispose();
     super.dispose();
@@ -101,6 +120,7 @@ class _NebulaAvatarViewState extends State<NebulaAvatarView>
     final painter = NeuraNebulaPainter(
       seconds: _seconds,
       controller: widget.controller,
+      pulses: _pulses,
     );
     return Semantics(
       image: true,
@@ -122,11 +142,16 @@ class _NebulaAvatarViewState extends State<NebulaAvatarView>
 /// Paints the nebula body. [seconds] is exposed so tests can confirm that a
 /// still surface never advances.
 class NeuraNebulaPainter extends CustomPainter {
-  NeuraNebulaPainter({required this.seconds, required this.controller})
-      : super(repaint: Listenable.merge([seconds, controller]));
+  NeuraNebulaPainter({
+    required this.seconds,
+    required this.controller,
+    NebulaPulseClock? pulses,
+  })  : pulses = pulses ?? NebulaPulseClock(),
+        super(repaint: Listenable.merge([seconds, controller]));
 
   final ValueNotifier<double> seconds;
   final AvatarController controller;
+  final NebulaPulseClock pulses;
 
   static const double _left = 520;
   static const double _top = 80;
@@ -298,7 +323,8 @@ class NeuraNebulaPainter extends CustomPainter {
     final s = controller.signals;
     final mood = s.mood.isFinite ? s.mood.clamp(-1.0, 1.0) : 0.0;
     final energy = s.energy.isFinite ? s.energy.clamp(0.0, 1.0) : 0.5;
-    final dim = s.isError ? 0.55 : 1.0;
+    // A blink is a brief, soft dip in her light.
+    final dim = (s.isError ? 0.55 : 1.0) * (1 - 0.35 * pulses.blinkAmount(t));
     final warmth = (mood * 0.5 + 0.5) * 0.35;
     final pace = s.isThinking ? 1.8 : 1.0;
 
@@ -402,7 +428,25 @@ class NeuraNebulaPainter extends CustomPainter {
     }
 
     _paintChannel(canvas, t, s, dim);
+    _paintWave(canvas, t, dim);
     canvas.restore();
+  }
+
+  /// A wave is a ring of light that ripples out from her heart and fades.
+  void _paintWave(Canvas canvas, double t, double dim) {
+    final progress = pulses.waveProgress(t);
+    if (progress == null) return;
+    final fade = (1 - progress) * dim;
+    final radius = 60 + progress * 420;
+    canvas.drawCircle(
+      _heart,
+      radius,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 10 * (1 - progress) + 2
+        ..color = _white(0.45 * fade)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
+    );
   }
 
   void _paintChannel(Canvas canvas, double t, AvatarSignals s, double dim) {
@@ -550,5 +594,54 @@ class NebulaMouthPainter extends CustomPainter {
   @override
   bool shouldRepaint(NebulaMouthPainter oldDelegate) {
     return oldDelegate.pose != pose;
+  }
+}
+
+/// Remembers when the latest blink/wave pulse began, on the painter's clock.
+class NebulaPulseClock {
+  static const double blinkSeconds = 0.22;
+  static const double waveSeconds = 1.3;
+
+  int _blinkSeq = 0;
+  int _waveSeq = 0;
+  double? _blinkAt;
+  double? _waveAt;
+
+  /// Starts tracking [signals] without playing any pulse already counted.
+  void adopt(AvatarSignals signals) {
+    _blinkSeq = signals.blinkSeq;
+    _waveSeq = signals.waveSeq;
+    _blinkAt = null;
+    _waveAt = null;
+  }
+
+  void observe(AvatarSignals signals,
+      {required double now, required bool animate}) {
+    if (signals.blinkSeq != _blinkSeq) {
+      _blinkSeq = signals.blinkSeq;
+      _blinkAt = animate ? now : null;
+    }
+    if (signals.waveSeq != _waveSeq) {
+      _waveSeq = signals.waveSeq;
+      _waveAt = animate ? now : null;
+    }
+  }
+
+  /// 0 at rest, rising to 1 mid-blink and back to 0.
+  double blinkAmount(double t) {
+    final start = _blinkAt;
+    if (start == null) return 0;
+    final x = (t - start) / blinkSeconds;
+    if (x < 0 || x >= 1) return 0;
+    return math.sin(x * math.pi);
+  }
+
+  /// 0..1 through a wave ripple, or null when none is playing.
+  double? waveProgress(double t) {
+    final start = _waveAt;
+    if (start == null) return null;
+    final x = (t - start) / waveSeconds;
+    if (x < 0 || x >= 1) return null;
+    return x;
   }
 }
