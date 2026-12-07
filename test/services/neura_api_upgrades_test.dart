@@ -307,6 +307,36 @@ void main() {
         contains('continue'),
       );
     });
+
+    test('a reply from a fallback model says which model answered', () {
+      const approved = kNeuraAnthropicModel;
+      for (final same in [approved, '$approved-20261101', null, '']) {
+        expect(
+          NeuraAiService.servedModelNotice(same,
+              approved: approved, hadText: true),
+          isNull,
+          reason: '$same is the approved model or unknown',
+        );
+      }
+      final notice = NeuraAiService.servedModelNotice('claude-sonnet-5-5',
+          approved: approved, hadText: true)!;
+      expect(notice, startsWith('\n\n_'));
+      expect(notice, contains('Claude Sonnet 5.5'));
+      expect(
+        NeuraAiService.servedModelNotice('claude-sonnet-5-5',
+            approved: approved, hadText: false),
+        startsWith('_This reply'),
+      );
+    });
+
+    test('model ids read as names', () {
+      expect(NeuraAiService.modelDisplayName('claude-sonnet-5-5'),
+          'Claude Sonnet 5.5');
+      expect(NeuraAiService.modelDisplayName('claude-opus-5'), 'Claude Opus 5');
+      expect(NeuraAiService.modelDisplayName('claude-haiku-5-5-20261001'),
+          'Claude Haiku 5.5');
+      expect(NeuraAiService.modelDisplayName('other-model'), 'other-model');
+    });
   });
 
   group('upgrade 5: split timeouts and typed diagnostics', () {

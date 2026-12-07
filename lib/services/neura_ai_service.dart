@@ -620,6 +620,7 @@ class NeuraAiService {
       final cacheablePrefixChars =
           NeuraPromptBuilder.cacheablePrefixLength(systemPrompt);
       var yieldedText = false;
+      var servedModelNoted = false;
       while (true) {
         checkMemory();
         cancel.throwIfCancelled();
@@ -680,6 +681,20 @@ class NeuraAiService {
           model: completed.model,
         );
         activeProvider = completed.provider;
+        // The approval named Neura's model; if the API's safety fallback
+        // answered with another one, say so on this reply (once per turn).
+        if (!servedModelNoted &&
+            completed.provider == NeuraModelProvider.anthropic) {
+          final modelNotice = servedModelNotice(
+            completed.model,
+            approved: kNeuraAnthropicModel,
+            hadText: yieldedText,
+          );
+          if (modelNotice != null) {
+            servedModelNoted = true;
+            yield modelNotice;
+          }
+        }
         final stopNotice = cloudStopNotice(
           completed.stop,
           hadText: yieldedText,
@@ -762,6 +777,36 @@ class NeuraAiService {
         _activeGenerationId = null;
       }
     }
+  }
+
+  /// A short note when Anthropic's server-side safety fallback answered with a
+  /// model other than the one the person approved. Returns null when the
+  /// approved model (or a dated snapshot of it) answered, or none is known.
+  @visibleForTesting
+  static String? servedModelNotice(
+    String? served, {
+    required String approved,
+    required bool hadText,
+  }) {
+    final model = served?.trim() ?? '';
+    if (model.isEmpty || model == approved || model.startsWith('$approved-')) {
+      return null;
+    }
+    final name = modelDisplayName(model);
+    return "${hadText ? '\n\n' : ''}_This reply came from $name: Anthropic's safety check passed it to a different model than the one you approved._";
+  }
+
+  /// "claude-sonnet-5-5" -> "Claude Sonnet 5.5"; other ids are shown as is.
+  @visibleForTesting
+  static String modelDisplayName(String model) {
+    final match = RegExp(r'^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$')
+        .firstMatch(model);
+    if (match == null) return model;
+    final family = match.group(1)!;
+    final minor = match.group(3);
+    final version =
+        minor == null ? match.group(2)! : '${match.group(2)}.$minor';
+    return 'Claude ${family[0].toUpperCase()}${family.substring(1)} $version';
   }
 
   /// What Neura adds when a cloud reply ends early instead of an error.
