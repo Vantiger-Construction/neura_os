@@ -6,8 +6,11 @@ import 'package:neuro_companion/startup/neura_prefs_cache.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
+import '../helpers/fake_secure_storage.dart';
+
 void main() {
   setUpAll(() async {
+    installFakeSecureStorage();
     SharedPreferences.setMockInitialValues({});
     await NeuraPrefsCache.init();
   });
@@ -33,11 +36,14 @@ void main() {
       );
 
       expect(repeated.updatedAt, first.updatedAt);
-      final raw = NeuraPrefsCache.prefs.getStringList(
-        LocalJournalStore.storageKey,
-      )!;
-      expect(raw, hasLength(1));
-      expect(jsonDecode(raw.single)['content'], contains('Response:'));
+      final entries = await store.loadEntries();
+      expect(entries, hasLength(1));
+      expect(entries.single.content, contains('Response:'));
+      // Stored encrypted: the journal text never appears in preferences.
+      final raw =
+          NeuraPrefsCache.prefs.getString(LocalJournalStore.storageKey)!;
+      expect(raw, isNot(contains('Response')));
+      expect(jsonDecode(raw), isA<Map>());
     },
   );
 
@@ -117,7 +123,7 @@ void main() {
           throwsA(isA<StateError>()),
         );
         expect(
-          NeuraPrefsCache.prefs.getStringList(LocalJournalStore.storageKey),
+          NeuraPrefsCache.prefs.getString(LocalJournalStore.storageKey),
           isNull,
         );
 
@@ -126,7 +132,7 @@ void main() {
         expect(platform.setCalls, 2);
         expect(
           platform.data['flutter.${LocalJournalStore.storageKey}'],
-          isA<List<String>>(),
+          isA<String>(),
         );
       } finally {
         SharedPreferencesStorePlatform.instance = original;
@@ -153,7 +159,7 @@ void main() {
           throwsA(isA<StateError>()),
         );
         expect(
-          NeuraPrefsCache.prefs.getStringList(LocalJournalStore.storageKey),
+          NeuraPrefsCache.prefs.getString(LocalJournalStore.storageKey),
           isNull,
         );
 
@@ -162,7 +168,7 @@ void main() {
         expect(platform.setCalls, 2);
         expect(
           platform.data['flutter.${LocalJournalStore.storageKey}'],
-          isA<List<String>>(),
+          isA<String>(),
         );
       } finally {
         SharedPreferencesStorePlatform.instance = original;
