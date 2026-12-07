@@ -67,12 +67,43 @@ class _NeuraActivityBadgeState extends State<NeuraActivityBadge>
                           ? Icons.computer
                           : Icons.chat_bubble_outline,
                     };
+          // Listening, thinking and speaking are tinted with the accent.
+          final active = !snapshot.isSafeMode &&
+              _foreground &&
+              phase != NeuraPresencePhase.idle;
+          final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
           return Semantics(
             label: label,
-            child: Chip(
-              avatar: Icon(icon, size: 18),
-              label: Text(label),
-              visualDensity: VisualDensity.compact,
+            child: AnimatedSwitcher(
+              duration:
+                  still ? Duration.zero : const Duration(milliseconds: 220),
+              switchInCurve: Curves.easeOut,
+              switchOutCurve: Curves.easeIn,
+              transitionBuilder: (child, animation) => FadeTransition(
+                opacity: animation,
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.94, end: 1).animate(animation),
+                  child: child,
+                ),
+              ),
+              child: Chip(
+                key: ValueKey('$label|${icon.codePoint}|$active'),
+                avatar: Icon(
+                  icon,
+                  size: 18,
+                  color: active ? Theme.of(context).colorScheme.primary : null,
+                ),
+                label: Text(label),
+                side: active
+                    ? BorderSide(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .primary
+                            .withValues(alpha: 0.6),
+                      )
+                    : null,
+                visualDensity: VisualDensity.compact,
+              ),
             ),
           );
         },

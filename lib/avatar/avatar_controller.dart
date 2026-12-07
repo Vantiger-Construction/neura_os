@@ -54,14 +54,14 @@ class AvatarController extends ChangeNotifier {
   }
 
   void pulseWave() {
-    _signals = _signals.copyWith(wave: true);
+    _signals = _signals.copyWith(wave: true, waveSeq: _signals.waveSeq + 1);
     notifyListeners();
     _signals = _signals.copyWith(wave: false);
     notifyListeners();
   }
 
   void pulseBlink() {
-    _signals = _signals.copyWith(blink: true);
+    _signals = _signals.copyWith(blink: true, blinkSeq: _signals.blinkSeq + 1);
     notifyListeners();
     _signals = _signals.copyWith(blink: false);
     notifyListeners();
