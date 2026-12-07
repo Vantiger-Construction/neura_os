@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../core/neura_mic_level.dart';
 import '../reliability/safe_boot.dart';
 import 'neura_companion_presence.dart';
 import 'neura_language.dart';
@@ -22,7 +23,9 @@ class NeuraLocalSpeechInput
     Future<bool> Function()? requestPermission,
     bool Function()? foreground,
     String? Function()? language,
+    ValueNotifier<double>? micLevel,
   })  : _channel = channel,
+        _micLevel = micLevel ?? NeuraMicLevel.I,
         _requestPermission = requestPermission,
         _foreground = foreground,
         _language = language ?? _preferredLanguage {
@@ -35,6 +38,9 @@ class NeuraLocalSpeechInput
   final MethodChannel _channel;
   final Future<bool> Function()? _requestPermission;
   final bool Function()? _foreground;
+
+  /// The recognizer's input level, shown by the avatar ring.
+  final ValueNotifier<double> _micLevel;
 
   /// The listening language to request, or null for the installed default.
   final String? Function() _language;
@@ -259,6 +265,7 @@ class NeuraLocalSpeechInput
       if (packet == null || packet['session'] != generation) {
         throw StateError('Invalid local speech session.');
       }
+      _reportLevel(packet['level']);
       final text = packet['text'];
       final unsure = packet['final'] == true && packet['unsure'] == true;
       final heard = NeuraLanguage.fromCode(packet['language']?.toString());
@@ -301,8 +308,15 @@ class NeuraLocalSpeechInput
     }
   }
 
+  /// Forwards the recognizer's own input level (0..1) for the avatar ring.
+  void _reportLevel(Object? raw) {
+    if (raw is! num || !raw.isFinite) return;
+    _micLevel.value = raw.toDouble().clamp(0.0, 1.0);
+  }
+
   @override
   Future<String> stopRecording() {
+    _micLevel.value = 0;
     final session = _generation++;
     final text = _allowed ? _text : '';
     _text = '';
