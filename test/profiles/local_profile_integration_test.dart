@@ -61,7 +61,8 @@ class _Cloud extends NeuraModelStreamTransport {
       required List<Map<String, dynamic>> tools,
       required NeuraGenerationCancel cancel,
       required NeuraCloudTransactionEnvelope transaction,
-      int maxTokens = 2048}) async* {
+      int maxTokens = 2048,
+      int cacheablePrefixChars = 0}) async* {
     calls++;
     prompts.add(systemPrompt);
     toolCounts.add(tools.length);
