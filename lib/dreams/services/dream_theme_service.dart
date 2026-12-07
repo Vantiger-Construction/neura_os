@@ -1,9 +1,11 @@
 import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+
+import '../../core/memory/encrypted_record_store.dart';
 import '../models/dream_entry.dart';
 
 /// Summary of dream themes over a time window.
-import '../../startup/neura_prefs_cache.dart';
-
 class DreamThemeSummary {
   final int dreamCount;
   final List<String> topTags;
@@ -28,7 +30,28 @@ class DreamThemeService {
   DreamThemeService._internal();
   static final DreamThemeService instance = DreamThemeService._internal();
 
-  static const _keyDreams = 'dream_entries_v1';
+  @visibleForTesting
+  static const storageKey = 'neura_dream_theme_entries_v2';
+  @visibleForTesting
+  static const legacyStorageKey = 'dream_entries_v1';
+
+  /// Encrypted at rest with the device's OS-backed key; a plain-text list
+  /// from older versions is migrated on first read.
+  final _records = EncryptedRecordStore(
+    key: storageKey,
+    label: 'dream themes',
+    legacyKey: legacyStorageKey,
+    readLegacy: (prefs) {
+      final decoded = jsonDecode(prefs.getString(legacyStorageKey) ?? '[]');
+      if (decoded is! List || decoded.any((row) => row is! Map)) {
+        throw const FormatException('Invalid legacy dream list.');
+      }
+      return decoded
+          .cast<Map>()
+          .map((row) => Map<String, dynamic>.from(row))
+          .toList();
+    },
+  );
 
   List<DreamEntry> _entries = [];
   bool _loaded = false;
@@ -36,44 +59,27 @@ class DreamThemeService {
   List<DreamEntry> get entries =>
       List.unmodifiable(_entries..sort((a, b) => a.date.compareTo(b.date)));
 
+  /// Loads the dreams once. If they cannot be read the list stays empty and
+  /// not loaded (a later call retries); the stored copy is never removed.
   Future<void> load() async {
     if (_loaded) return;
-    final prefs = NeuraPrefsCache.prefs;
-    final raw = prefs.getString(_keyDreams);
-    if (raw == null) {
-      _entries = [];
-      _loaded = true;
-      return;
-    }
     try {
-      final list = json.decode(raw);
-      if (list is List) {
-        _entries = list
-            .whereType<Map<String, dynamic>>()
-            .map((m) => DreamEntry.fromMap(Map<String, dynamic>.from(m)))
-            .toList();
-      } else {
-        _entries = [];
-      }
-    } catch (e) {
-      // Self-heal: corrupted JSON -> clear and restart.
+      _entries = (await _records.read()).map(DreamEntry.fromMap).toList();
+      _loaded = true;
+    } catch (_) {
       _entries = [];
-      final prefs = NeuraPrefsCache.prefs;
-      await prefs.remove(_keyDreams);
     }
-    _loaded = true;
   }
 
-  void resetAfterDataWipe() {
+  /// Forgets cached dreams and revokes and drains writes for a wipe.
+  Future<void> resetAfterDataWipe() async {
     _entries = [];
     _loaded = false;
+    await _records.resetAfterDataWipe();
   }
 
-  Future<void> _save() async {
-    final prefs = NeuraPrefsCache.prefs;
-    final list = _entries.map((e) => e.toMap()).toList();
-    await prefs.setString(_keyDreams, json.encode(list));
-  }
+  /// Re-admits reads and writes after a completed wipe.
+  void resumeAfterDataWipe() => _records.resumeAfterDataWipe();
 
   /// Naive keyword-based theme detection to avoid external dependencies.
   List<String> detectThemes(String text) {
@@ -117,10 +123,18 @@ class DreamThemeService {
     required DateTime date,
     required String text,
   }) async {
-    await load();
-    final themes = detectThemes(text);
-    _entries.add(DreamEntry(date: date, text: text, themes: themes));
-    await _save();
+    final entry =
+        DreamEntry(date: date, description: text, tags: detectThemes(text));
+    // (The legacy `text:` constructor parameter is ignored by DreamEntry,
+    // which used to save every dream here with an empty description.)
+    // Read and append in one queued step, so an unreadable store or a
+    // concurrent add is never overwritten by this process's cache.
+    final saved = await _records.update((rows) {
+      rows.add(entry.toMap());
+      return rows.map(DreamEntry.fromMap).toList();
+    });
+    _entries = saved;
+    _loaded = true;
   }
 
   /// Aggregate recurring themes across all dreams.
