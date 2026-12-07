@@ -131,6 +131,25 @@ class NeuraPromptBuilder {
     return parts.join('\n\n');
   }
 
+  /// Length of the stable leading section of a prompt produced by
+  /// [buildSystemMessage]: the character charter, plus the cloud personality
+  /// when present, plus the separator after them. Only this section is ever
+  /// marked for provider prompt caching; everything after it (style, mood,
+  /// room, audience, memory) changes between turns and stays uncached.
+  /// Returns 0 when [systemPrompt] does not start with the charter.
+  static int cacheablePrefixLength(String systemPrompt) {
+    const separator = '\n\n';
+    var prefix = NeuraCharacterCharter.systemPrompt;
+    if (!systemPrompt.startsWith(prefix)) return 0;
+    final withPersonality =
+        '$prefix$separator${NeuraCharacterCharter.personality}';
+    if (systemPrompt.startsWith(withPersonality)) prefix = withPersonality;
+    final withSeparator = '$prefix$separator';
+    return systemPrompt.startsWith(withSeparator)
+        ? withSeparator.length
+        : prefix.length;
+  }
+
   static const Map<String, String> _moduleContext = {
     'penthouse': "This is Neura's main, general conversation space.",
     'reflection_bay': 'This is Reflection Bay: a quiet, ephemeral space for '

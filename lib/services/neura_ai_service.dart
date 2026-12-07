@@ -615,6 +615,11 @@ class NeuraAiService {
       var toolRounds = 0;
       var actionCount = 0;
       final seenCallIds = <String>{};
+      // Only the charter/personality head of the prompt may be cached by the
+      // provider; mood, room, memory and the conversation never are.
+      final cacheablePrefixChars =
+          NeuraPromptBuilder.cacheablePrefixLength(systemPrompt);
+      var yieldedText = false;
       while (true) {
         checkMemory();
         cancel.throwIfCancelled();
@@ -625,6 +630,8 @@ class NeuraAiService {
         await for (final event in _modelRouter.stream(
           NeuraModelRequest(
             systemPrompt: systemPrompt,
+            cacheablePrefixChars: cacheablePrefixChars,
+            maxTokens: kNeuraCloudChatMaxTokens,
             messages: messages,
             purpose: toolRounds == 0
                 ? 'chat reply'
@@ -657,6 +664,7 @@ class NeuraAiService {
               firstTokenRecorded = true;
               _diagnostics.recordFirstToken(latency.elapsed);
             }
+            yieldedText = yieldedText || event.text.trim().isNotEmpty;
             yield event.text;
           }
           if (event is NeuraTurnComplete) completed = event;
@@ -666,7 +674,24 @@ class NeuraAiService {
         }
         _diagnostics.recordCompletion(latency.elapsed);
         _diagnostics.recordSuccess();
+        _diagnostics.recordUsage(
+          completed.provider,
+          completed.usage,
+          model: completed.model,
+        );
         activeProvider = completed.provider;
+        final stopNotice = cloudStopNotice(
+          completed.stop,
+          hadText: yieldedText,
+        );
+        if (stopNotice != null) {
+          // The reply ended early: keep what was said, explain, and never
+          // run an action from an unfinished turn (the transport already
+          // drops tool calls from such turns).
+          _diagnostics.recordIncompleteReply();
+          yield stopNotice;
+          break;
+        }
         final blocks = completed.blocks;
         if (!blocks.any((block) => block['type'] == 'tool_use')) break;
         if (++toolRounds > _maxToolRounds) {
@@ -736,6 +761,30 @@ class NeuraAiService {
         _activeCancel = null;
         _activeGenerationId = null;
       }
+    }
+  }
+
+  /// What Neura adds when a cloud reply ends early instead of an error.
+  /// Returns null for a normal finish.
+  @visibleForTesting
+  static String? cloudStopNotice(NeuraReplyStop stop, {required bool hadText}) {
+    switch (stop) {
+      case NeuraReplyStop.complete:
+        return null;
+      case NeuraReplyStop.truncated:
+        return hadText
+            ? "\n\n_I ran out of room there. Say \"continue\" and I'll pick up where I left off._"
+            : "I ran out of room before I could answer. Could you ask that in a smaller piece?";
+      case NeuraReplyStop.refused:
+        return hadText
+            ? "\n\n_I'm going to stop there._"
+            : "I can't help with that one, but I'm happy to talk about something else.";
+      case NeuraReplyStop.paused:
+        return hadText
+            ? "\n\n_I paused partway. Say \"continue\" if you'd like the rest._"
+            : "I paused before I could answer. Please ask me again.";
+      case NeuraReplyStop.contextFull:
+        return "${hadText ? '\n\n' : ''}This conversation has grown longer than I can hold at once. Starting a fresh chat will help me keep up.";
     }
   }
 
