@@ -145,6 +145,9 @@ class NeuraDataWipeService {
     WeeklySummaristService.instance.suspendForDataWipe();
     NeuraSpokenLexiconStore.instance.suspendForDataWipe();
     NeuraQuickNotes.suspendAllForDataWipe();
+    LocalJournalStore.suspendForDataWipe();
+    DreamService.instance.suspendForDataWipe();
+    DreamThemeService.instance.suspendForDataWipe();
     NeuraNoteSession.instance.resetAfterDataWipe();
     final profileDrain = LocalProfileService.suspendAllForDataWipe();
     NeuraTeachingService.suspendAllForDataWipe();
@@ -318,21 +321,16 @@ class NeuraDataWipeService {
       'mood history writer shutdown',
       MoodStore.instance.resetAfterDataWipe,
     );
-    await _attempt(
-      failures,
-      'journal writer shutdown',
-      LocalJournalStore.resetAfterDataWipe,
-    );
-    await _attempt(
-      failures,
-      'dream journal writer shutdown',
-      DreamService.instance.resetAfterDataWipe,
-    );
-    await _attempt(
-      failures,
-      'dream theme writer shutdown',
-      DreamThemeService.instance.resetAfterDataWipe,
-    );
+    final recordDrainStart = failures.length;
+    await _attempt(failures, 'journal writer shutdown',
+        LocalJournalStore.resetAfterDataWipe);
+    await _attempt(failures, 'dream journal writer shutdown',
+        DreamService.instance.resetAfterDataWipe);
+    await _attempt(failures, 'dream theme writer shutdown',
+        DreamThemeService.instance.resetAfterDataWipe);
+    if (failures.length != recordDrainStart) {
+      throw NeuraDataWipeException(List<String>.unmodifiable(failures));
+    }
     await _attempt(
       failures,
       'guided support preference removal',

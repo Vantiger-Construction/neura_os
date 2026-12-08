@@ -21,8 +21,9 @@ class DreamService {
     key: storageKey,
     label: 'dream entries',
     legacyKey: legacyStorageKey,
+    validateRecord: DreamEntry.validateStoredMap,
     readLegacy: (prefs) {
-      final decoded = jsonDecode(prefs.getString(legacyStorageKey) ?? '[]');
+      final decoded = jsonDecode(prefs.getString(legacyStorageKey)!);
       if (decoded is! List || decoded.any((row) => row is! Map)) {
         throw const FormatException('Invalid legacy dream list.');
       }
@@ -43,9 +44,10 @@ class DreamService {
       final dreams = (await _records.read()).map(DreamEntry.fromMap).toList()
         ..sort((a, b) => b.date.compareTo(a.date));
       return dreams;
-    } catch (e, st) {
-      await _selfHeal.recordError('DreamService.loadDreams', e, st);
-      return [];
+    } catch (_, st) {
+      await _selfHeal.recordError('DreamService.loadDreams',
+          StateError('Dream records unavailable.'), st);
+      rethrow;
     }
   }
 
@@ -60,6 +62,9 @@ class DreamService {
 
   Future<void> deleteDream(String id) =>
       _records.update((rows) => rows.removeWhere((row) => row['id'] == id));
+
+  Future<void> migrateLegacy() => _records.migrateLegacy();
+  void suspendForDataWipe() => _records.suspendForDataWipe();
 
   /// Revokes and drains dream writes for a local-data wipe.
   Future<void> resetAfterDataWipe() => _records.resetAfterDataWipe();

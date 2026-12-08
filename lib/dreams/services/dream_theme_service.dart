@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:cryptography/cryptography.dart';
+import '../../shared/services/self_heal_service.dart';
 
 import '../../core/memory/encrypted_record_store.dart';
 import '../models/dream_entry.dart';
@@ -41,8 +43,9 @@ class DreamThemeService {
     key: storageKey,
     label: 'dream themes',
     legacyKey: legacyStorageKey,
+    validateRecord: DreamEntry.validateStoredMap,
     readLegacy: (prefs) {
-      final decoded = jsonDecode(prefs.getString(legacyStorageKey) ?? '[]');
+      final decoded = jsonDecode(prefs.getString(legacyStorageKey)!);
       if (decoded is! List || decoded.any((row) => row is! Map)) {
         throw const FormatException('Invalid legacy dream list.');
       }
@@ -55,31 +58,64 @@ class DreamThemeService {
 
   List<DreamEntry> _entries = [];
   bool _loaded = false;
+  int _revision = 0;
+  bool _suspended = false;
 
-  List<DreamEntry> get entries =>
-      List.unmodifiable(_entries..sort((a, b) => a.date.compareTo(b.date)));
+  List<DreamEntry> get entries {
+    if (_suspended) return const [];
+    if (!_loaded) throw StateError('Dream themes are unavailable; reload.');
+    return List.unmodifiable([..._entries]..sort((a, b) => a.date.compareTo(b.date)));
+  }
 
-  /// Loads the dreams once. If they cannot be read the list stays empty and
-  /// not loaded (a later call retries); the stored copy is never removed.
+  Future<void> migrateLegacy() => _records.migrateLegacy();
+
+  int _begin() {
+    if (_suspended) throw StateError('Dream themes unavailable during wipe.');
+    _loaded = false;
+    return ++_revision;
+  }
+
+  void _publish(int revision, List<DreamEntry> entries) {
+    if (_suspended || revision != _revision) return;
+    _entries = entries;
+    _loaded = true;
+  }
+
   Future<void> load() async {
-    if (_loaded) return;
+    final revision = _begin();
+    final generation = _records.generation;
     try {
-      _entries = (await _records.read()).map(DreamEntry.fromMap).toList();
-      _loaded = true;
-    } catch (_) {
-      _entries = [];
+      final rows = await _records.read();
+      _records.requireGeneration(generation);
+      _publish(revision, rows.map(DreamEntry.fromMap).toList());
+    } catch (_, stack) {
+      if (revision == _revision && !_suspended) {
+        _entries = [];
+        _loaded = false;
+        await SelfHealService.instance.recordError('DreamThemeService.load',
+            StateError('Dream themes unavailable.'), stack);
+      }
+      rethrow;
     }
   }
 
-  /// Forgets cached dreams and revokes and drains writes for a wipe.
-  Future<void> resetAfterDataWipe() async {
+  void suspendForDataWipe() {
+    _suspended = true;
+    ++_revision;
     _entries = [];
     _loaded = false;
+    _records.suspendForDataWipe();
+  }
+
+  Future<void> resetAfterDataWipe() async {
+    suspendForDataWipe();
     await _records.resetAfterDataWipe();
   }
 
-  /// Re-admits reads and writes after a completed wipe.
-  void resumeAfterDataWipe() => _records.resumeAfterDataWipe();
+  void resumeAfterDataWipe() {
+    _records.resumeAfterDataWipe();
+    _suspended = false;
+  }
 
   /// Naive keyword-based theme detection to avoid external dependencies.
   List<String> detectThemes(String text) {
@@ -122,26 +158,46 @@ class DreamThemeService {
   Future<void> addDream({
     required DateTime date,
     required String text,
+    String? operationId,
   }) async {
-    final entry =
-        DreamEntry(date: date, description: text, tags: detectThemes(text));
-    // (The legacy `text:` constructor parameter is ignored by DreamEntry,
-    // which used to save every dream here with an empty description.)
-    // Read and append in one queued step, so an unreadable store or a
-    // concurrent add is never overwritten by this process's cache.
-    final saved = await _records.update((rows) {
-      rows.add(entry.toMap());
-      return rows.map(DreamEntry.fromMap).toList();
-    });
-    _entries = saved;
-    _loaded = true;
+    final revision = _begin();
+    final generation = _records.generation;
+    // Compatibility fallback: same exact date/text is one logical request.
+    // New callers should retain a random operation ID across retries.
+    try {
+      final saved = await _records.update((rows) async {
+        final id = operationId ?? 'theme_${base64UrlEncode((await Sha256().hash(
+            utf8.encode(jsonEncode([date.toUtc().toIso8601String(), text])))).bytes)}';
+        _records.requireGeneration(generation);
+        final entry = DreamEntry(id: id, date: date, description: text,
+            tags: detectThemes(text));
+        final index = rows.indexWhere((row) => row['id'] == id);
+        if (index < 0) {
+          rows.add(entry.toMap());
+        } else {
+          final existing = DreamEntry.fromMap(rows[index]);
+          if (existing.date.toUtc() != date.toUtc() || existing.text != text) {
+            throw StateError('Dream operation ID already used.');
+          }
+        }
+        return rows.map(DreamEntry.fromMap).toList();
+      });
+      _records.requireGeneration(generation);
+      _publish(revision, saved);
+    } catch (_) {
+      if (revision == _revision && !_suspended) {
+        _entries = [];
+        _loaded = false;
+      }
+      rethrow;
+    }
   }
 
   /// Aggregate recurring themes across all dreams.
   Future<Map<String, int>> themeCounts() async {
     await load();
     final Map<String, int> counts = {};
-    for (final d in _entries) {
+    for (final d in entries) {
       for (final t in d.themes) {
         counts[t] = (counts[t] ?? 0) + 1;
       }
@@ -153,7 +209,7 @@ class DreamThemeService {
   Future<DreamThemeSummary> computeSummary({int days = 7}) async {
     await load();
     final cutoff = DateTime.now().subtract(Duration(days: days));
-    final recent = _entries.where((d) => d.date.isAfter(cutoff)).toList();
+    final recent = entries.where((d) => d.date.isAfter(cutoff)).toList();
 
     if (recent.isEmpty) return const DreamThemeSummary.empty();
 

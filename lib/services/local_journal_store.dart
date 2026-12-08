@@ -26,8 +26,9 @@ class LocalJournalStore {
     key: storageKey,
     label: 'journal entries',
     legacyKey: legacyStorageKey,
+    validateRecord: (row) { JournalEntry.fromMap(row); },
     readLegacy: (prefs) {
-      final raw = prefs.getStringList(legacyStorageKey) ?? const <String>[];
+      final raw = prefs.getStringList(legacyStorageKey)!;
       return [
         for (final encoded in raw)
           switch (jsonDecode(encoded)) {
@@ -37,6 +38,12 @@ class LocalJournalStore {
       ];
     },
   );
+
+  static Future<void> migrateLegacy() => _records.migrateLegacy();
+  static void suspendForDataWipe() => _records.suspendForDataWipe();
+  static int get generation => _records.generation;
+  static void requireGeneration(int generation) =>
+      _records.requireGeneration(generation);
 
   /// Revokes and drains journal writes for a local-data wipe.
   static Future<void> resetAfterDataWipe() => _records.resetAfterDataWipe();
@@ -103,6 +110,14 @@ class LocalJournalStore {
 
   Future<void> saveEntries(List<JournalEntry> entries) =>
       _records.write(_encode(entries));
+
+  Future<List<JournalEntry>> updateEntries(
+    Future<List<JournalEntry>> Function(List<JournalEntry>) change,
+  ) => _records.update((rows) async {
+    final merged = await change(rows.map(JournalEntry.fromMap).toList());
+    rows..clear()..addAll(_encode(merged));
+    return merged;
+  });
 
   static List<Map<String, dynamic>> _encode(Iterable<JournalEntry> entries) =>
       (entries.toList()

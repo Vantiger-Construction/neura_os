@@ -241,6 +241,7 @@ class WipePreferencesStore extends SharedPreferencesStorePlatform {
   bool ignoreClear = false;
   final refusedWrites = <String>{};
   final misreportedWrites = <String>{};
+  final ignoredWrites = <String>{};
   final refusedRemovals = <String>{};
   final ignoredRemovals = <String>{};
   Future<void> Function(String key)? beforeSet;
@@ -280,7 +281,7 @@ class WipePreferencesStore extends SharedPreferencesStorePlatform {
     await beforeSet?.call(key);
     await beforeSetValue?.call(key);
     if (refusedWrites.contains(key)) return false;
-    data[key] = value;
+    if (!ignoredWrites.contains(key)) data[key] = value;
     return !misreportedWrites.contains(key);
   }
 }

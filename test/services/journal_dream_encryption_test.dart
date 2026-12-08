@@ -208,6 +208,12 @@ void main() {
             date: DateTime.utc(2026, 5, 7), text: 'Synthetic flying dream');
         expect(service.entries.map((d) => d.text),
             ['Synthetic falling dream', 'Synthetic flying dream']);
+        await service.resetAfterDataWipe();
+        service.resumeAfterDataWipe();
+        await NeuraPrefsCache.prefs.reload();
+        await service.load();
+        expect(service.entries.map((d) => d.text),
+            ['Synthetic falling dream', 'Synthetic flying dream']);
         final raw = fixture.preferences
             .data[_platform(DreamThemeService.storageKey)] as String;
         expect(raw, isNot(contains('Synthetic')));
