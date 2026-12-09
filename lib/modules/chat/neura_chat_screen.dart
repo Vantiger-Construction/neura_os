@@ -1795,6 +1795,28 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
 
   bool _manualSendPending = false;
 
+  static bool get _desktopComposer => switch (defaultTargetPlatform) {
+        TargetPlatform.windows ||
+        TargetPlatform.linux ||
+        TargetPlatform.macOS =>
+          true,
+        _ => false,
+      };
+
+  /// Enter sends; Shift+Enter falls through to the editor as a new line.
+  /// Enter that confirms an IME composition is left to the editor.
+  KeyEventResult _composerKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent ||
+        (event.logicalKey != LogicalKeyboardKey.enter &&
+            event.logicalKey != LogicalKeyboardKey.numpadEnter) ||
+        HardwareKeyboard.instance.isShiftPressed ||
+        _controller.value.composing.isValid) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent) _sendFromComposer();
+    return KeyEventResult.handled;
+  }
+
   Future<void> _sendFromComposer() async {
     if (_manualSendPending || _turnEnding) return;
     if (!_listening && !_startingListening && !_voiceInput.isListening) {
@@ -3977,46 +3999,61 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
               child: Row(
                 children: [
                   Expanded(
-                    child: TextField(
-                      // A fresh editor state drops the previous route/turn's
-                      // undo stack as well as its visible draft.
-                      key: ValueKey(
-                        _localSelected ? 'offline-$_localSerial' : 'standard',
-                      ),
-                      controller: _controller,
-                      inputFormatters: _localSelected
-                          ? [
-                              TextInputFormatter.withFunction((
-                                oldValue,
-                                newValue,
-                              ) {
-                                // Check code units first to avoid encoding an
-                                // unbounded paste or combining-character cluster.
-                                if (newValue.text.length > 2048 ||
-                                    utf8.encode(newValue.text).length > 2048) {
-                                  return oldValue;
-                                }
-                                return newValue;
-                              }),
-                            ]
-                          : _localOllama
-                              ? const [NeuraOllamaTextInputFormatter()]
+                    child: Focus(
+                      canRequestFocus: false,
+                      skipTraversal: true,
+                      onKeyEvent: _composerKey,
+                      child: TextField(
+                        // A fresh editor state drops the previous route/turn's
+                        // undo stack as well as its visible draft.
+                        key: ValueKey(
+                          _localSelected ? 'offline-$_localSerial' : 'standard',
+                        ),
+                        controller: _controller,
+                        // Grows with the draft; Enter sends from a hardware
+                        // keyboard and Shift+Enter starts a new line. Touch
+                        // keyboards keep their Send key.
+                        minLines: 1,
+                        maxLines: 6,
+                        keyboardType: TextInputType.multiline,
+                        textInputAction: _desktopComposer
+                            ? TextInputAction.newline
+                            : TextInputAction.send,
+                        inputFormatters: _localSelected
+                            ? [
+                                TextInputFormatter.withFunction((
+                                  oldValue,
+                                  newValue,
+                                ) {
+                                  // Check code units first to avoid encoding an
+                                  // unbounded paste or combining-character cluster.
+                                  if (newValue.text.length > 2048 ||
+                                      utf8.encode(newValue.text).length >
+                                          2048) {
+                                    return oldValue;
+                                  }
+                                  return newValue;
+                                }),
+                              ]
+                            : _localOllama
+                                ? const [NeuraOllamaTextInputFormatter()]
+                                : null,
+                        enabled: true,
+                        enableIMEPersonalizedLearning: !_localSelected,
+                        onSubmitted: (_) => _sendFromComposer(),
+                        decoration: InputDecoration(
+                          hintText: _listening
+                              ? 'Listening…'
+                              : (_busy
+                                  ? 'Type to interrupt Neura…'
+                                  : (_continuousMode
+                                      ? 'Getting ready to listen…'
+                                      : 'Talk to Neura…')),
+                          helperText: _listening && _waitingForMore
+                              ? "Take your time, I'm listening."
                               : null,
-                      enabled: true,
-                      enableIMEPersonalizedLearning: !_localSelected,
-                      onSubmitted: (_) => _sendFromComposer(),
-                      decoration: InputDecoration(
-                        hintText: _listening
-                            ? 'Listening…'
-                            : (_busy
-                                ? 'Type to interrupt Neura…'
-                                : (_continuousMode
-                                    ? 'Getting ready to listen…'
-                                    : 'Talk to Neura…')),
-                        helperText: _listening && _waitingForMore
-                            ? "Take your time, I'm listening."
-                            : null,
-                        border: const OutlineInputBorder(),
+                          border: const OutlineInputBorder(),
+                        ),
                       ),
                     ),
                   ),

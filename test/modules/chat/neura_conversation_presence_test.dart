@@ -1043,6 +1043,22 @@ void main() {
     });
   }
 
+  conversationTest('Enter sends and Shift+Enter keeps writing', (tester) async {
+    await chat(tester);
+    await tester.enterText(find.byType(TextField), 'Synthetic first line');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await drain(tester);
+    expect(payloads, isEmpty);
+    await tester.enterText(
+        find.byType(TextField), 'Synthetic first line\nsecond line');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await drain(tester);
+    expect(payloads, hasLength(1));
+    expect(find.text('Synthetic first line\nsecond line'), findsOneWidget);
+  });
+
   conversationTest(
     'background clears thinking before native speech stop acknowledges',
     (tester) async {
