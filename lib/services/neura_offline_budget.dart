@@ -16,10 +16,34 @@ enum NeuraOfflineBudget {
   /// Most recent turns considered before the byte cap applies (Rust matches).
   static const maxTurns = 16;
 
+  /// Turns given up beyond the minimum when the window overflows, so the
+  /// next few exchanges append to an unchanged prefix.
+  static const refillTurns = 4;
+
+  /// Bytes the window is cut back to after an overflow.
+  int get refillBytes => contextBytes * 2 ~/ 3;
+
+  /// A content-free key for matching a turn against the previous window. It
+  /// keeps no copy of the text.
+  static String fingerprint(Map<String, dynamic> message) {
+    final text = message['content'];
+    return text is String
+        ? '${message['role']}:${text.length}:${text.hashCode}'
+        : '${message['role']}:?';
+  }
+
   /// Preserve the newest user turn and whole older turns within the byte cap.
   /// Never truncate user text or include an orphaned assistant response.
+  ///
+  /// [previous] holds the [fingerprint]s of the history turns sent last time.
+  /// Ollama reuses its cached prompt evaluation only up to the first changed
+  /// byte, and on a laptop CPU re-reading ~1,000 tokens takes minutes. So a
+  /// window that still fits keeps its first turn and only grows; one that
+  /// overflows is cut back to [refillBytes] and [refillTurns] fewer turns,
+  /// instead of losing one turn per request and shifting the prefix on every
+  /// reply.
   List<Map<String, dynamic>> retain(List<Map<String, dynamic>> messages,
-      {String threadContext = ''}) {
+      {String threadContext = '', List<String> previous = const []}) {
     if (messages.isEmpty || messages.last['role'] != 'user') {
       throw StateError('An offline request needs a new user message.');
     }
@@ -31,10 +55,11 @@ enum NeuraOfflineBudget {
     final useThread = threadContext.isNotEmpty &&
         threadBytes <= 450 &&
         threadBytes + utf8.encode(newest).length <= contextBytes;
+    final turnCap = useThread ? maxTurns - 1 : maxTurns;
     var bytes = useThread ? threadBytes : 0;
-    final retained = <Map<String, dynamic>>[];
-    for (final message
-        in messages.reversed.take(useThread ? maxTurns - 1 : maxTurns)) {
+    // Sizes of the newest turns that fit, oldest first.
+    final sizes = <int>[];
+    for (final message in messages.reversed.take(turnCap)) {
       final text = message['content'];
       if (text is! String ||
           (message['role'] != 'user' && message['role'] != 'assistant')) {
@@ -42,14 +67,36 @@ enum NeuraOfflineBudget {
       }
       final size = utf8.encode(text).length;
       if (bytes + size > contextBytes) {
-        if (retained.isEmpty) {
+        if (sizes.isEmpty) {
           throw StateError('Shorten this message or choose Standard context.');
         }
         break;
       }
       bytes += size;
-      retained.insert(0, Map<String, dynamic>.of(message));
+      sizes.insert(0, size);
     }
+    // The oldest start the caps allow.
+    final earliest = messages.length - sizes.length;
+    var start = earliest;
+    final anchor = _anchor(messages, previous);
+    if (anchor != null && anchor >= earliest) {
+      start = anchor;
+    } else if (anchor != null) {
+      // The previous window overflowed: cut back to the low-water marks.
+      for (var i = earliest; i < messages.length - 1; i++) {
+        if (messages[i]['role'] == 'user' &&
+            bytes <= refillBytes &&
+            messages.length - i <= turnCap - refillTurns) {
+          start = i;
+          break;
+        }
+        bytes -= sizes[i - earliest];
+      }
+    }
+    final retained = [
+      for (final message in messages.skip(start))
+        Map<String, dynamic>.of(message)
+    ];
     while (retained.first['role'] != 'user') {
       retained.removeAt(0);
     }
@@ -57,6 +104,21 @@ enum NeuraOfflineBudget {
       retained.insert(0, {'role': 'user', 'content': threadContext});
     }
     return retained;
+  }
+
+  /// Where the previous window starts in [messages], if it is there intact
+  /// and followed by at least the new request.
+  static int? _anchor(
+      List<Map<String, dynamic>> messages, List<String> previous) {
+    if (previous.isEmpty) return null;
+    for (var s = messages.length - 1 - previous.length; s >= 0; s--) {
+      var match = true;
+      for (var k = 0; k < previous.length && match; k++) {
+        match = fingerprint(messages[s + k]) == previous[k];
+      }
+      if (match) return s;
+    }
+    return null;
   }
 }
 
