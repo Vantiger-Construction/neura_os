@@ -1810,11 +1810,42 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         (event.logicalKey != LogicalKeyboardKey.enter &&
             event.logicalKey != LogicalKeyboardKey.numpadEnter) ||
         HardwareKeyboard.instance.isShiftPressed ||
-        _controller.value.composing.isValid) {
+        _composingText) {
       return KeyEventResult.ignored;
     }
-    if (event is KeyDownEvent) _sendFromComposer();
+    if (event is KeyDownEvent) _submitComposer();
     return KeyEventResult.handled;
+  }
+
+  /// An IME composition with text still open; a collapsed range is not one.
+  bool get _composingText {
+    final composing = _controller.value.composing;
+    return composing.isValid && !composing.isCollapsed;
+  }
+
+  bool _composerSubmitting = false;
+
+  /// One send per draft. Enter, the keyboard's Send action and the Send
+  /// button cannot start a second send of the same draft while the first is
+  /// still interrupting a reply or closing the microphone. The guard lifts
+  /// once the draft is consumed, so typing to interrupt keeps working.
+  void _submitComposer() {
+    if (_composerSubmitting) return;
+    _composerSubmitting = true;
+    var released = false;
+    late final VoidCallback onChange;
+    void release() {
+      if (released) return;
+      released = true;
+      if (mounted) _controller.removeListener(onChange);
+      _composerSubmitting = false;
+    }
+
+    onChange = () {
+      if (_controller.text.isEmpty) release();
+    };
+    _controller.addListener(onChange);
+    unawaited(_sendFromComposer().whenComplete(release));
   }
 
   Future<void> _sendFromComposer() async {
@@ -4040,7 +4071,9 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
                                 : null,
                         enabled: true,
                         enableIMEPersonalizedLearning: !_localSelected,
-                        onSubmitted: (_) => _sendFromComposer(),
+                        onSubmitted: (_) {
+                          if (!_composingText) _submitComposer();
+                        },
                         decoration: InputDecoration(
                           hintText: _listening
                               ? 'Listening…'
@@ -4091,7 +4124,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
                     tooltip: _busy ? 'Interrupt and send' : 'Send',
                     onPressed: _localSelected && !_localSession.canSend
                         ? null
-                        : _sendFromComposer,
+                        : _submitComposer,
                     icon: const Icon(Icons.send),
                   ),
                 ],
