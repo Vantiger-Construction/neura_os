@@ -108,6 +108,10 @@ class NeuraAiService {
 
   static const _maxToolRounds = 4;
 
+  /// Fingerprints (no text) of the history turns in the last offline window,
+  /// so the next request keeps the same prompt prefix for Ollama's cache.
+  List<String> _offlineWindow = const [];
+
   final NeuraLlmDiagnostics _diagnostics = NeuraLlmDiagnostics.instance;
   final NeuraSecureModelRouter _modelRouter;
   final bool Function()? _configuredReader;
@@ -419,11 +423,21 @@ class NeuraAiService {
         final recent = offlineBudget.retain(
           localMessages,
           threadContext: threadContext,
+          previous: _offlineWindow,
         );
         if (careContextMessage.isNotEmpty &&
             !recent.any((m) => m['content'] == careContextMessage)) {
           throw StateError('Shorten the selected context or newest message.');
         }
+        // The thread brief and care note are per-request framing, not turns
+        // of the transcript the next window can start from.
+        _offlineWindow = [
+          for (final m in recent)
+            if (!(threadContext.isNotEmpty && m['content'] == threadContext) &&
+                !(careContextMessage.isNotEmpty &&
+                    m['content'] == careContextMessage))
+              NeuraOfflineBudget.fingerprint(m)
+        ];
         // The small local model reads subtext less reliably and only sees a
         // few recent turns, so pass one tentative, locally computed line: how
         // the newest message sounds, or else a clear feeling from an earlier
