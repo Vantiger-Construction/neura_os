@@ -36,9 +36,16 @@ class AvatarSignals {
   /// 0..1 recommended.
   final double energy;
 
-  /// Optional one-shot actions.
+  /// Optional one-shot actions. These are true only for the instant a pulse
+  /// is announced; renderers that paint later should watch [waveSeq] and
+  /// [blinkSeq] instead.
   final bool wave;
   final bool blink;
+
+  /// Increments once per wave/blink pulse, so a renderer can notice a pulse
+  /// it did not observe live and play it exactly once.
+  final int waveSeq;
+  final int blinkSeq;
 
   const AvatarSignals({
     this.isListening = false,
@@ -49,6 +56,8 @@ class AvatarSignals {
     this.energy = 0.5,
     this.wave = false,
     this.blink = false,
+    this.waveSeq = 0,
+    this.blinkSeq = 0,
   });
 
   AvatarSignals copyWith({
@@ -60,6 +69,8 @@ class AvatarSignals {
     double? energy,
     bool? wave,
     bool? blink,
+    int? waveSeq,
+    int? blinkSeq,
   }) {
     return AvatarSignals(
       isListening: isListening ?? this.isListening,
@@ -70,6 +81,8 @@ class AvatarSignals {
       energy: energy ?? this.energy,
       wave: wave ?? this.wave,
       blink: blink ?? this.blink,
+      waveSeq: waveSeq ?? this.waveSeq,
+      blinkSeq: blinkSeq ?? this.blinkSeq,
     );
   }
 }

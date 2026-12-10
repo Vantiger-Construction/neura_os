@@ -95,6 +95,8 @@ import '../../widgets/neura_context_receipt_chip.dart';
 import '../core/ai_engine.dart';
 import '../core/app_log.dart';
 import '../support/guided_support_screen.dart';
+import '../../avatar/avatar_reactive_ring.dart';
+import 'neura_chat_visuals.dart';
 import 'neura_reply_text.dart';
 import 'neura_voice_destinations.dart';
 
@@ -680,7 +682,9 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     final playbook =
         scan.crisis ? CrisisPlaybookSurface.select(scan, text) : null;
     final reply = scan.crisis
-        ? '${SupportResources.forLocale(Localizations.localeOf(context).toLanguageTag())}'
+        // The device locale: the app's resolved locale falls back to en-US
+        // and would show US lines everywhere.
+        ? '${SupportResources.forLocale(WidgetsBinding.instance.platformDispatcher.locale.toLanguageTag())}'
             '${playbook == null ? '' : '\n\n${CrisisPlaybookSurface.format(playbook)}'}'
         : await _replyLocalWithPresence(text);
     if (!mounted ||
@@ -1798,6 +1802,59 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   }
 
   bool _manualSendPending = false;
+
+  static bool get _desktopComposer => switch (defaultTargetPlatform) {
+        TargetPlatform.windows ||
+        TargetPlatform.linux ||
+        TargetPlatform.macOS =>
+          true,
+        _ => false,
+      };
+
+  /// Enter sends; Shift+Enter falls through to the editor as a new line.
+  /// Enter that confirms an IME composition is left to the editor.
+  KeyEventResult _composerKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent ||
+        (event.logicalKey != LogicalKeyboardKey.enter &&
+            event.logicalKey != LogicalKeyboardKey.numpadEnter) ||
+        HardwareKeyboard.instance.isShiftPressed ||
+        _composingText) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent) _submitComposer();
+    return KeyEventResult.handled;
+  }
+
+  /// An IME composition with text still open; a collapsed range is not one.
+  bool get _composingText {
+    final composing = _controller.value.composing;
+    return composing.isValid && !composing.isCollapsed;
+  }
+
+  bool _composerSubmitting = false;
+
+  /// One send per draft. Enter, the keyboard's Send action and the Send
+  /// button cannot start a second send of the same draft while the first is
+  /// still interrupting a reply or closing the microphone. The guard lifts
+  /// once the draft is consumed, so typing to interrupt keeps working.
+  void _submitComposer() {
+    if (_composerSubmitting) return;
+    _composerSubmitting = true;
+    var released = false;
+    late final VoidCallback onChange;
+    void release() {
+      if (released) return;
+      released = true;
+      if (mounted) _controller.removeListener(onChange);
+      _composerSubmitting = false;
+    }
+
+    onChange = () {
+      if (_controller.text.isEmpty) release();
+    };
+    _controller.addListener(onChange);
+    unawaited(_sendFromComposer().whenComplete(release));
+  }
 
   Future<void> _sendFromComposer() async {
     if (_manualSendPending || _turnEnding) return;
@@ -3676,11 +3733,15 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    AvatarView(
-                      spec: AvatarRegistry.byId(id),
+                    // A halo that shows listening, thinking and speaking.
+                    AvatarReactiveRing(
                       controller: AvatarGlobals.controller,
-                      size: 96,
-                      showAura: false,
+                      child: AvatarView(
+                        spec: AvatarRegistry.byId(id),
+                        controller: AvatarGlobals.controller,
+                        size: 96,
+                        showAura: false,
+                      ),
                     ),
                     const SizedBox(width: 8),
                     Flexible(child: badge!),
@@ -3738,131 +3799,177 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
                   final align = line.isUser
                       ? Alignment.centerRight
                       : Alignment.centerLeft;
-                  final color = line.isUser
-                      ? Colors.blueGrey.shade700
-                      : Colors.grey.shade900;
+                  final colors =
+                      NeuraBubbleColors.of(context, isUser: line.isUser);
+                  final caption =
+                      Theme.of(context).colorScheme.onSurfaceVariant;
 
                   final agentCaption = line.agentCaption;
 
-                  return Align(
-                    alignment: align,
-                    child: Column(
-                      crossAxisAlignment: line.isUser
-                          ? CrossAxisAlignment.end
-                          : CrossAxisAlignment.start,
-                      children: [
-                        if (agentCaption != null)
-                          Padding(
-                            padding: const EdgeInsets.only(left: 4, bottom: 2),
-                            child: Text(
-                              agentCaption,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .labelSmall
-                                  ?.copyWith(color: Colors.white70),
+                  return NeuraBubbleEntrance(
+                    createdAt: line.createdAt,
+                    fromRight: line.isUser,
+                    child: Align(
+                      alignment: align,
+                      child: Column(
+                        crossAxisAlignment: line.isUser
+                            ? CrossAxisAlignment.end
+                            : CrossAxisAlignment.start,
+                        children: [
+                          if (agentCaption != null)
+                            Padding(
+                              padding:
+                                  const EdgeInsets.only(left: 4, bottom: 2),
+                              child: Text(
+                                agentCaption,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .labelSmall
+                                    ?.copyWith(color: caption),
+                              ),
                             ),
-                          ),
-                        Container(
-                          margin: const EdgeInsets.symmetric(vertical: 6),
-                          padding: const EdgeInsets.all(12),
-                          constraints: const BoxConstraints(maxWidth: 560),
-                          decoration: BoxDecoration(
-                            color: color,
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              if (line.imageBase64 != null)
-                                Row(
+                          Container(
+                            margin: const EdgeInsets.only(top: 6, bottom: 2),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 11,
+                            ),
+                            constraints: const BoxConstraints(maxWidth: 560),
+                            decoration: BoxDecoration(
+                              color: colors.background,
+                              borderRadius:
+                                  neuraBubbleRadius(isUser: line.isUser),
+                            ),
+                            child: DefaultTextStyle.merge(
+                              style: TextStyle(color: colors.foreground),
+                              child: IconTheme.merge(
+                                data: IconThemeData(color: colors.muted),
+                                child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    const Icon(
-                                      Icons.image,
-                                      size: 16,
-                                      color: Colors.white70,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Flexible(
-                                      child: Text(
-                                        line.text.isEmpty ? '…' : line.text,
+                                    if (line.imageBase64 != null)
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Icon(
+                                            Icons.image,
+                                            size: 16,
+                                            color: colors.muted,
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Flexible(
+                                            child: Text(
+                                              line.text.isEmpty
+                                                  ? '…'
+                                                  : line.text,
+                                            ),
+                                          ),
+                                        ],
+                                      )
+                                    else if (!line.isUser &&
+                                        line.text.isEmpty &&
+                                        !line.interrupted &&
+                                        _localOllama &&
+                                        _busy &&
+                                        identical(line, _activeBotLine))
+                                      // On-device replies arrive whole after a
+                                      // long wait; say so instead of a bare
+                                      // ellipsis. Static text: no timer, no
+                                      // frames while waiting.
+                                      Text(
+                                        kOfflineThinkingText,
+                                        style: TextStyle(
+                                          fontStyle: FontStyle.italic,
+                                          color: colors.muted,
+                                        ),
+                                      )
+                                    else if (!line.isUser &&
+                                        line.text.isEmpty &&
+                                        !line.interrupted &&
+                                        _busy &&
+                                        identical(line, _activeBotLine))
+                                      // Cloud replies stream in: a short animated
+                                      // wait (still under reduced motion).
+                                      const Padding(
+                                        padding:
+                                            EdgeInsets.symmetric(vertical: 4),
+                                        child: NeuraThinkingDots(),
+                                      )
+                                    else if (line.isUser || line.text.isEmpty)
+                                      Text(line.text.isEmpty ? '…' : line.text)
+                                    else
+                                      NeuraReplyText.widget(line.text),
+                                    if (line.interrupted) ...[
+                                      const SizedBox(height: 6),
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.stop_circle_outlined,
+                                            size: 14,
+                                            color: colors.muted,
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            'Interrupted',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: colors.muted,
+                                            ),
+                                          ),
+                                        ],
                                       ),
-                                    ),
-                                  ],
-                                )
-                              else if (!line.isUser &&
-                                  line.text.isEmpty &&
-                                  !line.interrupted &&
-                                  _localOllama &&
-                                  _busy &&
-                                  identical(line, _activeBotLine))
-                                // On-device replies arrive whole after a
-                                // long wait; say so instead of a bare
-                                // ellipsis. Static text: no timer, no
-                                // frames while waiting.
-                                const Text(
-                                  kOfflineThinkingText,
-                                  style: TextStyle(
-                                    fontStyle: FontStyle.italic,
-                                    color: Colors.white70,
-                                  ),
-                                )
-                              else if (line.isUser || line.text.isEmpty)
-                                Text(line.text.isEmpty ? '…' : line.text)
-                              else
-                                NeuraReplyText.widget(line.text),
-                              if (line.interrupted) ...[
-                                const SizedBox(height: 6),
-                                const Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.stop_circle_outlined,
-                                      size: 14,
-                                      color: Colors.white70,
-                                    ),
-                                    SizedBox(width: 4),
-                                    Text(
-                                      'Interrupted',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        color: Colors.white70,
+                                    ],
+                                    if (line.failed && _retryable(line))
+                                      Align(
+                                        alignment: Alignment.centerLeft,
+                                        // Rebuilds as the composer changes, so the
+                                        // button is off while a draft is typed.
+                                        child: ValueListenableBuilder(
+                                          valueListenable: _controller,
+                                          builder: (context, _, __) =>
+                                              TextButton.icon(
+                                            onPressed: _canRetryNow
+                                                ? () => _retry(line)
+                                                : null,
+                                            icon: const Icon(Icons.refresh,
+                                                size: 16),
+                                            label: const Text('Try again'),
+                                          ),
+                                        ),
                                       ),
-                                    ),
+                                    if (!line.isUser &&
+                                        line.contextReceipt !=
+                                            null) ...<Widget>[
+                                      const SizedBox(height: 6),
+                                      NeuraContextReceiptChip(
+                                        receipt: line.contextReceipt!,
+                                      ),
+                                    ],
+                                    if (_canRate(line)) _ratingRow(line),
                                   ],
                                 ),
-                              ],
-                              if (line.failed && _retryable(line))
-                                Align(
-                                  alignment: Alignment.centerLeft,
-                                  // Rebuilds as the composer changes, so the
-                                  // button is off while a draft is typed.
-                                  child: ValueListenableBuilder(
-                                    valueListenable: _controller,
-                                    builder: (context, _, __) =>
-                                        TextButton.icon(
-                                      onPressed: _canRetryNow
-                                          ? () => _retry(line)
-                                          : null,
-                                      icon: const Icon(Icons.refresh, size: 16),
-                                      label: const Text('Try again'),
-                                    ),
-                                  ),
-                                ),
-                              if (!line.isUser &&
-                                  line.contextReceipt != null) ...<Widget>[
-                                const SizedBox(height: 6),
-                                NeuraContextReceiptChip(
-                                  receipt: line.contextReceipt!,
-                                ),
-                              ],
-                              if (_canRate(line)) _ratingRow(line),
-                            ],
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            child: Text(
+                              neuraBubbleTime(context, line.createdAt),
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .labelSmall
+                                  ?.copyWith(
+                                    color: caption.withValues(alpha: 0.8),
+                                    fontSize: 10,
+                                  ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   );
                 },
@@ -3931,46 +4038,63 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
               child: Row(
                 children: [
                   Expanded(
-                    child: TextField(
-                      // A fresh editor state drops the previous route/turn's
-                      // undo stack as well as its visible draft.
-                      key: ValueKey(
-                        _localSelected ? 'offline-$_localSerial' : 'standard',
-                      ),
-                      controller: _controller,
-                      inputFormatters: _localSelected
-                          ? [
-                              TextInputFormatter.withFunction((
-                                oldValue,
-                                newValue,
-                              ) {
-                                // Check code units first to avoid encoding an
-                                // unbounded paste or combining-character cluster.
-                                if (newValue.text.length > 2048 ||
-                                    utf8.encode(newValue.text).length > 2048) {
-                                  return oldValue;
-                                }
-                                return newValue;
-                              }),
-                            ]
-                          : _localOllama
-                              ? const [NeuraOllamaTextInputFormatter()]
+                    child: Focus(
+                      canRequestFocus: false,
+                      skipTraversal: true,
+                      onKeyEvent: _composerKey,
+                      child: TextField(
+                        // A fresh editor state drops the previous route/turn's
+                        // undo stack as well as its visible draft.
+                        key: ValueKey(
+                          _localSelected ? 'offline-$_localSerial' : 'standard',
+                        ),
+                        controller: _controller,
+                        // Grows with the draft; Enter sends from a hardware
+                        // keyboard and Shift+Enter starts a new line. Touch
+                        // keyboards keep their Send key.
+                        minLines: 1,
+                        maxLines: 6,
+                        keyboardType: TextInputType.multiline,
+                        textInputAction: _desktopComposer
+                            ? TextInputAction.newline
+                            : TextInputAction.send,
+                        inputFormatters: _localSelected
+                            ? [
+                                TextInputFormatter.withFunction((
+                                  oldValue,
+                                  newValue,
+                                ) {
+                                  // Check code units first to avoid encoding an
+                                  // unbounded paste or combining-character cluster.
+                                  if (newValue.text.length > 2048 ||
+                                      utf8.encode(newValue.text).length >
+                                          2048) {
+                                    return oldValue;
+                                  }
+                                  return newValue;
+                                }),
+                              ]
+                            : _localOllama
+                                ? const [NeuraOllamaTextInputFormatter()]
+                                : null,
+                        enabled: true,
+                        enableIMEPersonalizedLearning: !_localSelected,
+                        onSubmitted: (_) {
+                          if (!_composingText) _submitComposer();
+                        },
+                        decoration: InputDecoration(
+                          hintText: _listening
+                              ? 'Listening…'
+                              : (_busy
+                                  ? 'Type to interrupt Neura…'
+                                  : (_continuousMode
+                                      ? 'Getting ready to listen…'
+                                      : 'Talk to Neura…')),
+                          helperText: _listening && _waitingForMore
+                              ? "Take your time, I'm listening."
                               : null,
-                      enabled: true,
-                      enableIMEPersonalizedLearning: !_localSelected,
-                      onSubmitted: (_) => _sendFromComposer(),
-                      decoration: InputDecoration(
-                        hintText: _listening
-                            ? 'Listening…'
-                            : (_busy
-                                ? 'Type to interrupt Neura…'
-                                : (_continuousMode
-                                    ? 'Getting ready to listen…'
-                                    : 'Talk to Neura…')),
-                        helperText: _listening && _waitingForMore
-                            ? "Take your time, I'm listening."
-                            : null,
-                        border: const OutlineInputBorder(),
+                          border: const OutlineInputBorder(),
+                        ),
                       ),
                     ),
                   ),
@@ -4008,7 +4132,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
                     tooltip: _busy ? 'Interrupt and send' : 'Send',
                     onPressed: _localSelected && !_localSession.canSend
                         ? null
-                        : _sendFromComposer,
+                        : _submitComposer,
                     icon: const Icon(Icons.send),
                   ),
                 ],
@@ -4042,6 +4166,10 @@ class _ChatLine {
 
   /// The user's thumbs up (true) or down (false) for this reply, if any.
   bool? rating;
+
+  /// When this bubble was added; shown as a quiet time label and used so
+  /// only brand-new bubbles play their entrance.
+  final DateTime createdAt = DateTime.now();
 
   /// The "switched to a different agent" label shown above this bubble, or
   /// null if the previous bot line was from the same agent. Computed once

@@ -23,6 +23,8 @@ class NeuraLocalSpeechInput(private val activity: Activity, messenger: BinaryMes
     private var finalResult = false
     private var languageUnavailable = false
     private var language = ""
+    /** Recognizer input level for the avatar ring, 0..1; no audio is kept. */
+    private var level = 0.0
 
     init {
         channel.setMethodCallHandler { call, result ->
@@ -49,7 +51,8 @@ class NeuraLocalSpeechInput(private val activity: Activity, messenger: BinaryMes
                             "final" to (current && finalResult),
                             "silenceEnded" to (current && silenceEnded),
                             "languageUnavailable" to (current && languageUnavailable),
-                            "language" to if (current) language else ""))
+                            "language" to if (current) language else "",
+                            "level" to if (current && listening) level else 0.0))
                         if (current) { text = ""; finalResult = false }
                     }
                     else -> result.notImplemented()
@@ -90,7 +93,10 @@ class NeuraLocalSpeechInput(private val activity: Activity, messenger: BinaryMes
             private fun current() = session == id && recognizer === engine && listening
             override fun onReadyForSpeech(params: Bundle?) {}
             override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onRmsChanged(rmsdB: Float) {
+                // Roughly -2 dB (quiet) to 10 dB (loud speech) on most engines.
+                if (current()) level = ((rmsdB + 2.0) / 12.0).coerceIn(0.0, 1.0)
+            }
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -130,6 +136,7 @@ class NeuraLocalSpeechInput(private val activity: Activity, messenger: BinaryMes
 
     fun stop() {
         listening = false
+        level = 0.0
         session = 0
         silenceEnded = false
         languageUnavailable = false

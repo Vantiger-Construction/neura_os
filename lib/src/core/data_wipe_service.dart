@@ -24,7 +24,9 @@ import '../../services/portable_vault_backup_service.dart';
 import '../../services/sync_conflict_log.dart';
 import '../../care/services/trusted_contacts_service.dart';
 import '../../dashboard/proactive_banner_service.dart';
+import '../../dreams/services/dream_service.dart';
 import '../../dreams/services/dream_theme_service.dart';
+import '../../services/local_journal_store.dart';
 import '../../intelligence/action_loom.dart';
 import '../../intelligence/neura_intelligence_controller.dart';
 import '../../insights/services/weekly_summarist_service.dart';
@@ -318,6 +320,21 @@ class NeuraDataWipeService {
     );
     await _attempt(
       failures,
+      'journal writer shutdown',
+      LocalJournalStore.resetAfterDataWipe,
+    );
+    await _attempt(
+      failures,
+      'dream journal writer shutdown',
+      DreamService.instance.resetAfterDataWipe,
+    );
+    await _attempt(
+      failures,
+      'dream theme writer shutdown',
+      DreamThemeService.instance.resetAfterDataWipe,
+    );
+    await _attempt(
+      failures,
       'guided support preference removal',
       GuidedSupportStore.instance.resetAfterDataWipe,
     );
@@ -402,7 +419,6 @@ class NeuraDataWipeService {
     TrustedContactsService.instance.resetAfterDataWipe();
     ContactShareService.instance.resetAfterDataWipe();
     SyncConflictLog.instance.resetAfterDataWipe();
-    DreamThemeService.instance.resetAfterDataWipe();
     RelationshipProfileService.instance.resetAfterDataWipe();
     PromiseService.instance.resetAfterDataWipe();
     PromiseGardenService.instance.reset();
@@ -490,6 +506,9 @@ class NeuraDataWipeService {
       throw NeuraDataWipeException(List<String>.unmodifiable(failures));
     }
     MemoryCrypto.resumeAfterDataWipe();
+    LocalJournalStore.resumeAfterDataWipe();
+    DreamService.instance.resumeAfterDataWipe();
+    DreamThemeService.instance.resumeAfterDataWipe();
     NeuraAdaptiveIntentRuntime.instance.resumeAfterDataWipe();
     ProactiveBannerService.instance.resumeAfterDataWipe();
     NeuraActionLoom.instance.resumeAfterDataWipe();

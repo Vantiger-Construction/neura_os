@@ -1007,6 +1007,13 @@ void main() {
     });
   }
 
+  String composerText(WidgetTester tester) =>
+      tester.widget<TextField>(find.byType(TextField)).controller!.text;
+
+  String lastUserText(Map<String, dynamic> payload) =>
+      ((payload['messages'] as List).lastWhere((m) => m['role'] == 'user')
+          as Map)['content'] as String;
+
   bool mentionsFailure(Map<String, dynamic> payload) =>
       (payload['messages'] as List).any((m) =>
           (m['content'] as String).contains('Offline reply unavailable'));
@@ -1092,6 +1099,40 @@ void main() {
       expect(payloads, hasLength(1));
     });
   }
+
+  conversationTest('Enter sends and Shift+Enter keeps writing', (tester) async {
+    await chat(tester);
+    await tester.enterText(find.byType(TextField), 'Synthetic first line');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await drain(tester);
+    // The newline itself comes from the platform text input, which widget
+    // tests do not run; Shift+Enter must not send or consume the draft.
+    expect(payloads, isEmpty);
+    expect(composerText(tester), 'Synthetic first line');
+    await tester.enterText(
+        find.byType(TextField), 'Synthetic first line\nsecond line');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await drain(tester);
+    expect(payloads, hasLength(1));
+    expect(lastUserText(payloads.single), 'Synthetic first line\nsecond line');
+    expect(composerText(tester), isEmpty);
+  });
+
+  conversationTest('repeated Enter and Send during a reply send one turn',
+      (tester) async {
+    await chat(tester);
+    await ask(tester);
+    await tester.enterText(find.byType(TextField), 'Synthetic interruption');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.tap(find.byTooltip('Interrupt and send'));
+    await drain(tester);
+    expect(payloads.where((p) => lastUserText(p) == 'Synthetic interruption'),
+        hasLength(1));
+    expect(find.text('Synthetic interruption'), findsOneWidget);
+  });
 
   conversationTest(
     'background clears thinking before native speech stop acknowledges',

@@ -25,6 +25,15 @@ abstract final class NeuraReplyText {
   static final _strike = RegExp(r'~~(?=\S)(.+?)(?<=\S)~~');
   static final _ruleCell = RegExp(r'^:?-+:?$');
 
+  /// Code inside a fence: monospace on a faint tint that reads on light and
+  /// dark bubbles alike. The text itself is unchanged.
+  static const codeStyle = TextStyle(
+    fontFamily: 'monospace',
+    fontFamilyFallback: ['Consolas', 'Cascadia Mono', 'Menlo', 'Courier New'],
+    backgroundColor: Color(0x24808080),
+    height: 1.35,
+  );
+
   /// Whether [text] has anything to render; plain text is shown untouched.
   static bool hasMarkdown(String text) => span(text).toPlainText() != text;
 
@@ -61,8 +70,8 @@ abstract final class NeuraReplyText {
       if (!first) children.add(const TextSpan(text: '\n'));
       first = false;
       if (inFence) {
-        // Code is shown exactly as written.
-        children.add(TextSpan(text: line));
+        // Code is shown exactly as written, in a code face.
+        children.add(TextSpan(text: line, style: codeStyle));
         continue;
       }
       if (tableStart || inTable) {

@@ -23,10 +23,24 @@ class NeuraTurnComplete extends NeuraStreamEvent {
     super.provider,
     this.blocks, {
     this.openAiOutput = const [],
+    this.usage = NeuraTokenUsage.zero,
+    this.stop = NeuraReplyStop.complete,
+    this.model,
   });
   final List<Map<String, dynamic>> blocks;
   // Kept only within this turn, for stateless tool continuation.
   final List<Map<String, dynamic>> openAiOutput;
+
+  /// Token counts the provider reported for this call (zero if none).
+  final NeuraTokenUsage usage;
+
+  /// Why the reply ended. Anything but [NeuraReplyStop.complete] never
+  /// carries an executable tool call.
+  final NeuraReplyStop stop;
+
+  /// The model that actually served the reply, when the provider said so
+  /// (a server-side fallback can differ from the requested model).
+  final String? model;
 }
 
 enum NeuraModelFailureKind {
@@ -85,17 +99,73 @@ Duration? neuraRetryAfter(String? value, {DateTime? now}) {
   }
 }
 
+/// Maps an Anthropic/OpenAI error `type` (from an in-stream `error` event) to
+/// a failure kind. Only the stable type string is used, never provider text.
+NeuraModelFailureKind neuraFailureKindForErrorType(String? type) {
+  switch (type) {
+    case 'overloaded_error':
+    case 'api_error':
+    case 'server_error':
+      return NeuraModelFailureKind.providerUnavailable;
+    case 'rate_limit_error':
+    case 'rate_limit_exceeded':
+      return NeuraModelFailureKind.rateLimited;
+    case 'timeout_error':
+      return NeuraModelFailureKind.timeout;
+    case 'authentication_error':
+    case 'permission_error':
+      return NeuraModelFailureKind.authentication;
+    case 'billing_error':
+    case 'insufficient_quota':
+      return NeuraModelFailureKind.quota;
+    case 'invalid_request_error':
+    case 'not_found_error':
+    case 'request_too_large':
+      return NeuraModelFailureKind.invalidRequest;
+    default:
+      return NeuraModelFailureKind.unknown;
+  }
+}
+
+/// A short, user-safe sentence for a failure kind. Never includes provider
+/// response text, keys or prompt content.
+String neuraFailureSummary(
+    NeuraModelProvider provider, NeuraModelFailureKind kind) {
+  final name = provider.label;
+  return switch (kind) {
+    NeuraModelFailureKind.timeout => '$name took too long to answer.',
+    NeuraModelFailureKind.rateLimited =>
+      '$name is rate limiting requests right now.',
+    NeuraModelFailureKind.providerUnavailable =>
+      '$name is overloaded or temporarily unavailable.',
+    NeuraModelFailureKind.authentication =>
+      '$name rejected the configured API key.',
+    NeuraModelFailureKind.quota =>
+      '$name reports the account is out of credit.',
+    NeuraModelFailureKind.invalidRequest =>
+      '$name could not accept this request.',
+    NeuraModelFailureKind.invalidResponse =>
+      '$name returned a reply Neura could not read.',
+    NeuraModelFailureKind.connection => 'Could not reach $name.',
+    NeuraModelFailureKind.unknown => '$name could not complete this reply.',
+  };
+}
+
 class NeuraStreamFailure implements Exception {
   const NeuraStreamFailure(
     this.message, {
     this.statusCode,
     this.kind = NeuraModelFailureKind.unknown,
     this.retryAfter,
+    this.errorType,
   });
   final String message;
   final int? statusCode;
   final NeuraModelFailureKind kind;
   final Duration? retryAfter;
+
+  /// The provider's stable error type (e.g. `overloaded_error`), if given.
+  final String? errorType;
   bool get retryable => kind.retryable;
 
   @override
@@ -109,6 +179,9 @@ class NeuraModelStreamTransport {
     this.provider, {
     http.Client Function()? clientFactory,
     NeuraModelProfile? profile,
+    this.connectTimeout = NeuraModelTimeouts.connect,
+    this.firstEventTimeout = NeuraModelTimeouts.firstEvent,
+    this.idleTimeout = NeuraModelTimeouts.idleBetweenEvents,
   })  : _clientFactory = clientFactory ?? http.Client.new,
         profile = profile ?? NeuraModelProfiles.defaultFor(provider) {
     if (this.profile.provider != provider) {
@@ -119,14 +192,38 @@ class NeuraModelStreamTransport {
   final NeuraModelProvider provider;
   final NeuraModelProfile profile;
   final http.Client Function() _clientFactory;
-  static const timeout = Duration(seconds: 30);
+  final Duration connectTimeout;
+  final Duration firstEventTimeout;
+  final Duration idleTimeout;
   static const maxStreamBytes = 2 * 1024 * 1024;
+
+  /// Anthropic `system` field. When [cacheablePrefixChars] marks a stable
+  /// leading section (Neura's charter/personality), that section becomes its
+  /// own block with a prompt-cache breakpoint; everything after it (mood,
+  /// style, room, memory) is a second, never-cached block. Tools render before
+  /// `system`, so the breakpoint covers the tool definitions too.
+  static Object anthropicSystem(String systemPrompt, int cacheablePrefixChars) {
+    if (cacheablePrefixChars <= 0 || systemPrompt.isEmpty) return systemPrompt;
+    final cut = cacheablePrefixChars.clamp(0, systemPrompt.length).toInt();
+    final stable = systemPrompt.substring(0, cut);
+    final rest = systemPrompt.substring(cut);
+    if (stable.trim().isEmpty) return systemPrompt;
+    return [
+      {
+        'type': 'text',
+        'text': stable,
+        'cache_control': {'type': 'ephemeral'},
+      },
+      if (rest.trim().isNotEmpty) {'type': 'text', 'text': rest},
+    ];
+  }
 
   Map<String, dynamic> buildBody(
     String systemPrompt,
     List<Map<String, dynamic>> messages,
     List<Map<String, dynamic>> tools, {
-    int maxTokens = 2048,
+    int maxTokens = kNeuraCloudChatMaxTokens,
+    int cacheablePrefixChars = 0,
   }) {
     if (provider == NeuraModelProvider.openAi) {
       return {
@@ -156,15 +253,37 @@ class NeuraModelStreamTransport {
     return {
       'model': profile.model,
       'output_config': {'effort': profile.reasoningEffort},
-      'system': systemPrompt,
+      'system': anthropicSystem(systemPrompt, cacheablePrefixChars),
       'messages': messages
           .map((m) => {'role': m['role'], 'content': m['content']})
           .toList(),
       'max_tokens': maxTokens,
       'stream': true,
       'fallbacks': kNeuraAnthropicFallbacks,
-      if (tools.isNotEmpty) 'tools': tools,
+      if (tools.isNotEmpty) 'tools': tools.map(anthropicStrictTool).toList(),
     };
+  }
+
+  /// Strict tool use: Anthropic constrains the model's tool input to the
+  /// schema, so an unknown room, a mistyped score or an extra field cannot
+  /// reach Neura's tool handlers. Strict mode requires every object schema
+  /// to close with `additionalProperties: false`. The shared definitions stay
+  /// unchanged for the offline and OpenAI paths.
+  static Map<String, dynamic> anthropicStrictTool(Map<String, dynamic> tool) {
+    final schema = tool['input_schema'];
+    if (schema is! Map) return tool;
+    return {...tool, 'input_schema': _closedSchema(schema), 'strict': true};
+  }
+
+  static Object? _closedSchema(Object? node) {
+    if (node is List) return node.map(_closedSchema).toList();
+    if (node is! Map) return node;
+    final closed = <String, dynamic>{
+      for (final entry in node.entries)
+        entry.key as String: _closedSchema(entry.value),
+    };
+    if (closed['type'] == 'object') closed['additionalProperties'] = false;
+    return closed;
   }
 
   /// After a mid-reply fallback, thinking and tool-call blocks produced
@@ -255,7 +374,8 @@ class NeuraModelStreamTransport {
     required List<Map<String, dynamic>> tools,
     required NeuraGenerationCancel cancel,
     required NeuraCloudTransactionEnvelope transaction,
-    int maxTokens = 2048,
+    int maxTokens = kNeuraCloudChatMaxTokens,
+    int cacheablePrefixChars = 0,
   }) async* {
     cancel.throwIfCancelled();
     final endpoint = NeuraCloudTransactionEnvelope.audienceFor(provider);
@@ -263,7 +383,13 @@ class NeuraModelStreamTransport {
       requestedProvider: provider,
       requestedAudience: endpoint,
     );
-    final body = buildBody(systemPrompt, messages, tools, maxTokens: maxTokens);
+    final body = buildBody(
+      systemPrompt,
+      messages,
+      tools,
+      maxTokens: maxTokens,
+      cacheablePrefixChars: cacheablePrefixChars,
+    );
     final client = _clientFactory();
     final finished = Completer<void>();
     // A completed request releases its cancellation listener too.
@@ -281,23 +407,24 @@ class NeuraModelStreamTransport {
           'accept': 'text/event-stream',
           if (openAi) 'authorization': 'Bearer $apiKey',
           if (!openAi) 'x-api-key': apiKey,
-          if (!openAi) 'anthropic-version': '2023-06-01',
+          if (!openAi) 'anthropic-version': kNeuraAnthropicApiVersion,
           if (!openAi) 'anthropic-beta': kNeuraAnthropicFallbackBeta,
           ...transaction.requestHeaders(),
         })
         ..body = jsonEncode(body);
       final response = await Future.any<http.StreamedResponse>([
-        client.send(request).timeout(timeout),
+        client.send(request).timeout(connectTimeout),
         cancel.whenCancelled.then(
           (_) => throw NeuraGenerationCancelled(cancel.generationId),
         ),
       ]);
       cancel.throwIfCancelled();
       if (response.statusCode != 200) {
+        final kind = neuraFailureKindForStatus(response.statusCode);
         throw NeuraStreamFailure(
-          '${provider.label} request failed (${response.statusCode}).',
+          '${neuraFailureSummary(provider, kind)} (${response.statusCode})',
           statusCode: response.statusCode,
-          kind: neuraFailureKindForStatus(response.statusCode),
+          kind: kind,
           retryAfter: neuraRetryAfter(response.headers['retry-after']),
         );
       }
@@ -313,15 +440,26 @@ class NeuraModelStreamTransport {
       final blocks = <int, Map<String, dynamic>>{};
       final inputs = <int, StringBuffer>{};
       final textBlocks = <int, StringBuffer>{};
+      final unreadableInputs = <int>{};
+      // Before the first visible content the model may be thinking quietly;
+      // after it, a long silence means the connection has stalled.
+      var sawContent = false;
       var stopReason = '';
       var sawDelta = false;
+      var usage = NeuraTokenUsage.zero;
+      String? servedModel;
+      final watched = silenceWatchdog(
+        bounded,
+        () => sawContent ? idleTimeout : firstEventTimeout,
+      );
       await for (final event in _cancellableEvents(
-        decodeEvents(bounded.timeout(timeout)),
+        decodeEvents(watched),
         cancel,
       )) {
         cancel.throwIfCancelled();
         switch (event['type']) {
           case 'response.output_text.delta':
+            sawContent = true;
             final text = event['delta'] as String;
             sawDelta = sawDelta || text.isNotEmpty;
             yield NeuraTextDelta(provider, text);
@@ -329,12 +467,16 @@ class NeuraModelStreamTransport {
           case 'response.completed':
             final response = event['response'] as Map;
             if (response['status'] != 'completed') {
-              throw const NeuraStreamFailure('Reply did not complete.');
+              throw NeuraStreamFailure(
+                neuraFailureSummary(provider, NeuraModelFailureKind.unknown),
+              );
             }
+            final rawUsage = response['usage'];
             final output = (response['output'] as List)
                 .map((v) => Map<String, dynamic>.from(v as Map))
                 .toList();
             final complete = <Map<String, dynamic>>[];
+            var refused = false;
             for (final item in output) {
               if (item['type'] == 'function_call') {
                 final input = jsonDecode(item['arguments'] as String);
@@ -351,6 +493,7 @@ class NeuraModelStreamTransport {
                 for (final part in (item['content'] as List).whereType<Map>()) {
                   if (part['type'] == 'output_text' ||
                       part['type'] == 'refusal') {
+                    refused = refused || part['type'] == 'refusal';
                     final text = (part['text'] ?? part['refusal']) as String;
                     complete.add({'type': 'text', 'text': text});
                     if (!sawDelta) yield NeuraTextDelta(provider, text);
@@ -358,8 +501,29 @@ class NeuraModelStreamTransport {
                 }
               }
             }
-            yield NeuraTurnComplete(provider, complete, openAiOutput: output);
+            yield NeuraTurnComplete(
+              provider,
+              refused
+                  ? complete.where((b) => b['type'] != 'tool_use').toList()
+                  : complete,
+              openAiOutput: output,
+              usage: rawUsage is Map
+                  ? NeuraTokenUsage.fromOpenAi(rawUsage)
+                  : NeuraTokenUsage.zero,
+              stop: refused ? NeuraReplyStop.refused : NeuraReplyStop.complete,
+              model: response['model']?.toString(),
+            );
             return;
+          case 'message_start':
+            final message = event['message'];
+            if (message is Map) {
+              servedModel = message['model']?.toString();
+              final raw = message['usage'];
+              if (raw is Map) {
+                usage = NeuraTokenUsage.fromAnthropic(raw, fallback: usage);
+              }
+            }
+            break;
           case 'content_block_start':
             final index = event['index'] as int;
             blocks[index] = Map<String, dynamic>.from(
@@ -376,6 +540,10 @@ class NeuraModelStreamTransport {
           case 'content_block_delta':
             final index = event['index'] as int;
             final delta = event['delta'] as Map;
+            if (delta['type'] == 'text_delta' ||
+                delta['type'] == 'input_json_delta') {
+              sawContent = true;
+            }
             if (delta['type'] == 'text_delta') {
               final text = delta['text'] as String;
               textBlocks[index]?.write(text);
@@ -398,7 +566,14 @@ class NeuraModelStreamTransport {
             final index = event['index'] as int;
             final raw = inputs[index]?.toString();
             if (raw != null && raw.isNotEmpty) {
-              final value = jsonDecode(raw);
+              Object? value;
+              try {
+                value = jsonDecode(raw);
+              } on FormatException {
+                // Possibly cut off by the token ceiling; decided at stop.
+                unreadableInputs.add(index);
+                break;
+              }
               if (value is! Map<String, dynamic>) {
                 throw const FormatException('Invalid action arguments.');
               }
@@ -406,53 +581,98 @@ class NeuraModelStreamTransport {
             }
             break;
           case 'message_delta':
-            stopReason =
-                (event['delta'] as Map)['stop_reason']?.toString() ?? '';
+            final delta = event['delta'];
+            if (delta is Map) {
+              stopReason = delta['stop_reason']?.toString() ?? '';
+            }
+            final raw = event['usage'];
+            if (raw is Map) {
+              usage = NeuraTokenUsage.fromAnthropic(raw, fallback: usage);
+            }
             break;
           case 'message_stop':
-            if (!{
-              'end_turn',
-              'tool_use',
-              'stop_sequence',
-            }.contains(stopReason)) {
-              throw const NeuraStreamFailure('Reply did not complete.');
+            final stop = switch (stopReason) {
+              'end_turn' ||
+              'tool_use' ||
+              'stop_sequence' =>
+                NeuraReplyStop.complete,
+              'max_tokens' => NeuraReplyStop.truncated,
+              'refusal' => NeuraReplyStop.refused,
+              'pause_turn' => NeuraReplyStop.paused,
+              'model_context_window_exceeded' => NeuraReplyStop.contextFull,
+              _ => null,
+            };
+            if (stop == null) {
+              throw NeuraStreamFailure(
+                neuraFailureSummary(provider, NeuraModelFailureKind.unknown),
+              );
+            }
+            if (stop == NeuraReplyStop.complete &&
+                unreadableInputs.isNotEmpty) {
+              throw const FormatException('Invalid action arguments.');
             }
             for (final entry in textBlocks.entries) {
               blocks[entry.key]!['text'] = entry.value.toString();
             }
             final indices = blocks.keys.toList()..sort();
+            var finalBlocks = echoableAnthropicBlocks(
+              indices.map((i) => blocks[i]!).toList(),
+            );
+            if (stop != NeuraReplyStop.complete) {
+              // A reply that did not finish never grants a tool call.
+              finalBlocks = finalBlocks
+                  .where(
+                    (b) =>
+                        b['type'] != 'tool_use' &&
+                        b['type'] != 'server_tool_use',
+                  )
+                  .toList();
+            }
             yield NeuraTurnComplete(
               provider,
-              echoableAnthropicBlocks(indices.map((i) => blocks[i]!).toList()),
+              finalBlocks,
+              usage: usage,
+              stop: stop,
+              model: servedModel,
             );
             return;
           case 'error':
           case 'response.failed':
           case 'response.incomplete':
-            throw const NeuraStreamFailure(
-              'The provider could not complete this reply.',
+            final error = event['error'] ??
+                (event['response'] is Map
+                    ? (event['response'] as Map)['error']
+                    : null);
+            final type = error is Map ? error['type']?.toString() : null;
+            final code = error is Map ? error['code']?.toString() : null;
+            final kind = neuraFailureKindForErrorType(type ?? code);
+            throw NeuraStreamFailure(
+              neuraFailureSummary(provider, kind),
+              kind: kind,
+              errorType: type ?? code,
             );
         }
       }
       throw const NeuraStreamFailure(
         'Connection ended before the reply completed.',
+        kind: NeuraModelFailureKind.connection,
       );
     } on TimeoutException {
       cancel.throwIfCancelled();
-      throw const NeuraStreamFailure(
-        'The model request timed out.',
+      throw NeuraStreamFailure(
+        neuraFailureSummary(provider, NeuraModelFailureKind.timeout),
         kind: NeuraModelFailureKind.timeout,
       );
     } on http.ClientException {
       cancel.throwIfCancelled();
-      throw const NeuraStreamFailure(
-        'The model connection failed.',
+      throw NeuraStreamFailure(
+        neuraFailureSummary(provider, NeuraModelFailureKind.connection),
         kind: NeuraModelFailureKind.connection,
       );
     } on FormatException {
       cancel.throwIfCancelled();
-      throw const NeuraStreamFailure(
-        'The provider returned an invalid response.',
+      throw NeuraStreamFailure(
+        neuraFailureSummary(provider, NeuraModelFailureKind.invalidResponse),
         kind: NeuraModelFailureKind.invalidResponse,
       );
     } catch (_) {
@@ -464,6 +684,71 @@ class NeuraModelStreamTransport {
     }
   }
 
+  /// Fails [source] with a [TimeoutException] when no bytes arrive for
+  /// [limit] (re-read after every chunk, so the window can change once the
+  /// reply starts). Erroring the byte source lets every layer above unwind
+  /// normally instead of waiting on a suspended decoder.
+  static Stream<List<int>> silenceWatchdog(
+    Stream<List<int>> source,
+    Duration Function() limit,
+  ) {
+    late final StreamController<List<int>> out;
+    StreamSubscription<List<int>>? subscription;
+    Timer? timer;
+    final silence = Stopwatch();
+    // Checks at most every [checkEvery] so a window that shrinks after the
+    // reply starts (decided by the decoder, a moment after the chunk
+    // arrives) takes effect promptly.
+    const checkEvery = Duration(milliseconds: 50);
+    void schedule() {
+      final remaining = limit() - silence.elapsed;
+      if (remaining <= Duration.zero) {
+        if (out.isClosed) return;
+        out.addError(TimeoutException('Model stream went silent.'));
+        unawaited(subscription?.cancel());
+        unawaited(out.close());
+        return;
+      }
+      timer = Timer(remaining < checkEvery ? remaining : checkEvery, schedule);
+    }
+
+    void arm() {
+      timer?.cancel();
+      silence
+        ..reset()
+        ..start();
+      schedule();
+    }
+
+    out = StreamController<List<int>>(
+      onListen: () {
+        arm();
+        subscription = source.listen(
+          (chunk) {
+            if (out.isClosed) return;
+            arm();
+            out.add(chunk);
+          },
+          onError: (Object error, StackTrace stack) {
+            if (!out.isClosed) out.addError(error, stack);
+          },
+          onDone: () {
+            timer?.cancel();
+            if (!out.isClosed) unawaited(out.close());
+          },
+        );
+      },
+      onPause: () => subscription?.pause(),
+      onResume: () => subscription?.resume(),
+      onCancel: () {
+        timer?.cancel();
+        return subscription?.cancel();
+      },
+    );
+    return out.stream;
+  }
+
+  /// Yields decoded events until the stream ends or [cancel] fires.
   static Stream<Map<String, dynamic>> _cancellableEvents(
     Stream<Map<String, dynamic>> events,
     NeuraGenerationCancel cancel,

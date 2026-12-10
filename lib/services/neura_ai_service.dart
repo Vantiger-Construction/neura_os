@@ -108,6 +108,10 @@ class NeuraAiService {
 
   static const _maxToolRounds = 4;
 
+  /// Fingerprints (no text) of the history turns in the last offline window,
+  /// so the next request keeps the same prompt prefix for Ollama's cache.
+  List<String> _offlineWindow = const [];
+
   final NeuraLlmDiagnostics _diagnostics = NeuraLlmDiagnostics.instance;
   final NeuraSecureModelRouter _modelRouter;
   final bool Function()? _configuredReader;
@@ -419,11 +423,21 @@ class NeuraAiService {
         final recent = offlineBudget.retain(
           localMessages,
           threadContext: threadContext,
+          previous: _offlineWindow,
         );
         if (careContextMessage.isNotEmpty &&
             !recent.any((m) => m['content'] == careContextMessage)) {
           throw StateError('Shorten the selected context or newest message.');
         }
+        // The thread brief and care note are per-request framing, not turns
+        // of the transcript the next window can start from.
+        _offlineWindow = [
+          for (final m in recent)
+            if (!(threadContext.isNotEmpty && m['content'] == threadContext) &&
+                !(careContextMessage.isNotEmpty &&
+                    m['content'] == careContextMessage))
+              NeuraOfflineBudget.fingerprint(m)
+        ];
         // The small local model reads subtext less reliably and only sees a
         // few recent turns, so pass one tentative, locally computed line: how
         // the newest message sounds, or else a clear feeling from an earlier
@@ -615,6 +629,12 @@ class NeuraAiService {
       var toolRounds = 0;
       var actionCount = 0;
       final seenCallIds = <String>{};
+      // Only the charter/personality head of the prompt may be cached by the
+      // provider; mood, room, memory and the conversation never are.
+      final cacheablePrefixChars =
+          NeuraPromptBuilder.cacheablePrefixLength(systemPrompt);
+      var yieldedText = false;
+      var servedModelNoted = false;
       while (true) {
         checkMemory();
         cancel.throwIfCancelled();
@@ -625,6 +645,8 @@ class NeuraAiService {
         await for (final event in _modelRouter.stream(
           NeuraModelRequest(
             systemPrompt: systemPrompt,
+            cacheablePrefixChars: cacheablePrefixChars,
+            maxTokens: kNeuraCloudChatMaxTokens,
             messages: messages,
             purpose: toolRounds == 0
                 ? 'chat reply'
@@ -657,6 +679,7 @@ class NeuraAiService {
               firstTokenRecorded = true;
               _diagnostics.recordFirstToken(latency.elapsed);
             }
+            yieldedText = yieldedText || event.text.trim().isNotEmpty;
             yield event.text;
           }
           if (event is NeuraTurnComplete) completed = event;
@@ -666,7 +689,38 @@ class NeuraAiService {
         }
         _diagnostics.recordCompletion(latency.elapsed);
         _diagnostics.recordSuccess();
+        _diagnostics.recordUsage(
+          completed.provider,
+          completed.usage,
+          model: completed.model,
+        );
         activeProvider = completed.provider;
+        // The approval named Neura's model; if the API's safety fallback
+        // answered with another one, say so on this reply (once per turn).
+        if (!servedModelNoted &&
+            completed.provider == NeuraModelProvider.anthropic) {
+          final modelNotice = servedModelNotice(
+            completed.model,
+            approved: kNeuraAnthropicModel,
+            hadText: yieldedText,
+          );
+          if (modelNotice != null) {
+            servedModelNoted = true;
+            yield modelNotice;
+          }
+        }
+        final stopNotice = cloudStopNotice(
+          completed.stop,
+          hadText: yieldedText,
+        );
+        if (stopNotice != null) {
+          // The reply ended early: keep what was said, explain, and never
+          // run an action from an unfinished turn (the transport already
+          // drops tool calls from such turns).
+          _diagnostics.recordIncompleteReply();
+          yield stopNotice;
+          break;
+        }
         final blocks = completed.blocks;
         if (!blocks.any((block) => block['type'] == 'tool_use')) break;
         if (++toolRounds > _maxToolRounds) {
@@ -736,6 +790,60 @@ class NeuraAiService {
         _activeCancel = null;
         _activeGenerationId = null;
       }
+    }
+  }
+
+  /// A short note when Anthropic's server-side safety fallback answered with a
+  /// model other than the one the person approved. Returns null when the
+  /// approved model (or a dated snapshot of it) answered, or none is known.
+  @visibleForTesting
+  static String? servedModelNotice(
+    String? served, {
+    required String approved,
+    required bool hadText,
+  }) {
+    final model = served?.trim() ?? '';
+    if (model.isEmpty || model == approved || model.startsWith('$approved-')) {
+      return null;
+    }
+    final name = modelDisplayName(model);
+    return "${hadText ? '\n\n' : ''}_This reply came from $name: Anthropic's safety check passed it to a different model than the one you approved._";
+  }
+
+  /// "claude-sonnet-5-5" -> "Claude Sonnet 5.5"; other ids are shown as is.
+  @visibleForTesting
+  static String modelDisplayName(String model) {
+    final match = RegExp(r'^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$')
+        .firstMatch(model);
+    if (match == null) return model;
+    final family = match.group(1)!;
+    final minor = match.group(3);
+    final version =
+        minor == null ? match.group(2)! : '${match.group(2)}.$minor';
+    return 'Claude ${family[0].toUpperCase()}${family.substring(1)} $version';
+  }
+
+  /// What Neura adds when a cloud reply ends early instead of an error.
+  /// Returns null for a normal finish.
+  @visibleForTesting
+  static String? cloudStopNotice(NeuraReplyStop stop, {required bool hadText}) {
+    switch (stop) {
+      case NeuraReplyStop.complete:
+        return null;
+      case NeuraReplyStop.truncated:
+        return hadText
+            ? "\n\n_I ran out of room there. Say \"continue\" and I'll pick up where I left off._"
+            : "I ran out of room before I could answer. Could you ask that in a smaller piece?";
+      case NeuraReplyStop.refused:
+        return hadText
+            ? "\n\n_I'm going to stop there._"
+            : "I can't help with that one, but I'm happy to talk about something else.";
+      case NeuraReplyStop.paused:
+        return hadText
+            ? "\n\n_I paused partway. Say \"continue\" if you'd like the rest._"
+            : "I paused before I could answer. Please ask me again.";
+      case NeuraReplyStop.contextFull:
+        return "${hadText ? '\n\n' : ''}This conversation has grown longer than I can hold at once. Starting a fresh chat will help me keep up.";
     }
   }
 

@@ -3,18 +3,47 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/memory/encrypted_record_store.dart';
 import '../models/journal_entry.dart';
-import '../startup/neura_prefs_cache.dart';
 
 /// Local journal authority shared by prompt, voice, and sync surfaces.
 ///
-/// This store intentionally writes only to the existing local journal
-/// preference key. Cloud sync remains an explicit, separate SyncService step.
+/// Entries are encrypted at rest with the device's OS-backed key, like mood
+/// history and companion memory. A plain-text list written by older versions
+/// is migrated on first read and removed once the encrypted copy is verified.
+/// Cloud sync remains an explicit, separate SyncService step.
 class LocalJournalStore {
   LocalJournalStore({DateTime Function()? now}) : _now = now ?? DateTime.now;
 
   @visibleForTesting
-  static const storageKey = 'journal_entries';
+  static const storageKey = 'neura_journal_entries_v2';
+
+  /// Plain-text list written by versions before journal encryption.
+  @visibleForTesting
+  static const legacyStorageKey = 'journal_entries';
+
+  static final _records = EncryptedRecordStore(
+    key: storageKey,
+    label: 'journal entries',
+    legacyKey: legacyStorageKey,
+    readLegacy: (prefs) {
+      final raw = prefs.getStringList(legacyStorageKey) ?? const <String>[];
+      return [
+        for (final encoded in raw)
+          switch (jsonDecode(encoded)) {
+            final Map<String, dynamic> row => row,
+            _ => throw const FormatException('Invalid legacy journal entry.'),
+          },
+      ];
+    },
+  );
+
+  /// Revokes and drains journal writes for a local-data wipe.
+  static Future<void> resetAfterDataWipe() => _records.resetAfterDataWipe();
+
+  /// Re-admits journal reads and writes after a completed wipe.
+  static void resumeAfterDataWipe() => _records.resumeAfterDataWipe();
+
   static final _uuid = Uuid();
 
   final DateTime Function() _now;
@@ -69,40 +98,17 @@ class LocalJournalStore {
     return journalPromptMoodTag(entry.timestamp);
   }
 
-  Future<List<JournalEntry>> loadEntries() async {
-    final raw = NeuraPrefsCache.prefs.getStringList(storageKey) ?? const [];
-    return raw
-        .map(
-          (encoded) =>
-              JournalEntry.fromMap(jsonDecode(encoded) as Map<String, dynamic>),
-        )
-        .toList();
-  }
+  Future<List<JournalEntry>> loadEntries() async =>
+      (await _records.read()).map(JournalEntry.fromMap).toList();
 
-  Future<void> saveEntries(List<JournalEntry> entries) async {
-    final sorted = entries.toList()
-      ..sort((left, right) => right.timestamp.compareTo(left.timestamp));
-    final encoded = sorted.map((entry) => jsonEncode(entry.toMap())).toList();
-    try {
-      final saved = await NeuraPrefsCache.prefs.setStringList(
-        storageKey,
-        encoded,
-      );
-      if (!saved) {
-        throw StateError('Local journal save could not be confirmed.');
-      }
-      await NeuraPrefsCache.prefs.reload();
-      final committed = NeuraPrefsCache.prefs.getStringList(storageKey);
-      if (!listEquals(committed, encoded)) {
-        throw StateError('Local journal save did not reach durable storage.');
-      }
-    } catch (error, stackTrace) {
-      try {
-        await NeuraPrefsCache.prefs.reload();
-      } catch (_) {}
-      Error.throwWithStackTrace(error, stackTrace);
-    }
-  }
+  Future<void> saveEntries(List<JournalEntry> entries) =>
+      _records.write(_encode(entries));
+
+  static List<Map<String, dynamic>> _encode(Iterable<JournalEntry> entries) =>
+      (entries.toList()
+            ..sort((left, right) => right.timestamp.compareTo(left.timestamp)))
+          .map((entry) => entry.toMap())
+          .toList();
 
   Future<JournalEntry?> findById(String id) async {
     for (final entry in await loadEntries()) {
@@ -163,41 +169,35 @@ class LocalJournalStore {
     if (id.trim().isEmpty || content.trim().isEmpty) {
       throw ArgumentError('Journal entries require an id and content.');
     }
-    var entries = await loadEntries();
-    var index = entries.indexWhere((entry) => entry.id == id);
-    final existing = index == -1 ? null : entries[index];
-    if (existing != null &&
-        existing.content == content &&
-        existing.moodTag == moodTag &&
-        existing.isVoice == isVoice) {
-      await NeuraPrefsCache.prefs.reload();
-      entries = await loadEntries();
-      index = entries.indexWhere((entry) => entry.id == id);
-      final committed = index == -1 ? null : entries[index];
-      if (committed != null &&
-          committed.content == content &&
-          committed.moodTag == moodTag &&
-          committed.isVoice == isVoice) {
-        return committed;
+    // One queued read-modify-write, so concurrent saves cannot drop entries.
+    return _records.update((rows) {
+      final entries = rows.map(JournalEntry.fromMap).toList();
+      final index = entries.indexWhere((entry) => entry.id == id);
+      final current = index == -1 ? null : entries[index];
+      if (current != null &&
+          current.content == content &&
+          current.moodTag == moodTag &&
+          current.isVoice == isVoice) {
+        return current;
       }
-    }
-
-    final now = _now().toUtc();
-    final current = index == -1 ? null : entries[index];
-    final next = JournalEntry(
-      id: id,
-      timestamp: current?.timestamp ?? timestamp ?? now,
-      updatedAt: now,
-      content: content,
-      moodTag: moodTag,
-      isVoice: isVoice,
-    );
-    if (index == -1) {
-      entries.add(next);
-    } else {
-      entries[index] = next;
-    }
-    await saveEntries(entries);
-    return next;
+      final now = _now().toUtc();
+      final next = JournalEntry(
+        id: id,
+        timestamp: current?.timestamp ?? timestamp ?? now,
+        updatedAt: now,
+        content: content,
+        moodTag: moodTag,
+        isVoice: isVoice,
+      );
+      if (index == -1) {
+        entries.add(next);
+      } else {
+        entries[index] = next;
+      }
+      rows
+        ..clear()
+        ..addAll(_encode(entries));
+      return next;
+    });
   }
 }

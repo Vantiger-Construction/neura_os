@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../../theme/neura_accent.dart';
 import 'persona_profile.dart';
 
 enum NeuraThemePref {
@@ -24,6 +25,9 @@ class HumanPrefs {
 
   final PersonaProfile persona;
 
+  /// Accent colour for buttons, highlights and the user's chat bubbles.
+  final NeuraAccent accent;
+
   const HumanPrefs({
     required this.theme,
     required this.highContrast,
@@ -35,6 +39,7 @@ class HumanPrefs {
     required this.coachEnabled,
     required this.coachPopups,
     required this.persona,
+    this.accent = NeuraAccent.gold,
   });
 
   HumanPrefs copyWith({
@@ -48,6 +53,7 @@ class HumanPrefs {
     bool? coachEnabled,
     bool? coachPopups,
     PersonaProfile? persona,
+    NeuraAccent? accent,
   }) {
     return HumanPrefs(
       theme: theme ?? this.theme,
@@ -60,6 +66,7 @@ class HumanPrefs {
       coachEnabled: coachEnabled ?? this.coachEnabled,
       coachPopups: coachPopups ?? this.coachPopups,
       persona: persona ?? this.persona,
+      accent: accent ?? this.accent,
     );
   }
 
@@ -74,6 +81,7 @@ class HumanPrefs {
         'coachEnabled': coachEnabled,
         'coachPopups': coachPopups,
         'persona': persona.toJson(),
+        'accent': accent.name,
       };
 
   static HumanPrefs fromJson(Map<String, dynamic> json) {
@@ -106,6 +114,7 @@ class HumanPrefs {
       coachEnabled: (json['coachEnabled'] as bool?) ?? true,
       coachPopups: (json['coachPopups'] as bool?) ?? true,
       persona: persona,
+      accent: NeuraAccent.fromName(json['accent'] as String?),
     );
   }
 

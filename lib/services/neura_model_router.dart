@@ -61,6 +61,11 @@ class NeuraModelRequest {
   final int omittedMessageCount;
   final NeuraCloudTransactionEnvelope? transaction;
 
+  /// Length of the stable leading part of [systemPrompt] (Neura's charter and
+  /// personality) that may be prompt-cached by the provider. Zero disables
+  /// caching. Content after it (mood, room, memory, chat) is never cached.
+  final int cacheablePrefixChars;
+
   const NeuraModelRequest({
     required this.systemPrompt,
     required this.messages,
@@ -69,6 +74,7 @@ class NeuraModelRequest {
     this.maxTokens = 2048,
     this.omittedMessageCount = 0,
     this.transaction,
+    this.cacheablePrefixChars = 0,
   });
 
   NeuraCloudRequestPreview previewFor(
@@ -102,6 +108,7 @@ class NeuraModelRequest {
       maxTokens: maxTokens,
       omittedMessageCount: omittedMessageCount,
       transaction: envelope,
+      cacheablePrefixChars: cacheablePrefixChars,
     );
   }
 }
@@ -141,6 +148,7 @@ class NeuraModelRequestBudget {
         maxTokens: source.maxTokens,
         omittedMessageCount: source.omittedMessageCount,
         transaction: source.transaction,
+        cacheablePrefixChars: source.cacheablePrefixChars,
       );
     }
 
@@ -182,6 +190,7 @@ class NeuraModelRequestBudget {
       omittedMessageCount:
           source.omittedMessageCount + historyLength - kept.length,
       transaction: source.transaction,
+      cacheablePrefixChars: source.cacheablePrefixChars,
     );
   }
 
@@ -328,7 +337,7 @@ class NeuraOpenAiTransport implements NeuraModelTransport {
             'reasoning': {'effort': _profile.reasoningEffort},
           }),
         )
-        .timeout(const Duration(seconds: 30));
+        .timeout(NeuraModelTimeouts.completion);
     if (response.statusCode != 200) {
       throw NeuraModelTransportException(
         provider,
@@ -410,7 +419,7 @@ class NeuraAnthropicTransport implements NeuraModelTransport {
           endpoint,
           headers: {
             'x-api-key': apiKey,
-            'anthropic-version': '2023-06-01',
+            'anthropic-version': kNeuraAnthropicApiVersion,
             'anthropic-beta': kNeuraAnthropicFallbackBeta,
             'content-type': 'application/json',
             ...transaction.requestHeaders(),
@@ -418,13 +427,16 @@ class NeuraAnthropicTransport implements NeuraModelTransport {
           body: jsonEncode({
             'model': kNeuraAnthropicModel,
             'max_tokens': request.maxTokens,
-            'system': request.systemPrompt,
+            'system': NeuraModelStreamTransport.anthropicSystem(
+              request.systemPrompt,
+              request.cacheablePrefixChars,
+            ),
             'messages': request.messages,
             'output_config': {'effort': kNeuraAnthropicEffort},
             'fallbacks': kNeuraAnthropicFallbacks,
           }),
         )
-        .timeout(const Duration(seconds: 30));
+        .timeout(NeuraModelTimeouts.completion);
     if (response.statusCode != 200) {
       throw NeuraModelTransportException(
         provider,
@@ -580,7 +592,7 @@ class NeuraSecureModelRouter {
         }
         final idempotencyKey = _transactionFactory.newIdempotencyKey();
         var failed = false;
-        for (var attempt = 0; attempt < 2; attempt++) {
+        for (var attempt = 0; attempt < kNeuraMaxModelAttempts; attempt++) {
           final transaction = await _transactionFactory.create(
             provider: candidate,
             canonicalPayload: canonicalPayload,
@@ -616,6 +628,7 @@ class NeuraSecureModelRouter {
               cancel: cancel,
               maxTokens: request.maxTokens,
               transaction: transaction,
+              cacheablePrefixChars: request.cacheablePrefixChars,
             )) {
               check();
               emitted = true;
@@ -638,10 +651,11 @@ class NeuraSecureModelRouter {
             // A continuation follows tool execution and must never replay.
             // Visible output also makes any retry or provider switch unsafe.
             if (emitted || provider != null) rethrow;
-            final retry = attempt == 0 && failure.retryable;
+            final retry =
+                attempt + 1 < kNeuraMaxModelAttempts && failure.retryable;
             if (!retry) break;
             _diagnostics.recordRetry();
-            await _sleep(_retryDelay(failure), cancel);
+            await _sleep(_retryDelay(failure, attempt), cancel);
             check();
             // The loop obtains a new visible approval before retrying.
           }
@@ -707,7 +721,7 @@ class NeuraSecureModelRouter {
 
       final idempotencyKey = _transactionFactory.newIdempotencyKey();
       var failed = false;
-      for (var attempt = 0; attempt < 2; attempt++) {
+      for (var attempt = 0; attempt < kNeuraMaxModelAttempts; attempt++) {
         // Every outbound attempt, including an exact retry or fallback,
         // receives a new preview and a new decision.
         final transaction = await _transactionFactory.create(
@@ -753,9 +767,11 @@ class NeuraSecureModelRouter {
           circuit.recordFailure(failure.kind, _now());
           lastError = failure;
           failed = true;
-          if (attempt != 0 || !failure.retryable) break;
+          if (attempt + 1 >= kNeuraMaxModelAttempts || !failure.retryable) {
+            break;
+          }
           _diagnostics.recordRetry();
-          await _sleep(_retryDelay(failure), null);
+          await _sleep(_retryDelay(failure, attempt), null);
           _throwIfSafeMode();
           _throwIfConstitutionBlocks(request);
         }
@@ -767,7 +783,17 @@ class NeuraSecureModelRouter {
     throw StateError('No securely configured model provider is available.');
   }
 
-  Duration _retryDelay(Object failure) {
+  /// Base delay before retry number `attempt + 1`; doubles each time.
+  static const retryBaseDelay = Duration(milliseconds: 500);
+
+  /// Ceiling for a computed (not provider-supplied) retry delay.
+  static const retryMaxDelay = Duration(seconds: 8);
+
+  /// A provider `retry-after` wins (capped at 30 s). Otherwise exponential
+  /// backoff with full jitter: a random delay in [base*2^attempt / 2,
+  /// base*2^attempt], capped at [retryMaxDelay], so simultaneous clients
+  /// do not retry in lockstep.
+  Duration _retryDelay(Object failure, int attempt) {
     final supplied = switch (failure) {
       NeuraStreamFailure value => value.retryAfter,
       NeuraModelTransportException value => value.retryAfter,
@@ -778,7 +804,15 @@ class NeuraSecureModelRouter {
           ? const Duration(seconds: 30)
           : supplied;
     }
-    return Duration(milliseconds: 250 + _random.nextInt(251));
+    final exponent = attempt.clamp(0, 10).toInt();
+    final ceilingMs = min(
+      retryBaseDelay.inMilliseconds * (1 << exponent),
+      retryMaxDelay.inMilliseconds,
+    );
+    final floorMs = ceilingMs ~/ 2;
+    return Duration(
+      milliseconds: floorMs + _random.nextInt(ceilingMs - floorMs + 1),
+    );
   }
 
   String _canonicalPayload(

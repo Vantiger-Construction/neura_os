@@ -68,10 +68,18 @@ class _OwnerApp extends StatelessWidget {
           ],
           title: 'Neura OS',
           themeMode: _themeModeFor(prefs.theme),
-          theme: AppTheme.light(highContrast: highContrast),
-          darkTheme: AppTheme.dark(highContrast: highContrast),
-          highContrastTheme: AppTheme.light(highContrast: true),
-          highContrastDarkTheme: AppTheme.dark(highContrast: true),
+          theme: AppTheme.light(
+            highContrast: highContrast,
+            accent: prefs.accent,
+          ),
+          darkTheme: AppTheme.dark(
+            highContrast: highContrast,
+            accent: prefs.accent,
+          ),
+          highContrastTheme:
+              AppTheme.light(highContrast: true, accent: prefs.accent),
+          highContrastDarkTheme:
+              AppTheme.dark(highContrast: true, accent: prefs.accent),
           scaffoldMessengerKey: ErrorHandler.scaffoldMessengerKey,
           builder: (context, child) {
             final mediaQuery = applyHumanAccessibilityPreferences(

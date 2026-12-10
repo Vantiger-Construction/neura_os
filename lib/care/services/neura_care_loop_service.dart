@@ -1,3 +1,4 @@
+import '../../guardrails/support_resources.dart';
 import '../models/neura_care_plan.dart';
 
 /// Builds a small care plan from values the person explicitly provides.
@@ -7,8 +8,11 @@ import '../models/neura_care_plan.dart';
 class NeuraCareLoopService {
   const NeuraCareLoopService();
 
-  NeuraCarePlan buildPlan(NeuraCareCheckIn checkIn) {
-    if (checkIn.feelsUnsafe) return _immediateSupportPlan;
+  /// [localeName] is the device locale (e.g. `en-AU`). For a reviewed region
+  /// the immediate-support step names that region's line and emergency
+  /// number; otherwise it keeps the general wording.
+  NeuraCarePlan buildPlan(NeuraCareCheckIn checkIn, {String? localeName}) {
+    if (checkIn.feelsUnsafe) return _immediateSupportFor(localeName);
 
     final requested = _actionFor(checkIn.need);
     final primary = checkIn.overwhelm0to10 >= 8
@@ -146,4 +150,25 @@ class NeuraCareLoopService {
     ),
     requiresImmediateSupport: true,
   );
+
+  static NeuraCarePlan _immediateSupportFor(String? localeName) {
+    final line = SupportResources.byRegion[SupportResources.regionOf(
+      localeName,
+    )];
+    if (line == null) return _immediateSupportPlan;
+    final general = _immediateSupportPlan.primaryAction;
+    return NeuraCarePlan(
+      summary: _immediateSupportPlan.summary,
+      primaryAction: NeuraCareAction(
+        id: general.id,
+        kind: general.kind,
+        title: general.title,
+        guidance: 'If you may act on thoughts of harming yourself or someone '
+            'else, or you are in immediate danger, get help now. $line',
+        durationMinutes: general.durationMinutes,
+      ),
+      alternativeAction: _immediateSupportPlan.alternativeAction,
+      requiresImmediateSupport: true,
+    );
+  }
 }

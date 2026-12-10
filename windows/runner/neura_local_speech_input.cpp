@@ -186,7 +186,10 @@ void NeuraLocalSpeechInput::Start(int64_t session, const std::string& language) 
   ISpRecoContext* raw_context = nullptr;
   Check(recognizer_->CreateRecoContext(&raw_context), "recognizer");
   context_.reset(raw_context);
-  const ULONGLONG events = SPFEI(SPEI_RECOGNITION) | SPFEI(SPEI_END_SR_STREAM);
+  // The recognizer's own input level drives the avatar ring; no second
+  // capture is opened for it.
+  const ULONGLONG events = SPFEI(SPEI_RECOGNITION) | SPFEI(SPEI_END_SR_STREAM) |
+                           SPFEI(SPEI_SR_AUDIO_LEVEL);
   Check(context_->SetInterest(events, events), "recognizer");
   ISpRecoGrammar* raw_grammar = nullptr;
   Check(context_->CreateGrammar(1, &raw_grammar), "dictation");
@@ -212,7 +215,11 @@ Map NeuraLocalSpeechInput::Poll() {
     // SAPI transfers ownership of event resources to the consumer.
     ComPtr<IUnknown> resource(event.elParamType == SPET_LPARAM_IS_OBJECT
         ? reinterpret_cast<IUnknown*>(event.lParam) : nullptr);
-    if (event.eEventId == SPEI_RECOGNITION && resource) {
+    if (event.eEventId == SPEI_SR_AUDIO_LEVEL) {
+      // wParam is the input level, 0..100; only the latest is kept.
+      const WPARAM level = event.wParam > 100 ? 100 : event.wParam;
+      packet[Value("level")] = Value(static_cast<double>(level) / 100.0);
+    } else if (event.eEventId == SPEI_RECOGNITION && resource) {
       auto* result = reinterpret_cast<ISpRecoResult*>(event.lParam);
       const auto text = Text(result);
       if (!text.empty()) {
