@@ -682,7 +682,9 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     final playbook =
         scan.crisis ? CrisisPlaybookSurface.select(scan, text) : null;
     final reply = scan.crisis
-        ? '${SupportResources.forLocale(Localizations.localeOf(context).toLanguageTag())}'
+        // The device locale: the app's resolved locale falls back to en-US
+        // and would show US lines everywhere.
+        ? '${SupportResources.forLocale(WidgetsBinding.instance.platformDispatcher.locale.toLanguageTag())}'
             '${playbook == null ? '' : '\n\n${CrisisPlaybookSurface.format(playbook)}'}'
         : await _replyLocalWithPresence(text);
     if (!mounted ||
