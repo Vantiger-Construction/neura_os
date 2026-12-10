@@ -28,14 +28,18 @@ class SupportResources {
         'If you are in immediate danger, call 111.',
   };
 
-  /// The region subtag of a locale such as `en-US`, `fr_CA` or
-  /// `zh-Hant-TW`. The language subtag is never read as a region, so
-  /// Catalan (`ca-ES`) is not taken for Canada.
+  /// The BCP 47 region subtag of a locale such as `en-US`, `fr_CA` or
+  /// `zh-Hant-TW`: the two-letter subtag right after the language, or after
+  /// an optional four-letter script. Nothing else is read as a region, so
+  /// neither Catalan (`ca-ES`) nor an extension (`en-u-ca-gregory`) is taken
+  /// for Canada.
   static String? regionOf(String? localeName) {
     final parts =
         (localeName ?? '').toLowerCase().replaceAll('-', '_').split('_');
-    for (final part in parts.skip(1)) {
-      if (part.length == 2) return part;
+    var i = 1;
+    if (i < parts.length && parts[i].length == 4) i++;
+    if (i < parts.length && RegExp(r'^[a-z]{2}$').hasMatch(parts[i])) {
+      return parts[i];
     }
     return null;
   }

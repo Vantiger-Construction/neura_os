@@ -99,6 +99,35 @@ void main() {
         expect(message, isNot(contains('local emergency')), reason: locale);
       });
       expect(SupportResources.forLocale('en-GB'), isNot(contains('988')));
+      // Whole wording, so one region cannot carry another's label.
+      expect(
+          SupportResources.forLocale('en-GB'),
+          'Call Samaritans free on 116 123, any time (UK). '
+          'If you are in immediate danger, call 999.');
+      expect(
+          SupportResources.forLocale('en-IE'),
+          'Call Samaritans free on 116 123, any time (Ireland). '
+          'If you are in immediate danger, call 112 or 999.');
+      expect(
+          SupportResources.forLocale('en-CA'),
+          'Call or text 9-8-8 (Suicide Crisis Helpline, Canada). '
+          'If you are in immediate danger, call 911.');
+      expect(
+          SupportResources.forLocale('en-AU'),
+          'Call Lifeline on 13 11 14, any time (Australia). '
+          'If you are in immediate danger, call 000.');
+      expect(
+          SupportResources.forLocale('en-NZ'),
+          'Call or text 1737, any time (Need to Talk?, New Zealand). '
+          'If you are in immediate danger, call 111.');
+    });
+
+    test('extensions and private-use subtags are not regions', () {
+      for (final locale in ['en-u-ca-gregory', 'en-x-ca', 'en-Latn-u-ca-x']) {
+        expect(SupportResources.regionOf(locale), isNull, reason: locale);
+        expect(SupportResources.forLocale(locale), contains('local emergency'));
+      }
+      expect(SupportResources.regionOf('en-AU-u-ca-gregory'), 'au');
     });
 
     test('unknown regions and bare languages use the global fallback', () {
