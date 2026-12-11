@@ -721,7 +721,10 @@ class NeuraTtsService with WidgetsBindingObserver {
     return next;
   }
 
-  Future<void> _stopPlayback({Object? error}) async {
+  Future<void> _stopPlayback({
+    Object? error,
+    bool stopIdleInitializedEngine = false,
+  }) async {
     final playback = _playing;
     playback?.deadline?.cancel();
     _acceptCallbacks = false;
@@ -729,7 +732,10 @@ class NeuraTtsService with WidgetsBindingObserver {
     Object? failure = error;
     try {
       final engine = _tts;
-      if (engine != null && (playback != null || _nativePlaybackNeedsStop)) {
+      if (engine != null &&
+          (playback != null ||
+              _nativePlaybackNeedsStop ||
+              (stopIdleInitializedEngine && _initialized))) {
         final result = await engine.stop().timeout(_nativeCommandTimeout);
         final needsAck = engine is NeuraWindowsTts ||
             (!kIsWeb && defaultTargetPlatform == TargetPlatform.android);
@@ -979,7 +985,14 @@ class NeuraTtsService with WidgetsBindingObserver {
     final existing = _stopBarrier;
     if (existing != null) return existing;
     late final Future<void> barrier;
-    barrier = _stopPlayback(error: error).whenComplete(() {
+    // An explicit Stop must still be ordered at the native boundary once the
+    // engine is initialized, including while a voice-selection command is
+    // awaiting acknowledgement. During initialization there is no admitted
+    // utterance to stop, so keep that state as a safe no-op.
+    barrier = _stopPlayback(
+      error: error,
+      stopIdleInitializedEngine: true,
+    ).whenComplete(() {
       if (identical(_stopBarrier, barrier)) _stopBarrier = null;
     });
     _stopBarrier = barrier;

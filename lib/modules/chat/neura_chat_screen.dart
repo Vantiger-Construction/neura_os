@@ -1733,6 +1733,10 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   Future<void> _interruptActiveReply({bool flush = true}) async {
     final interruptedId = _activeReplyId;
     final interruptedLine = _activeBotLine;
+    final hadReplySpeech = _startupGreeting ||
+        interruptedId != null ||
+        interruptedLine != null ||
+        _replySpeech != null;
     if (flush) _replyUpdates?.flush();
     _replyUpdates?.dispose();
     _replyUpdates = null;
@@ -1747,7 +1751,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         if (_localOllama) _trimOllamaVisibleHistory();
       });
     }
-    await _stopNativeReply();
+    if (hadReplySpeech) await _stopNativeReply();
 
     if (interruptedId != null) {
       await AppLog.instance.info('speak_interrupted', {

@@ -272,8 +272,8 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await tester.pump();
       expect(input.isListening, isFalse);
-      expect(native.stops, stopsBeforeClose,
-          reason: 'The borrowed engine already acknowledged completion.');
+      expect(native.stops, greaterThan(stopsBeforeClose),
+          reason: 'Route disposal orders an explicit initialized-engine Stop.');
       expect(borrowed.playbackAllowed, isTrue,
           reason: 'The caller retains ownership of the injected service.');
     } finally {
