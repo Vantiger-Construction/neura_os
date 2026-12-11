@@ -111,11 +111,9 @@ jobs:
           ./tools/VisualCppDiscovery.Tests.ps1
           ./tools/Publish-NeuraReleaseAssets.Tests.ps1
       - name: Enable pinned Flutter
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: false
+        shell: pwsh
+        run: |
+          & "./tools/Enable-NeuraFlutter.ps1" -Version $env:FLUTTER_VERSION -ExpectedSha256 $env:FLUTTER_SHA256
       - name: Enable pinned Rust and verify hosted native tools
         run: |
           rustup toolchain install $env:RUST_VERSION --profile minimal
