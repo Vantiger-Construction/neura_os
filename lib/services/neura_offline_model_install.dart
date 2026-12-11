@@ -5,7 +5,13 @@ import 'package:flutter/services.dart';
 import 'neura_generation_cancel.dart';
 
 /// Where a person-initiated model install is.
-enum NeuraModelInstallPhase { downloading, verifying, installed, failed, cancelled }
+enum NeuraModelInstallPhase {
+  downloading,
+  verifying,
+  installed,
+  failed,
+  cancelled
+}
 
 /// Why an install failed. Never carries daemon text.
 enum NeuraModelInstallFailure {
@@ -87,9 +93,8 @@ class NeuraOfflineModelInstaller {
       }
       final NeuraModelInstallProgress progress;
       try {
-        progress = _parse(
-            await _channel.invokeMapMethod<String, dynamic>(
-                'pollOllamaInstall', id));
+        progress = _parse(await _channel.invokeMapMethod<String, dynamic>(
+            'pollOllamaInstall', id));
       } on PlatformException {
         return const NeuraModelInstallProgress(
           NeuraModelInstallPhase.failed,

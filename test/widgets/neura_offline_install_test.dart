@@ -84,7 +84,8 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> pressInstall(WidgetTester tester, {required bool confirm}) async {
+  Future<void> pressInstall(WidgetTester tester,
+      {required bool confirm}) async {
     await tester.ensureVisible(find.text('Install qwen3:4b-instruct'));
     await tester.tap(find.text('Install qwen3:4b-instruct'));
     await tester.pumpAndSettle();
