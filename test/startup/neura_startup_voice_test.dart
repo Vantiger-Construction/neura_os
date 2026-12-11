@@ -254,7 +254,8 @@ void main() {
     }
   }
 
-  startupTest('startup uses borrowed TTS and stops without disposing its owner',
+  startupTest(
+      'closing startup chat stops capture and leaves completed borrowed TTS idle',
       (tester) async {
     final native = _BorrowedTts();
     final borrowed = NeuraTtsService.forTesting(native);
@@ -271,7 +272,8 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await tester.pump();
       expect(input.isListening, isFalse);
-      expect(native.stops, greaterThan(stopsBeforeClose));
+      expect(native.stops, stopsBeforeClose,
+          reason: 'The borrowed engine already acknowledged completion.');
       expect(borrowed.playbackAllowed, isTrue,
           reason: 'The caller retains ownership of the injected service.');
     } finally {
