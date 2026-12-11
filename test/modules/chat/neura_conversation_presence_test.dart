@@ -36,6 +36,7 @@ import 'package:neuro_companion/reliability/safe_boot.dart';
 import 'package:neuro_companion/services/neura_local_speech_input.dart';
 import 'package:neuro_companion/services/neura_on_device_speech_input.dart';
 import 'package:neuro_companion/services/neura_speech_engine.dart';
+import 'package:neuro_companion/services/neura_speech_input.dart';
 import 'package:neuro_companion/services/neura_voice_input_router.dart';
 import 'package:neuro_companion/services/neura_tts_service.dart';
 import 'package:neuro_companion/services/neura_turn_patience.dart';
@@ -302,7 +303,7 @@ void main() {
   Future<void> chat(
     WidgetTester tester, {
     bool rustSession = false,
-    NeuraVoiceInputRouter? voiceInput,
+    NeuraSpeechInput? voiceInput,
   }) async {
     final shell = NeuraShellState();
     addTearDown(shell.dispose);
@@ -933,45 +934,137 @@ void main() {
     expect(nativeCalls.where((c) => c == 'asr:start'), hasLength(2));
   });
 
-  for (final result in ['full transcript', 'empty transcript', 'failure']) {
-    conversationTest('Sherpa stop after a pause: $result', (tester) async {
-      const first = 'Could you check the garden?';
-      const full = '$first Then tell me what needs watering.';
-      final speech = _FlushTailEngine(
-        stopText: result == 'full transcript' ? full : '',
-        failStop: result == 'failure',
-      );
-      final router = NeuraVoiceInputRouter(
-        onDevice: () => NeuraOnDeviceSpeechInput(engine: speech),
-        optedIn: () => true,
-      );
-      try {
-        await chat(tester, voiceInput: router);
-        await tester.tap(find.byTooltip('Talk freely (hands-free)'));
-        await drain(tester);
-        expect(speech.isListening, isTrue);
-        speech.finalPhrase(first);
-        await drain(tester);
-        expect(payloads, isEmpty);
-        await tester.pump(NeuraTurnPatience.settled);
-        await drain(tester);
-        if (result == 'failure') {
+  for (final direct in [false, true]) {
+    for (final result in [
+      'full transcript',
+      'empty transcript',
+      'failure',
+      'decode failure',
+    ]) {
+      conversationTest('Sherpa stop after a pause (direct: $direct): $result',
+          (tester) async {
+        const first = 'Could you check the garden?';
+        const full = '$first Then tell me what needs watering.';
+        final speech = _FlushTailEngine(
+          stopText: result == 'empty transcript' ? '' : full,
+          failStop: result == 'failure',
+        );
+        final adapter = result == 'decode failure'
+            ? _DecodeFailureInput(engine: speech)
+            : NeuraOnDeviceSpeechInput(engine: speech);
+        final router = direct
+            ? null
+            : NeuraVoiceInputRouter(
+                onDevice: () => adapter,
+                optedIn: () => true,
+              );
+        try {
+          final NeuraSpeechInput input;
+          if (router == null) {
+            input = adapter;
+          } else {
+            input = router;
+          }
+          await chat(tester, voiceInput: input);
+          await tester.tap(find.byTooltip('Talk freely (hands-free)'));
+          await drain(tester);
+          expect(speech.isListening, isTrue);
+          speech.finalPhrase(first);
+          await drain(tester);
           expect(payloads, isEmpty);
-          expect(find.byTooltip('End hands-free conversation'), findsNothing);
-        } else {
-          expect(payloads, hasLength(1));
-          expect((payloads.single['messages'] as List).last, {
-            'role': 'user',
-            'content': result == 'full transcript' ? full : first,
+          await tester.pump(NeuraTurnPatience.settled);
+          await drain(tester);
+          if (result == 'failure' || result == 'decode failure') {
+            expect(adapter.lastFailure,
+                result == 'failure' ? 'capture_unconfirmed' : 'decode_failed');
+            expect(payloads, isEmpty);
+            expect(find.byTooltip('End hands-free conversation'), findsNothing);
+            expect(nativeCalls, isNot(contains('asr:start')));
+          } else {
+            expect(payloads, hasLength(1));
+            expect((payloads.single['messages'] as List).last, {
+              'role': 'user',
+              'content': result == 'full transcript' ? full : first,
+            });
+          }
+          expect(speech.isListening, isFalse);
+          expect(speech.starts, 1);
+        } finally {
+          await close(tester);
+          await tester.runAsync(() async {
+            if (router != null) {
+              await router.dispose();
+            } else {
+              await adapter.dispose();
+            }
+            await speech.close();
           });
         }
-      } finally {
-        await close(tester);
-        await tester.runAsync(() async {
-          await router.dispose();
-          await speech.close();
-        });
-      }
+      });
+    }
+  }
+
+  conversationTest('direct Sherpa ignores a shutdown tail after privacy revoke',
+      (tester) async {
+    const first = 'Could you check the garden?';
+    final gate = Completer<void>();
+    final speech = _FlushTailEngine(
+      stopText: '$first Then tell me what needs watering.',
+      failStop: false,
+      stopGate: gate,
+    );
+    final adapter = NeuraOnDeviceSpeechInput(engine: speech);
+    try {
+      await chat(tester, voiceInput: adapter);
+      await tester.tap(find.byTooltip('Talk freely (hands-free)'));
+      await drain(tester);
+      speech.finalPhrase(first);
+      await drain(tester);
+      await tester.pump(NeuraTurnPatience.settled);
+      await drain(tester);
+      expect(speech.stops, 1);
+      expect(payloads, isEmpty);
+      CompanionPrivacy.hide();
+      await drain(tester);
+      CompanionPrivacy.reveal();
+      gate.complete();
+      await drain(tester);
+      expect(payloads, isEmpty);
+      expect(speech.starts, 1);
+      expect(speech.isListening, isFalse);
+      expect(find.byTooltip('End hands-free conversation'), findsNothing);
+      expect(nativeCalls, isNot(contains('asr:start')));
+    } finally {
+      if (!gate.isCompleted) gate.complete();
+      CompanionPrivacy.reveal();
+      await close(tester);
+      await tester.runAsync(() async {
+        await adapter.dispose();
+        await speech.close();
+      });
+    }
+  });
+
+  for (final direct in [false, true]) {
+    conversationTest('SAPI preserves both final phrases (direct: $direct)',
+        (tester) async {
+      const first = 'Could you check the garden?';
+      const second = 'Tell me what needs watering.';
+      await chat(tester,
+          voiceInput: direct ? NeuraLocalSpeechInput.instance : null);
+      await tester.tap(find.byTooltip('Talk freely (hands-free)'));
+      await drain(tester);
+      await native(tester, 'onFinal', first);
+      await tester.pump();
+      await native(tester, 'onFinal', second);
+      await drain(tester);
+      await tester.pump(NeuraTurnPatience.settled);
+      await drain(tester);
+      expect(payloads, hasLength(1));
+      expect((payloads.single['messages'] as List).last, {
+        'role': 'user',
+        'content': '$first $second',
+      });
     });
   }
 
@@ -1099,6 +1192,54 @@ void main() {
       expect(payloads, hasLength(1));
     });
   }
+
+  Future<void> talkShortcut(WidgetTester tester) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+  }
+
+  conversationTest('Ctrl+Shift+Space starts talking like the microphone',
+      (tester) async {
+    await chat(tester);
+    expect(asrListening, isFalse);
+    await talkShortcut(tester);
+    await drain(tester);
+    expect(asrListening, isTrue);
+    expect(find.byTooltip('Done — send it'), findsOneWidget);
+  });
+
+  conversationTest('holding Ctrl+Shift+Space does not stop the recording',
+      (tester) async {
+    await chat(tester);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+    await drain(tester);
+    expect(asrListening, isTrue);
+    for (var i = 0; i < 3; i++) {
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.space);
+      await drain(tester);
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await drain(tester);
+    expect(asrListening, isTrue);
+    expect(payloads, isEmpty);
+  });
+
+  conversationTest('Ctrl+Shift+Space keeps the microphone off in Safe Mode',
+      (tester) async {
+    await chat(tester);
+    SafeBoot.instance.safeMode.value = true;
+    await tester.pump();
+    await talkShortcut(tester);
+    await drain(tester);
+    expect(asrListening, isFalse);
+  });
 
   conversationTest('Enter sends and Shift+Enter keeps writing', (tester) async {
     await chat(tester);
@@ -1389,11 +1530,36 @@ void main() {
   });
 }
 
+// Isolates chat failure handling without a native decoder or status event.
+class _DecodeFailureInput extends NeuraOnDeviceSpeechInput {
+  _DecodeFailureInput({required NeuraSpeechEngine engine})
+      : super(engine: engine);
+
+  bool _decodeFailed = false;
+
+  @override
+  String? get lastFailure =>
+      _decodeFailed ? 'decode_failed' : super.lastFailure;
+
+  @override
+  Future<String> stopRecording() async {
+    if ((await super.stopRecording()).isNotEmpty) _decodeFailed = true;
+    return '';
+  }
+}
+
 class _FlushTailEngine implements NeuraSpeechEngine {
-  _FlushTailEngine({required this.stopText, required this.failStop});
+  _FlushTailEngine({
+    required this.stopText,
+    required this.failStop,
+    this.stopGate,
+  });
 
   final String stopText;
   final bool failStop;
+  final Completer<void>? stopGate;
+  int starts = 0;
+  int stops = 0;
   final _segments = StreamController<NeuraSpeechSegment>.broadcast();
 
   @override
@@ -1419,6 +1585,7 @@ class _FlushTailEngine implements NeuraSpeechEngine {
 
   @override
   Future<bool> start() async {
+    starts++;
     isListening = true;
     return true;
   }
@@ -1435,7 +1602,10 @@ class _FlushTailEngine implements NeuraSpeechEngine {
   @override
   Future<String> stop() async {
     if (!isListening) return '';
+    stops++;
     isListening = false;
+    final gate = stopGate;
+    if (gate != null) await gate.future;
     if (failStop) throw StateError('Synthetic stop failure');
     return stopText;
   }

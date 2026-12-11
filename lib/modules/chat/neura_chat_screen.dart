@@ -81,6 +81,7 @@ import '../../planning/neura_daily_plan_screen.dart';
 import '../../services/neura_reply_batch.dart';
 import '../../services/neura_speech_input.dart';
 import '../../services/neura_local_speech_input.dart';
+import '../../services/neura_on_device_speech_input.dart';
 import '../../services/neura_spoken_lexicon_store.dart';
 import '../../services/neura_spoken_meaning.dart';
 import '../../services/neura_voice_input_router.dart';
@@ -1049,17 +1050,22 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _patienceTimer?.cancel();
     _patienceTimer = null;
     try {
-      final last = await _voiceInput.stopRecording();
-      final router = _voiceInput;
-      if (router is NeuraVoiceInputRouter &&
-          (router.lastFailure == 'capture_unconfirmed' ||
-              router.lastFailure == 'decode_failed')) {
+      final input = _voiceInput;
+      final last = await input.stopRecording();
+      if (!_voiceSessionActive(session)) return;
+      final failure = switch (input) {
+        NeuraVoiceInputRouter router => router.lastFailure,
+        NeuraOnDeviceSpeechInput direct => direct.lastFailure,
+        NeuraLocalSpeechInput local => local.lastFailure,
+        _ => null,
+      };
+      if (failure == 'capture_unconfirmed' || failure == 'decode_failed') {
         await _endConversation();
         return;
       }
       // Route literal commands and note intent before any dictionary correction.
-      final completeTurn =
-          router is NeuraVoiceInputRouter && router.stopReturnsWholeTurn;
+      final completeTurn = input is NeuraOnDeviceSpeechInput ||
+          (input is NeuraVoiceInputRouter && input.stopReturnsWholeTurn);
       // Sherpa returns the entire turn, not a suffix to append. SAPI may
       // return just the last phrase, so keep the accumulated text for SAPI.
       final text = completeTurn && last.isNotEmpty
@@ -3501,13 +3507,37 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     );
   }
 
+  /// Whether the microphone button is live. The keyboard shortcut uses the
+  /// same rule: never in Safe Mode or an offline local session.
+  bool get _talkAvailable =>
+      !_localSelected && !SafeBoot.instance.safeMode.value;
+
+  /// Ctrl+Shift+Space (Cmd+Shift+Space on macOS) does what the microphone
+  /// button does: start talking, finish and send, or interrupt and talk.
+  /// It works only while this screen has keyboard focus. Key repeats from a
+  /// held shortcut are ignored, so holding it cannot stop and send a
+  /// recording that has just started.
+  Widget _withTalkShortcut(Widget child) => CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.space,
+              control: true, shift: true, includeRepeats: false): _talkShortcut,
+          const SingleActivator(LogicalKeyboardKey.space,
+              meta: true, shift: true, includeRepeats: false): _talkShortcut,
+        },
+        child: Focus(autofocus: true, child: child),
+      );
+
+  void _talkShortcut() {
+    if (_talkAvailable) _beginVoiceBargeIn();
+  }
+
   @override
   Widget build(BuildContext context) {
     final visibleLines = _localSelected ? _localLines : _lines;
     final replySpeechAvailable =
         _tts.replySpeechMode != NeuraReplySpeechMode.off;
     final replySpeechActive = _speechEnabled && replySpeechAvailable;
-    return Scaffold(
+    return _withTalkShortcut(Scaffold(
       appBar: AppBar(
         title: InkWell(
           onTap: _localSelected ? null : _openAgentPicker,
@@ -4119,10 +4149,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
                         : (_busy
                             ? 'Interrupt and talk'
                             : 'Talk freely (hands-free)'),
-                    onPressed:
-                        _localSelected || SafeBoot.instance.safeMode.value
-                            ? null
-                            : _beginVoiceBargeIn,
+                    onPressed: _talkAvailable ? _beginVoiceBargeIn : null,
                     icon: Icon(
                       _listening ? Icons.mic : Icons.mic_none,
                       color: _listening ? Colors.redAccent : null,
@@ -4141,7 +4168,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
           ),
         ],
       ),
-    );
+    ));
   }
 }
 
