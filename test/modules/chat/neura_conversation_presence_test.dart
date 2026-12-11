@@ -1050,6 +1050,34 @@ void main() {
     });
   }
 
+  Future<void> talkShortcut(WidgetTester tester) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+  }
+
+  conversationTest('Ctrl+Shift+Space starts talking like the microphone',
+      (tester) async {
+    await chat(tester);
+    expect(asrListening, isFalse);
+    await talkShortcut(tester);
+    await drain(tester);
+    expect(asrListening, isTrue);
+    expect(find.byTooltip('Done — send it'), findsOneWidget);
+  });
+
+  conversationTest('Ctrl+Shift+Space keeps the microphone off in Safe Mode',
+      (tester) async {
+    await chat(tester);
+    SafeBoot.instance.safeMode.value = true;
+    await tester.pump();
+    await talkShortcut(tester);
+    await drain(tester);
+    expect(asrListening, isFalse);
+  });
+
   conversationTest('Enter sends and Shift+Enter keeps writing', (tester) async {
     await chat(tester);
     await tester.enterText(find.byType(TextField), 'Synthetic first line');
