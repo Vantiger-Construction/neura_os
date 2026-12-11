@@ -128,11 +128,9 @@ jobs:
 
       - name: Enable pinned Flutter on the hosted runner
         if: github.event_name != 'workflow_dispatch'
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: false
+        shell: pwsh
+        run: |
+          & "$env:NEURA_SOURCE_ROOT\tools\Enable-NeuraFlutter.ps1" -Version $env:FLUTTER_VERSION -ExpectedSha256 $env:FLUTTER_SHA256
 
       - name: Restore dependencies
         shell: 'powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}"'
