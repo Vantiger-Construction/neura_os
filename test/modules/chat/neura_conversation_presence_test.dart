@@ -1068,6 +1068,26 @@ void main() {
     expect(find.byTooltip('Done — send it'), findsOneWidget);
   });
 
+  conversationTest('holding Ctrl+Shift+Space does not stop the recording',
+      (tester) async {
+    await chat(tester);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+    await drain(tester);
+    expect(asrListening, isTrue);
+    for (var i = 0; i < 3; i++) {
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.space);
+      await drain(tester);
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await drain(tester);
+    expect(asrListening, isTrue);
+    expect(payloads, isEmpty);
+  });
+
   conversationTest('Ctrl+Shift+Space keeps the microphone off in Safe Mode',
       (tester) async {
     await chat(tester);

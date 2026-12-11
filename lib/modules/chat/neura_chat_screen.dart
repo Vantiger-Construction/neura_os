@@ -3502,13 +3502,15 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
 
   /// Ctrl+Shift+Space (Cmd+Shift+Space on macOS) does what the microphone
   /// button does: start talking, finish and send, or interrupt and talk.
-  /// It works only while this screen has keyboard focus.
+  /// It works only while this screen has keyboard focus. Key repeats from a
+  /// held shortcut are ignored, so holding it cannot stop and send a
+  /// recording that has just started.
   Widget _withTalkShortcut(Widget child) => CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.space,
-              control: true, shift: true): _talkShortcut,
+              control: true, shift: true, includeRepeats: false): _talkShortcut,
           const SingleActivator(LogicalKeyboardKey.space,
-              meta: true, shift: true): _talkShortcut,
+              meta: true, shift: true, includeRepeats: false): _talkShortcut,
         },
         child: Focus(autofocus: true, child: child),
       );
