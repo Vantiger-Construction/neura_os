@@ -134,7 +134,19 @@ class NeuraTtsService with WidgetsBindingObserver {
   Future<void>? _nativeTail;
   _TtsPlayback? _playing;
   bool _acceptCallbacks = false;
+  bool _nativePlaybackNeedsStop = false;
   bool _nativeUncertain = false;
+  final _stopUnconfirmed = ValueNotifier<bool>(false);
+  ValueListenable<bool> get stopUnconfirmed => _stopUnconfirmed;
+  bool get stopInFlight => _stopBarrier != null;
+
+  // Sticky for this engine. A late callback or a second stop cannot prove
+  // what happened to the original utterance.
+  void _markStopUnconfirmed() {
+    _nativeUncertain = true;
+    _stopUnconfirmed.value = true;
+  }
+
   bool _disposed = false;
   bool _foreground = true;
   bool _observingLifecycle = false;
@@ -591,7 +603,7 @@ class NeuraTtsService with WidgetsBindingObserver {
     operation = _initialize().timeout(
       _nativeCommandTimeout,
       onTimeout: () {
-        _nativeUncertain = true;
+        _markStopUnconfirmed();
         throw TimeoutException('Local speech initialization timed out.');
       },
     ).whenComplete(() {
@@ -691,7 +703,8 @@ class NeuraTtsService with WidgetsBindingObserver {
         onTimeout: () {
           // A Dart timeout cannot cancel a native operation. Quarantine this
           // engine so a late acknowledgement cannot overlap a new utterance.
-          _nativeUncertain = true;
+          _markStopUnconfirmed();
+          if (_playing != null) _nativePlaybackNeedsStop = true;
           final error = TimeoutException('Local speech command timed out.');
           _finish(_playing, error: error);
           throw error;
@@ -708,17 +721,32 @@ class NeuraTtsService with WidgetsBindingObserver {
     return next;
   }
 
-  Future<void> _stopPlayback({Object? error}) async {
+  Future<void> _stopPlayback({
+    Object? error,
+    bool stopIdleInitializedEngine = false,
+  }) async {
     final playback = _playing;
     playback?.deadline?.cancel();
     _acceptCallbacks = false;
     NeuraFlutterTtsVisemeBridge.reset(_tts);
     Object? failure = error;
     try {
-      final result = await _tts?.stop();
-      if (result == 0) throw StateError('Local speech stop was rejected.');
+      final engine = _tts;
+      if (engine != null &&
+          (playback != null ||
+              _nativePlaybackNeedsStop ||
+              (stopIdleInitializedEngine && _initialized))) {
+        final result = await engine.stop().timeout(_nativeCommandTimeout);
+        final needsAck = engine is NeuraWindowsTts ||
+            (!kIsWeb && defaultTargetPlatform == TargetPlatform.android);
+        if (needsAck ? (result is! int || result != 1) : result == 0) {
+          throw StateError('Local speech stop was not acknowledged.');
+        }
+        _nativePlaybackNeedsStop = false;
+      }
     } catch (stopError) {
-      _nativeUncertain = true;
+      if (playback != null) _nativePlaybackNeedsStop = true;
+      _markStopUnconfirmed();
       failure = stopError;
       rethrow;
     } finally {
@@ -905,12 +933,10 @@ class NeuraTtsService with WidgetsBindingObserver {
         _acceptCallbacks = false;
         NeuraFlutterTtsVisemeBridge.reset(_tts);
         final error = TimeoutException('Local speech completion timed out.');
-        final cleanup = _queueNative(() async {
-          await _stopPlayback(error: error);
-          // Without a terminal callback, a later untagged event could be
-          // mistaken for another utterance. Require a restart after timeout.
-          _nativeUncertain = true;
-        });
+        // No terminal callback: publish quarantine before any waiter resumes.
+        // Stop bypasses the native queue, which now rejects quarantined work.
+        _markStopUnconfirmed();
+        final cleanup = _beginStop(error: error);
         unawaited(
           cleanup.catchError((Object failure, StackTrace stack) {
             _finish(playback, error: failure, stack: stack);
@@ -952,15 +978,21 @@ class NeuraTtsService with WidgetsBindingObserver {
     // Dispatch Stop immediately, including while catalog/selection is awaiting
     // a native acknowledgement. Future dispatch waits for this bounded barrier.
     _voiceLanguage = null;
+    return _beginStop();
+  }
+
+  Future<void> _beginStop({Object? error}) {
     final existing = _stopBarrier;
     if (existing != null) return existing;
     late final Future<void> barrier;
-    barrier = _stopPlayback().timeout(_nativeCommandTimeout, onTimeout: () {
-      _nativeUncertain = true;
-      final error = TimeoutException('Local speech stop timed out.');
-      _finish(_playing, error: error);
-      throw error;
-    }).whenComplete(() {
+    // An explicit Stop must still be ordered at the native boundary once the
+    // engine is initialized, including while a voice-selection command is
+    // awaiting acknowledgement. During initialization there is no admitted
+    // utterance to stop, so keep that state as a safe no-op.
+    barrier = _stopPlayback(
+      error: error,
+      stopIdleInitializedEngine: true,
+    ).whenComplete(() {
       if (identical(_stopBarrier, barrier)) _stopBarrier = null;
     });
     _stopBarrier = barrier;

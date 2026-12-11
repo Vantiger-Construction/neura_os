@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -196,12 +197,20 @@ void main() {
     native.onRate = () => initializing.future;
     final speech = service.speak('Synthetic stale request.');
     await tester.pump();
+    native.onStop = () async => 0;
     final stopping = service.stop();
     initializing.complete(1);
     await tester.pump();
     await stopping;
     expect(native.spoken, isEmpty);
+    expect(native.calls, isNot(contains('stop')));
+    expect(service.stopUnconfirmed.value, isFalse);
     await speech;
+    final next = service.speak('Synthetic fresh request.');
+    await tester.pump();
+    expect(native.spoken, ['Synthetic fresh request.']);
+    await native.event('speak.onComplete');
+    await next;
     expectIdle();
   });
 
@@ -229,12 +238,14 @@ void main() {
     native.onStop = () => stopping.future;
     final first = service.speak('Synthetic alpha.');
     await tester.pump();
+    expect(native.spoken, ['Synthetic alpha.']);
     final second = service.speak('Synthetic beta.');
     await tester.pump();
+    expect(native.spoken, ['Synthetic alpha.']);
     native.onStop = null;
     stopping.complete(1);
     await tester.pump();
-    expect(native.spoken, ['Synthetic beta.']);
+    expect(native.spoken, ['Synthetic alpha.', 'Synthetic beta.']);
     await native.event('speak.onComplete');
     await first;
     await second;
@@ -249,7 +260,8 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 3));
       await failure;
-      expect(native.calls.where((c) => c == 'stop').length, 2);
+      expect(native.calls.where((c) => c == 'stop').length, 1);
+      expect(service.stopUnconfirmed.value, isTrue);
       expectIdle();
       await expectLater(service.speak('Synthetic retry.'), throwsStateError);
     },
@@ -348,6 +360,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       await failure;
+      expect(service.stopUnconfirmed.value, isTrue);
       expectIdle();
       acknowledgement.complete(1);
       await tester.pump();
@@ -368,12 +381,51 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     await failure;
+    expect(service.stopUnconfirmed.value, isTrue);
     initializing.complete(1);
     await tester.pump();
     expect(native.calls, ['rate']);
     expect(native.spoken, isEmpty);
     expectIdle();
   });
+
+  lifecycleTest('overlapping stops share a single native acknowledgement',
+      (tester) async {
+    final speech = service.speak('Synthetic overlap.');
+    await tester.pump();
+    expect(native.spoken, ['Synthetic overlap.']);
+    native.calls.clear();
+    final ack = Completer<int>();
+    native.onStop = () => ack.future;
+    final first = service.stop();
+    final second = service.stop();
+    expect(identical(first, second), isTrue);
+    expect(native.calls, ['stop']);
+    expect(service.stopUnconfirmed.value, isFalse);
+    ack.complete(1);
+    await tester.pump();
+    await Future.wait([first, second]);
+    await speech;
+    expect(service.stopUnconfirmed.value, isFalse);
+  });
+
+  for (final ack in <Object?>[null, false, -1, '1']) {
+    lifecycleTest('Android rejects invalid stop receipt $ack', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      try {
+        final speech = service.speak('Synthetic Android receipt.');
+        final speechFailure = expectLater(speech, throwsStateError);
+        await tester.pump();
+        expect(native.spoken, ['Synthetic Android receipt.']);
+        native.onStop = () async => ack;
+        await expectLater(service.stop(), throwsStateError);
+        await speechFailure;
+        expect(service.stopUnconfirmed.value, isTrue);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+  }
 
   lifecycleTest('stop failure releases leases and prevents further speech', (
     tester,
@@ -383,6 +435,7 @@ void main() {
     await tester.pump();
     native.onStop = () async => throw StateError('Synthetic stop failure');
     await expectLater(service.stop(), throwsStateError);
+    expect(service.stopUnconfirmed.value, isTrue);
     await failure;
     await expectLater(service.speak('Synthetic retry.'), throwsStateError);
     expectIdle();
@@ -406,9 +459,11 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await speechFailure;
     await stopFailure;
+    expect(service.stopUnconfirmed.value, isTrue);
     expectIdle();
     acknowledgement.complete(1);
     await tester.pump();
+    expect(service.stopUnconfirmed.value, isTrue);
     await expectLater(service.speak('Synthetic retry.'), throwsStateError);
     expect(native.spoken, ['Synthetic alpha.']);
   });
@@ -590,7 +645,7 @@ void main() {
         final stopping = sharedService.stop().then((_) => stopped = true);
         await tester.pump();
         expect(stopped, isTrue);
-        expect(sharedNative.calls, ['stop']);
+        expect(sharedNative.calls, isEmpty);
         expect(sharedNative.spoken, isEmpty);
         await stopping;
         expectIdle();
