@@ -142,6 +142,13 @@ class NeuraChatScreen extends StatefulWidget {
   final NeuraAiService? aiService;
   final NeuraTtsService? ttsService;
 
+  /// Deliver an already-recognized command to the real handler in widget tests.
+  /// Never used by ASR or production UI; does not grant capture permission.
+  @visibleForTesting
+  static Future<void> deliverVoiceCommandForTesting(
+          State<NeuraChatScreen> state, NeuraVoiceCommand command) =>
+      (state as _NeuraChatScreenState)._handleVoiceCommand(command);
+
   @override
   State<NeuraChatScreen> createState() => _NeuraChatScreenState();
 }
@@ -163,6 +170,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   bool _lowDemandSpeechEnabled = false;
 
   bool _mutePending = false;
+  Future<void>? _pendingSpokenMute;
   bool get _chatVoiceBlocked => _mutePending || _tts.stopUnconfirmed.value;
   bool get _micBlocked => _chatVoiceBlocked || _tts.stopInFlight;
   bool get _speechEnabled =>
@@ -1242,7 +1250,10 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     }
   }
 
-  Future<void> _endConversation({bool revokePendingMemory = true}) async {
+  Future<void> _endConversation({
+    bool revokePendingMemory = true,
+    bool stopNativeSpeech = false,
+  }) async {
     // Leaving the conversation pauses note-taking; the words stay on screen
     // until the person saves or discards them.
     if (_notes.active.value) _notes.pause();
@@ -1253,7 +1264,13 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     }
     if (_localSelected) {
       _voiceSession++;
-      await _localSession.stop();
+      if (stopNativeSpeech) {
+        _replySpeech?.cancel();
+        final speechStop = _stopNativeReply();
+        await Future.wait<void>([_localSession.stop(), speechStop]);
+      } else {
+        await _localSession.stop();
+      }
       return;
     }
     final hadVoice = _continuousMode || _listening || _startingListening;
@@ -1438,6 +1455,30 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   }
 
   Future<void> _handleVoiceCommand(NeuraVoiceCommand command,
+      {NeuraLanguage? language}) {
+    if (command != NeuraVoiceCommand.muteReplies) {
+      return _applyVoiceCommand(command, language: language);
+    }
+    final pending = _pendingSpokenMute;
+    if (pending != null) return pending;
+    if (!mounted || _chatVoiceBlocked) return Future<void>.value();
+    // Publish the shared future before the first handler can invalidate ASR.
+    final completion = Completer<void>();
+    _pendingSpokenMute = completion.future;
+    unawaited(_applyVoiceCommand(command, language: language).then<void>(
+      (_) {
+        _pendingSpokenMute = null;
+        completion.complete();
+      },
+      onError: (Object error, StackTrace stack) {
+        _pendingSpokenMute = null;
+        completion.completeError(error, stack);
+      },
+    ));
+    return completion.future;
+  }
+
+  Future<void> _applyVoiceCommand(NeuraVoiceCommand command,
       {NeuraLanguage? language}) async {
     // Stop capture and invalidate late native callbacks before acting. A
     // command is never appended to model history or persistent memory.
@@ -1451,7 +1492,10 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
       });
     }
     try {
-      await _endConversation(revokePendingMemory: false);
+      await _endConversation(
+        revokePendingMemory: false,
+        stopNativeSpeech: muting,
+      );
     } finally {
       if (muting && mounted) setState(() => _mutePending = false);
     }
@@ -3565,13 +3609,37 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     );
   }
 
+  /// Whether the microphone button is live. The keyboard shortcut uses the
+  /// same rule: never in Safe Mode or an offline local session.
+  bool get _talkAvailable =>
+      !_localSelected && !_micBlocked && !SafeBoot.instance.safeMode.value;
+
+  /// Ctrl+Shift+Space (Cmd+Shift+Space on macOS) does what the microphone
+  /// button does: start talking, finish and send, or interrupt and talk.
+  /// It works only while this screen has keyboard focus. Key repeats from a
+  /// held shortcut are ignored, so holding it cannot stop and send a
+  /// recording that has just started.
+  Widget _withTalkShortcut(Widget child) => CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.space,
+              control: true, shift: true, includeRepeats: false): _talkShortcut,
+          const SingleActivator(LogicalKeyboardKey.space,
+              meta: true, shift: true, includeRepeats: false): _talkShortcut,
+        },
+        child: Focus(autofocus: true, child: child),
+      );
+
+  void _talkShortcut() {
+    if (_talkAvailable) _beginVoiceBargeIn();
+  }
+
   @override
   Widget build(BuildContext context) {
     final visibleLines = _localSelected ? _localLines : _lines;
     final replySpeechAvailable =
         _tts.replySpeechMode != NeuraReplySpeechMode.off;
     final replySpeechActive = _speechEnabled && replySpeechAvailable;
-    return Scaffold(
+    return _withTalkShortcut(Scaffold(
       appBar: AppBar(
         title: InkWell(
           onTap: _localSelected ? null : _openAgentPicker,
@@ -4208,11 +4276,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
                             : (_busy
                                 ? 'Interrupt and talk'
                                 : 'Talk freely (hands-free)'),
-                    onPressed: _localSelected ||
-                            _chatVoiceBlocked ||
-                            SafeBoot.instance.safeMode.value
-                        ? null
-                        : _beginVoiceBargeIn,
+                    onPressed: _talkAvailable ? _beginVoiceBargeIn : null,
                     icon: Icon(
                       _listening ? Icons.mic : Icons.mic_none,
                       color: _listening ? Colors.redAccent : null,
@@ -4231,7 +4295,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
           ),
         ],
       ),
-    );
+    ));
   }
 }
 

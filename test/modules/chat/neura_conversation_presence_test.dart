@@ -35,6 +35,7 @@ import 'package:neuro_companion/neura_link/local_conversation_session.dart';
 import 'package:neuro_companion/reliability/safe_boot.dart';
 import 'package:neuro_companion/services/neura_local_speech_input.dart';
 import 'package:neuro_companion/services/neura_tts_service.dart';
+import 'package:neuro_companion/services/neura_voice_command.dart';
 import 'package:neuro_companion/services/neura_turn_patience.dart';
 import 'package:neuro_companion/services/wake_word_prefs.dart';
 import 'package:neuro_companion/startup/neura_prefs_cache.dart';
@@ -518,25 +519,106 @@ void main() {
     expect(asrListening, isFalse);
   });
 
-  conversationTest('duplicate spoken mute waits for one stop and stays muted',
+  conversationTest('duplicate delivered mute joins the active stop',
+      (tester) async {
+    await chat(tester);
+    await ask(tester);
+    await answer(tester);
+    expect(avatar.signals.isTalking, isTrue);
+    final state =
+        tester.state<State<NeuraChatScreen>>(find.byType(NeuraChatScreen));
+    final payloadCount = payloads.length;
+    nativeCalls.clear();
+    speechStop = Completer<void>();
+    final first = NeuraChatScreen.deliverVoiceCommandForTesting(
+        state, NeuraVoiceCommand.muteReplies);
+    await drain(tester);
+    expect(nativeCalls.where((c) => c == 'sapi:stop'), hasLength(1));
+    final second = NeuraChatScreen.deliverVoiceCommandForTesting(
+        state, NeuraVoiceCommand.muteReplies);
+    expect(identical(first, second), isTrue);
+    var completed = false;
+    unawaited(second.then<void>((_) {
+      completed = true;
+    }));
+    await drain(tester);
+    expect(completed, isFalse);
+    expect(find.text('Stopping reply speech…'), findsOneWidget);
+    expect(nativeCalls.where((c) => c == 'sapi:stop'), hasLength(1));
+    speechStop!.complete();
+    await drain(tester);
+    await Future.wait([first, second]);
+    expect(completed, isTrue);
+    expect(find.byTooltip('Unmute Neura'), findsOneWidget);
+    expect(find.textContaining('Speech may still be playing.'), findsNothing);
+    expect(find.text('Synthetic local answer.'), findsOneWidget);
+    expect(nativeCalls, isNot(contains('asr:start')));
+    expect(payloads, hasLength(payloadCount));
+    expect(avatar.signals.isTalking, isFalse);
+  });
+
+  conversationTest('spoken mute received by ASR invalidates later phrases',
       (tester) async {
     await chat(tester);
     await tester.tap(find.byTooltip('Talk freely (hands-free)'));
     await drain(tester);
     nativeCalls.clear();
-    speechStop = Completer<void>();
     await native(tester, 'onFinal', 'Neura, mute replies');
-    await drain(tester);
-    await native(tester, 'onFinal', 'Neura, mute replies');
-    await drain(tester);
-    expect(find.text('Stopping reply speech…'), findsOneWidget);
-    expect(nativeCalls.where((c) => c == 'sapi:stop'), hasLength(1));
-    speechStop!.complete();
     await drain(tester);
     expect(find.byTooltip('Unmute Neura'), findsOneWidget);
-    expect(find.textContaining('Speech may still be playing.'), findsNothing);
+    await native(tester, 'onFinal', 'Neura, unmute replies');
+    await drain(tester);
+    expect(find.byTooltip('Unmute Neura'), findsOneWidget);
+    expect(nativeCalls, isNot(contains('asr:start')));
+    expect(nativeCalls, isNot(contains('sapi:stop')));
+    expect(payloads, isEmpty);
+  });
+
+  conversationTest('spoken mute in Rust local mode stops native playback',
+      (tester) async {
+    await chat(tester, rustSession: true);
+    await tester.tap(find.byTooltip('Chat options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Offline text chat (preview)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start offline chat'));
+    await tester.pumpAndSettle();
+    final speaking = tts.speak('Synthetic residual native speech.');
+    await drain(tester);
+    expect(nativeCalls, contains('sapi:speak'));
+    nativeCalls.clear();
+    speechStop = Completer<void>();
+    final state =
+        tester.state<State<NeuraChatScreen>>(find.byType(NeuraChatScreen));
+    final mute = NeuraChatScreen.deliverVoiceCommandForTesting(
+        state, NeuraVoiceCommand.muteReplies);
+    await drain(tester);
+    expect(nativeCalls.where((c) => c == 'sapi:stop'), hasLength(1));
+    expect(find.text('Stopping reply speech…'), findsOneWidget);
+    speechStop!.complete();
+    await drain(tester);
+    await mute;
+    await speaking;
+    expect(avatar.signals.isTalking, isFalse);
     expect(nativeCalls, isNot(contains('asr:start')));
     expect(payloads, isEmpty);
+  });
+
+  conversationTest(
+      'completion timeout publishes recovery before microphone reuse',
+      (tester) async {
+    await chat(tester);
+    await ask(tester);
+    await answer(tester);
+    nativeCalls.clear();
+    await tester.pump(const Duration(minutes: 2));
+    await drain(tester);
+    expect(tts.stopUnconfirmed.value, isTrue);
+    expect(find.textContaining('Speech may still be playing.'), findsOneWidget);
+    expect(find.text('Synthetic local answer.'), findsOneWidget);
+    expect(nativeCalls.where((c) => c == 'sapi:stop'), hasLength(1));
+    expect(nativeCalls, isNot(contains('asr:start')));
+    expect(avatar.signals.isTalking, isFalse);
   });
 
   for (final (safeMode, timeout) in [
@@ -657,6 +739,18 @@ void main() {
       if (stopFails) {
         expect(find.textContaining('Speech may still be playing.'),
             findsOneWidget);
+        // Returning to the regular layout and showing recovery guidance
+        // reduces the chat viewport. Read the retained reply in its list.
+        await tester.scrollUntilVisible(
+          find.text('Synthetic local answer.'),
+          160,
+          scrollable: find
+              .descendant(
+                of: find.byType(ListView),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
         expect(find.text('Synthetic local answer.'), findsOneWidget);
         expect(tts.stopUnconfirmed.value, isTrue);
       } else {
@@ -1152,6 +1246,54 @@ void main() {
       expect(payloads, hasLength(1));
     });
   }
+
+  Future<void> talkShortcut(WidgetTester tester) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+  }
+
+  conversationTest('Ctrl+Shift+Space starts talking like the microphone',
+      (tester) async {
+    await chat(tester);
+    expect(asrListening, isFalse);
+    await talkShortcut(tester);
+    await drain(tester);
+    expect(asrListening, isTrue);
+    expect(find.byTooltip('Done — send it'), findsOneWidget);
+  });
+
+  conversationTest('holding Ctrl+Shift+Space does not stop the recording',
+      (tester) async {
+    await chat(tester);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+    await drain(tester);
+    expect(asrListening, isTrue);
+    for (var i = 0; i < 3; i++) {
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.space);
+      await drain(tester);
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await drain(tester);
+    expect(asrListening, isTrue);
+    expect(payloads, isEmpty);
+  });
+
+  conversationTest('Ctrl+Shift+Space keeps the microphone off in Safe Mode',
+      (tester) async {
+    await chat(tester);
+    SafeBoot.instance.safeMode.value = true;
+    await tester.pump();
+    await talkShortcut(tester);
+    await drain(tester);
+    expect(asrListening, isFalse);
+  });
 
   conversationTest('Enter sends and Shift+Enter keeps writing', (tester) async {
     await chat(tester);
