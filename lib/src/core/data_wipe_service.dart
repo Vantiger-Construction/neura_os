@@ -1,3 +1,4 @@
+import '../../core/memory/record_migration_revocation.dart';
 import '../../companion_tools/companion_followup_notifications.dart';
 import '../../companion_tools/companion_locale.dart';
 import '../../teaching/neura_teaching_service.dart';
@@ -134,6 +135,7 @@ class NeuraDataWipeService {
   /// fails; any unverified deletion is reported at the end instead of being
   /// hidden behind a false success message.
   static Future<void> wipeAllLocalData() async {
+    RecordMigrationRevocation.revokeForWipe();
     final failures = <String>[];
 
     // Disable opt-in producers synchronously before awaiting their shutdown.
@@ -145,6 +147,9 @@ class NeuraDataWipeService {
     WeeklySummaristService.instance.suspendForDataWipe();
     NeuraSpokenLexiconStore.instance.suspendForDataWipe();
     NeuraQuickNotes.suspendAllForDataWipe();
+    LocalJournalStore.suspendForDataWipe();
+    DreamService.instance.suspendForDataWipe();
+    DreamThemeService.instance.suspendForDataWipe();
     NeuraNoteSession.instance.resetAfterDataWipe();
     final profileDrain = LocalProfileService.suspendAllForDataWipe();
     NeuraTeachingService.suspendAllForDataWipe();
@@ -198,6 +203,17 @@ class NeuraDataWipeService {
       'sleep recording shutdown',
       SleepListenerService.resetAllAfterDataWipe,
     );
+    // Confirm record writers have drained before deleting other stored data.
+    final recordDrainStart = failures.length;
+    await _attempt(failures, 'journal writer shutdown',
+        LocalJournalStore.resetAfterDataWipe);
+    await _attempt(failures, 'dream journal writer shutdown',
+        DreamService.instance.resetAfterDataWipe);
+    await _attempt(failures, 'dream theme writer shutdown',
+        DreamThemeService.instance.resetAfterDataWipe);
+    if (failures.length != recordDrainStart) {
+      throw NeuraDataWipeException(List<String>.unmodifiable(failures));
+    }
     var toolsDrained = false;
     await _attempt(failures, 'companion tools writer drain', () async {
       await CompanionToolsService.drainAllForDataWipe();
@@ -317,21 +333,6 @@ class NeuraDataWipeService {
       failures,
       'mood history writer shutdown',
       MoodStore.instance.resetAfterDataWipe,
-    );
-    await _attempt(
-      failures,
-      'journal writer shutdown',
-      LocalJournalStore.resetAfterDataWipe,
-    );
-    await _attempt(
-      failures,
-      'dream journal writer shutdown',
-      DreamService.instance.resetAfterDataWipe,
-    );
-    await _attempt(
-      failures,
-      'dream theme writer shutdown',
-      DreamThemeService.instance.resetAfterDataWipe,
     );
     await _attempt(
       failures,

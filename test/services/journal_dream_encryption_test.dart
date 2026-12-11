@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:neuro_companion/core/memory/encrypted_record_store.dart';
+import '../helpers/pr299_owner_migration_harness.dart';
 import 'package:neuro_companion/core/memory/memory_crypto.dart';
 import 'package:neuro_companion/dreams/models/dream_entry.dart';
 import 'package:neuro_companion/dreams/services/dream_service.dart';
@@ -20,6 +22,7 @@ void main() {
     test('a new entry is stored encrypted, never as plain text', () async {
       final fixture = await DataWipeFixture.create();
       await fixture.run(() async {
+        await resetSyntheticRecordStores();
         final store = LocalJournalStore(now: () => DateTime.utc(2026, 12, 7));
         await store.upsertEntry(
             id: 'synthetic_1', content: 'Synthetic private thought');
@@ -37,42 +40,46 @@ void main() {
       });
     });
 
-    test('an old plain-text journal migrates and the plain copy is removed',
-        () async {
-      final fixture = await DataWipeFixture.create();
-      await fixture.run(() async {
+    testWidgets('an old plain-text journal migrates only after owner approval',
+        (tester) async {
+      final fixture = await createOwnerMigrationFixture(tester);
+      await fixtureAsync(tester, fixture, () async {
         final legacy = JournalEntry(
-          id: 'synthetic_old',
-          timestamp: DateTime.utc(2026, 1, 2),
-          updatedAt: DateTime.utc(2026, 1, 2),
-          content: 'Synthetic old entry',
-          moodTag: '',
-          isVoice: false,
-        );
+            id: 'synthetic_old',
+            timestamp: DateTime.utc(2026, 1, 2),
+            updatedAt: DateTime.utc(2026, 1, 2),
+            content: 'Synthetic old entry',
+            moodTag: '',
+            isVoice: false);
         await NeuraPrefsCache.prefs.setStringList(
             LocalJournalStore.legacyStorageKey, [jsonEncode(legacy.toMap())]);
-
+        await expectLater(LocalJournalStore().loadEntries(),
+            throwsA(isA<LegacyMigrationPending>()));
+      });
+      await openOwnerMigration(tester);
+      await authorizeMigration(tester, fixture, succeeds: true);
+      await fixtureAsync(tester, fixture, () async {
         final store = LocalJournalStore();
         expect(
             (await store.loadEntries()).single.content, 'Synthetic old entry');
-
         expect(
             fixture.preferences.data
                 .containsKey(_platform(LocalJournalStore.legacyStorageKey)),
-            isFalse,
-            reason: 'plain text is removed once the encrypted copy verifies');
+            isFalse);
         final raw = fixture.preferences
             .data[_platform(LocalJournalStore.storageKey)] as String;
         expect(raw, isNot(contains('Synthetic')));
         await NeuraPrefsCache.prefs.reload();
         expect((await store.loadEntries()).single.id, 'synthetic_old');
-        fixture.expectIsolation();
       });
+      fixture.expectIsolation();
+      await closeOwnerMigration(tester);
     });
 
     test('a malformed plain-text journal is left untouched', () async {
       final fixture = await DataWipeFixture.create();
       await fixture.run(() async {
+        await resetSyntheticRecordStores();
         await NeuraPrefsCache.prefs
             .setStringList(LocalJournalStore.legacyStorageKey, ['not json']);
         final store = LocalJournalStore();
@@ -95,6 +102,7 @@ void main() {
     test('an unreadable encrypted journal is never overwritten', () async {
       final fixture = await DataWipeFixture.create();
       await fixture.run(() async {
+        await resetSyntheticRecordStores();
         final crypto = await MemoryCrypto.demo();
         final envelope = jsonDecode(await crypto.encryptJson({'items': []}))
             as Map<String, dynamic>;
@@ -120,6 +128,7 @@ void main() {
     test('concurrent saves keep every entry', () async {
       final fixture = await DataWipeFixture.create();
       await fixture.run(() async {
+        await resetSyntheticRecordStores();
         final store = LocalJournalStore();
         await Future.wait([
           for (var i = 0; i < 5; i++)
@@ -134,6 +143,7 @@ void main() {
     test('a wipe revokes journal writes until it completes', () async {
       final fixture = await DataWipeFixture.create();
       await fixture.run(() async {
+        await resetSyntheticRecordStores();
         final store = LocalJournalStore();
         await LocalJournalStore.resetAfterDataWipe();
         try {
@@ -155,24 +165,29 @@ void main() {
   });
 
   group('dreams', () {
-    test('dream journal migrates from plain text and stays encrypted',
-        () async {
-      final fixture = await DataWipeFixture.create();
-      await fixture.run(() async {
+    testWidgets(
+        'dream journal migrates with owner approval and stays encrypted',
+        (tester) async {
+      final fixture = await createOwnerMigrationFixture(tester);
+      await fixtureAsync(tester, fixture, () async {
         final old = DreamEntry(
             id: 'synthetic_dream',
             date: DateTime.utc(2026, 3, 4),
             description: 'Synthetic flying dream');
         await NeuraPrefsCache.prefs.setString(
             DreamService.legacyStorageKey, jsonEncode([old.toMap()]));
-
+        await expectLater(DreamService.instance.loadDreams(),
+            throwsA(isA<LegacyMigrationPending>()));
+      });
+      await openOwnerMigration(tester);
+      await authorizeMigration(tester, fixture, succeeds: true);
+      await fixtureAsync(tester, fixture, () async {
         final dreams = await DreamService.instance.loadDreams();
         expect(dreams.single.text, 'Synthetic flying dream');
         expect(
             fixture.preferences.data
                 .containsKey(_platform(DreamService.legacyStorageKey)),
             isFalse);
-
         await DreamService.instance.addOrUpdateDream(DreamEntry(
             id: 'synthetic_dream_2',
             date: DateTime.utc(2026, 3, 5),
@@ -180,21 +195,20 @@ void main() {
         final raw = fixture.preferences.data[_platform(DreamService.storageKey)]
             as String;
         expect(raw, isNot(contains('Synthetic')));
-        expect((await DreamService.instance.loadDreams()), hasLength(2));
-
+        expect(await DreamService.instance.loadDreams(), hasLength(2));
         await DreamService.instance.deleteDream('synthetic_dream');
         expect((await DreamService.instance.loadDreams()).single.id,
             'synthetic_dream_2');
-        fixture.expectIsolation();
       });
+      fixture.expectIsolation();
+      await closeOwnerMigration(tester);
     });
 
-    test('dream themes are encrypted and an old list migrates', () async {
-      final fixture = await DataWipeFixture.create();
-      await fixture.run(() async {
-        final service = DreamThemeService.instance;
-        await service.resetAfterDataWipe();
-        service.resumeAfterDataWipe();
+    testWidgets('dream themes migrate with owner approval and stay encrypted',
+        (tester) async {
+      final fixture = await createOwnerMigrationFixture(tester);
+      final service = DreamThemeService.instance;
+      await fixtureAsync(tester, fixture, () async {
         await NeuraPrefsCache.prefs.setString(
             DreamThemeService.legacyStorageKey,
             jsonEncode([
@@ -204,8 +218,20 @@ void main() {
                       description: 'Synthetic falling dream')
                   .toMap()
             ]));
+        await expectLater(
+            service.load(), throwsA(isA<LegacyMigrationPending>()));
+      });
+      await openOwnerMigration(tester);
+      await authorizeMigration(tester, fixture, succeeds: true);
+      await fixtureAsync(tester, fixture, () async {
         await service.addDream(
             date: DateTime.utc(2026, 5, 7), text: 'Synthetic flying dream');
+        expect(service.entries.map((d) => d.text),
+            ['Synthetic falling dream', 'Synthetic flying dream']);
+        await service.resetAfterDataWipe();
+        service.resumeAfterDataWipe();
+        await NeuraPrefsCache.prefs.reload();
+        await service.load();
         expect(service.entries.map((d) => d.text),
             ['Synthetic falling dream', 'Synthetic flying dream']);
         final raw = fixture.preferences
@@ -215,8 +241,9 @@ void main() {
             fixture.preferences.data
                 .containsKey(_platform(DreamThemeService.legacyStorageKey)),
             isFalse);
-        fixture.expectIsolation();
       });
+      fixture.expectIsolation();
+      await closeOwnerMigration(tester);
     });
   });
 }
