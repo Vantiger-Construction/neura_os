@@ -1,3 +1,4 @@
+import '../../core/memory/record_migration_revocation.dart';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -5,6 +6,7 @@ import 'package:cryptography/cryptography.dart';
 import '../../shared/services/self_heal_service.dart';
 
 import '../../core/memory/encrypted_record_store.dart';
+import '../../core/memory/record_migration_authority.dart';
 import '../models/dream_entry.dart';
 
 /// Summary of dream themes over a time window.
@@ -29,16 +31,24 @@ class DreamThemeSummary {
 }
 
 class DreamThemeService {
-  DreamThemeService._internal();
+  DreamThemeService._internal() {
+    RecordMigrationRevocation.addListener(invalidateSession);
+  }
+
+  void invalidateSession() {
+    ++_revision;
+    _entries = [];
+    _loaded = false;
+  }
+
   static final DreamThemeService instance = DreamThemeService._internal();
 
-  @visibleForTesting
   static const storageKey = 'neura_dream_theme_entries_v2';
   @visibleForTesting
   static const legacyStorageKey = 'dream_entries_v1';
 
   /// Encrypted at rest with the device's OS-backed key; a plain-text list
-  /// from older versions is migrated on first read.
+  /// from older versions requires explicit owner-authorized migration.
   final _records = EncryptedRecordStore(
     key: storageKey,
     label: 'dream themes',
@@ -64,10 +74,13 @@ class DreamThemeService {
   List<DreamEntry> get entries {
     if (_suspended) return const [];
     if (!_loaded) throw StateError('Dream themes are unavailable; reload.');
-    return List.unmodifiable([..._entries]..sort((a, b) => a.date.compareTo(b.date)));
+    return List.unmodifiable(
+        [..._entries]..sort((a, b) => a.date.compareTo(b.date)));
   }
 
-  Future<void> migrateLegacy() => _records.migrateLegacy();
+  Future<void> migrateLegacy(RecordMigrationGrant grant) =>
+      _records.migrateLegacy(grant);
+  Future<bool> hasPendingMigration() => _records.hasPendingMigration();
 
   int _begin() {
     if (_suspended) throw StateError('Dream themes unavailable during wipe.');
@@ -88,6 +101,12 @@ class DreamThemeService {
       final rows = await _records.read();
       _records.requireGeneration(generation);
       _publish(revision, rows.map(DreamEntry.fromMap).toList());
+    } on LegacyMigrationPending {
+      if (revision == _revision && !_suspended) {
+        _entries = [];
+        _loaded = false;
+      }
+      rethrow;
     } catch (_, stack) {
       if (revision == _revision && !_suspended) {
         _entries = [];
@@ -166,11 +185,14 @@ class DreamThemeService {
     // New callers should retain a random operation ID across retries.
     try {
       final saved = await _records.update((rows) async {
-        final id = operationId ?? 'theme_${base64UrlEncode((await Sha256().hash(
-            utf8.encode(jsonEncode([date.toUtc().toIso8601String(), text])))).bytes)}';
+        final id = operationId ??
+            'theme_${base64UrlEncode((await Sha256().hash(utf8.encode(jsonEncode([
+                  date.toUtc().toIso8601String(),
+                  text
+                ])))).bytes)}';
         _records.requireGeneration(generation);
-        final entry = DreamEntry(id: id, date: date, description: text,
-            tags: detectThemes(text));
+        final entry = DreamEntry(
+            id: id, date: date, description: text, tags: detectThemes(text));
         final index = rows.indexWhere((row) => row['id'] == id);
         if (index < 0) {
           rows.add(entry.toMap());

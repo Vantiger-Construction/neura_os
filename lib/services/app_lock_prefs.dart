@@ -1,3 +1,4 @@
+import '../core/memory/record_migration_revocation.dart';
 import 'package:flutter/foundation.dart';
 
 import '../modules/core/app_log.dart';
@@ -18,16 +19,30 @@ class AppLockPrefsController {
 
   final ValueNotifier<bool> enabled = ValueNotifier<bool>(false);
 
+  bool _migrationReady = false;
+  int _migrationRevision = 0;
+  bool get migrationReady => _migrationReady;
+  int get migrationRevision => _migrationRevision;
+
   Future<void> init() async {
+    RecordMigrationRevocation.revoke();
+    _migrationReady = false;
+    final revision = ++_migrationRevision;
     try {
       final sp = NeuraPrefsCache.prefs;
+      await sp.reload();
+      if (revision != _migrationRevision) return;
       enabled.value = sp.getBool(_prefsKey) ?? false;
+      _migrationReady = true;
     } catch (e, st) {
       await AppLog.instance.caught('app_lock_prefs_init_failed', e, st);
     }
   }
 
   Future<void> setEnabled(bool value) async {
+    RecordMigrationRevocation.revoke();
+    _migrationReady = false; // Require a fresh startup lock resolution.
+    ++_migrationRevision;
     enabled.value = value;
     try {
       final sp = NeuraPrefsCache.prefs;
@@ -38,6 +53,9 @@ class AppLockPrefsController {
   }
 
   void resetAfterDataWipe() {
+    RecordMigrationRevocation.revoke();
+    _migrationReady = false;
+    ++_migrationRevision;
     enabled.value = false;
   }
 }

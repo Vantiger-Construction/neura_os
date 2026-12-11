@@ -59,17 +59,21 @@ class DreamEntry {
     final id = row['id'];
     final date = row['date'];
     final text = row['description'] ?? row['text'];
-    if (id is! String || id.trim().isEmpty || date is! String ||
-        DateTime.tryParse(date) == null || text is! String) {
+    if (id is! String ||
+        id.trim().isEmpty ||
+        date is! String ||
+        DateTime.tryParse(date) == null ||
+        text is! String) {
       throw const FormatException('Invalid stored dream.');
     }
     for (final key in ['tags', 'themes']) {
       final tags = row[key];
-      if (tags != null && (tags is! List || tags.any((tag) => tag is! String))) {
+      if (tags != null &&
+          (tags is! List || tags.any((tag) => tag is! String))) {
         throw const FormatException('Invalid stored dream tags.');
       }
     }
-    fromMap(row);
+    DreamEntry.fromMap(row);
   }
 
   String toJson() => json.encode(toMap());

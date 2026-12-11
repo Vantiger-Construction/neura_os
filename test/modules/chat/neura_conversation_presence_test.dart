@@ -957,6 +957,13 @@ void main() {
     });
   }
 
+  String composerText(WidgetTester tester) =>
+      tester.widget<TextField>(find.byType(TextField)).controller!.text;
+
+  String lastUserText(Map<String, dynamic> payload) =>
+      ((payload['messages'] as List).lastWhere((m) => m['role'] == 'user')
+          as Map)['content'] as String;
+
   bool mentionsFailure(Map<String, dynamic> payload) =>
       (payload['messages'] as List).any((m) =>
           (m['content'] as String).contains('Offline reply unavailable'));
@@ -1042,6 +1049,88 @@ void main() {
       expect(payloads, hasLength(1));
     });
   }
+
+  Future<void> talkShortcut(WidgetTester tester) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+  }
+
+  conversationTest('Ctrl+Shift+Space starts talking like the microphone',
+      (tester) async {
+    await chat(tester);
+    expect(asrListening, isFalse);
+    await talkShortcut(tester);
+    await drain(tester);
+    expect(asrListening, isTrue);
+    expect(find.byTooltip('Done — send it'), findsOneWidget);
+  });
+
+  conversationTest('holding Ctrl+Shift+Space does not stop the recording',
+      (tester) async {
+    await chat(tester);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+    await drain(tester);
+    expect(asrListening, isTrue);
+    for (var i = 0; i < 3; i++) {
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.space);
+      await drain(tester);
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await drain(tester);
+    expect(asrListening, isTrue);
+    expect(payloads, isEmpty);
+  });
+
+  conversationTest('Ctrl+Shift+Space keeps the microphone off in Safe Mode',
+      (tester) async {
+    await chat(tester);
+    SafeBoot.instance.safeMode.value = true;
+    await tester.pump();
+    await talkShortcut(tester);
+    await drain(tester);
+    expect(asrListening, isFalse);
+  });
+
+  conversationTest('Enter sends and Shift+Enter keeps writing', (tester) async {
+    await chat(tester);
+    await tester.enterText(find.byType(TextField), 'Synthetic first line');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await drain(tester);
+    // The newline itself comes from the platform text input, which widget
+    // tests do not run; Shift+Enter must not send or consume the draft.
+    expect(payloads, isEmpty);
+    expect(composerText(tester), 'Synthetic first line');
+    await tester.enterText(
+        find.byType(TextField), 'Synthetic first line\nsecond line');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await drain(tester);
+    expect(payloads, hasLength(1));
+    expect(lastUserText(payloads.single), 'Synthetic first line\nsecond line');
+    expect(composerText(tester), isEmpty);
+  });
+
+  conversationTest('repeated Enter and Send during a reply send one turn',
+      (tester) async {
+    await chat(tester);
+    await ask(tester);
+    await tester.enterText(find.byType(TextField), 'Synthetic interruption');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.tap(find.byTooltip('Interrupt and send'));
+    await drain(tester);
+    expect(payloads.where((p) => lastUserText(p) == 'Synthetic interruption'),
+        hasLength(1));
+    expect(find.text('Synthetic interruption'), findsOneWidget);
+  });
 
   conversationTest(
     'background clears thinking before native speech stop acknowledges',

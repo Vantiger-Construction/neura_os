@@ -260,8 +260,30 @@ class NeuraModelStreamTransport {
       'max_tokens': maxTokens,
       'stream': true,
       'fallbacks': kNeuraAnthropicFallbacks,
-      if (tools.isNotEmpty) 'tools': tools,
+      if (tools.isNotEmpty) 'tools': tools.map(anthropicStrictTool).toList(),
     };
+  }
+
+  /// Strict tool use: Anthropic constrains the model's tool input to the
+  /// schema, so an unknown room, a mistyped score or an extra field cannot
+  /// reach Neura's tool handlers. Strict mode requires every object schema
+  /// to close with `additionalProperties: false`. The shared definitions stay
+  /// unchanged for the offline and OpenAI paths.
+  static Map<String, dynamic> anthropicStrictTool(Map<String, dynamic> tool) {
+    final schema = tool['input_schema'];
+    if (schema is! Map) return tool;
+    return {...tool, 'input_schema': _closedSchema(schema), 'strict': true};
+  }
+
+  static Object? _closedSchema(Object? node) {
+    if (node is List) return node.map(_closedSchema).toList();
+    if (node is! Map) return node;
+    final closed = <String, dynamic>{
+      for (final entry in node.entries)
+        entry.key as String: _closedSchema(entry.value),
+    };
+    if (closed['type'] == 'object') closed['additionalProperties'] = false;
+    return closed;
   }
 
   /// After a mid-reply fallback, thinking and tool-call blocks produced

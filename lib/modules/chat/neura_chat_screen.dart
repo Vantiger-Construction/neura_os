@@ -682,7 +682,9 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     final playbook =
         scan.crisis ? CrisisPlaybookSurface.select(scan, text) : null;
     final reply = scan.crisis
-        ? '${SupportResources.forLocale(Localizations.localeOf(context).toLanguageTag())}'
+        // The device locale: the app's resolved locale falls back to en-US
+        // and would show US lines everywhere.
+        ? '${SupportResources.forLocale(WidgetsBinding.instance.platformDispatcher.locale.toLanguageTag())}'
             '${playbook == null ? '' : '\n\n${CrisisPlaybookSurface.format(playbook)}'}'
         : await _replyLocalWithPresence(text);
     if (!mounted ||
@@ -1794,6 +1796,59 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   }
 
   bool _manualSendPending = false;
+
+  static bool get _desktopComposer => switch (defaultTargetPlatform) {
+        TargetPlatform.windows ||
+        TargetPlatform.linux ||
+        TargetPlatform.macOS =>
+          true,
+        _ => false,
+      };
+
+  /// Enter sends; Shift+Enter falls through to the editor as a new line.
+  /// Enter that confirms an IME composition is left to the editor.
+  KeyEventResult _composerKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent ||
+        (event.logicalKey != LogicalKeyboardKey.enter &&
+            event.logicalKey != LogicalKeyboardKey.numpadEnter) ||
+        HardwareKeyboard.instance.isShiftPressed ||
+        _composingText) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent) _submitComposer();
+    return KeyEventResult.handled;
+  }
+
+  /// An IME composition with text still open; a collapsed range is not one.
+  bool get _composingText {
+    final composing = _controller.value.composing;
+    return composing.isValid && !composing.isCollapsed;
+  }
+
+  bool _composerSubmitting = false;
+
+  /// One send per draft. Enter, the keyboard's Send action and the Send
+  /// button cannot start a second send of the same draft while the first is
+  /// still interrupting a reply or closing the microphone. The guard lifts
+  /// once the draft is consumed, so typing to interrupt keeps working.
+  void _submitComposer() {
+    if (_composerSubmitting) return;
+    _composerSubmitting = true;
+    var released = false;
+    late final VoidCallback onChange;
+    void release() {
+      if (released) return;
+      released = true;
+      if (mounted) _controller.removeListener(onChange);
+      _composerSubmitting = false;
+    }
+
+    onChange = () {
+      if (_controller.text.isEmpty) release();
+    };
+    _controller.addListener(onChange);
+    unawaited(_sendFromComposer().whenComplete(release));
+  }
 
   Future<void> _sendFromComposer() async {
     if (_manualSendPending || _turnEnding) return;
@@ -3440,13 +3495,37 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     );
   }
 
+  /// Whether the microphone button is live. The keyboard shortcut uses the
+  /// same rule: never in Safe Mode or an offline local session.
+  bool get _talkAvailable =>
+      !_localSelected && !SafeBoot.instance.safeMode.value;
+
+  /// Ctrl+Shift+Space (Cmd+Shift+Space on macOS) does what the microphone
+  /// button does: start talking, finish and send, or interrupt and talk.
+  /// It works only while this screen has keyboard focus. Key repeats from a
+  /// held shortcut are ignored, so holding it cannot stop and send a
+  /// recording that has just started.
+  Widget _withTalkShortcut(Widget child) => CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.space,
+              control: true, shift: true, includeRepeats: false): _talkShortcut,
+          const SingleActivator(LogicalKeyboardKey.space,
+              meta: true, shift: true, includeRepeats: false): _talkShortcut,
+        },
+        child: Focus(autofocus: true, child: child),
+      );
+
+  void _talkShortcut() {
+    if (_talkAvailable) _beginVoiceBargeIn();
+  }
+
   @override
   Widget build(BuildContext context) {
     final visibleLines = _localSelected ? _localLines : _lines;
     final replySpeechAvailable =
         _tts.replySpeechMode != NeuraReplySpeechMode.off;
     final replySpeechActive = _speechEnabled && replySpeechAvailable;
-    return Scaffold(
+    return _withTalkShortcut(Scaffold(
       appBar: AppBar(
         title: InkWell(
           onTap: _localSelected ? null : _openAgentPicker,
@@ -3977,46 +4056,63 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
               child: Row(
                 children: [
                   Expanded(
-                    child: TextField(
-                      // A fresh editor state drops the previous route/turn's
-                      // undo stack as well as its visible draft.
-                      key: ValueKey(
-                        _localSelected ? 'offline-$_localSerial' : 'standard',
-                      ),
-                      controller: _controller,
-                      inputFormatters: _localSelected
-                          ? [
-                              TextInputFormatter.withFunction((
-                                oldValue,
-                                newValue,
-                              ) {
-                                // Check code units first to avoid encoding an
-                                // unbounded paste or combining-character cluster.
-                                if (newValue.text.length > 2048 ||
-                                    utf8.encode(newValue.text).length > 2048) {
-                                  return oldValue;
-                                }
-                                return newValue;
-                              }),
-                            ]
-                          : _localOllama
-                              ? const [NeuraOllamaTextInputFormatter()]
+                    child: Focus(
+                      canRequestFocus: false,
+                      skipTraversal: true,
+                      onKeyEvent: _composerKey,
+                      child: TextField(
+                        // A fresh editor state drops the previous route/turn's
+                        // undo stack as well as its visible draft.
+                        key: ValueKey(
+                          _localSelected ? 'offline-$_localSerial' : 'standard',
+                        ),
+                        controller: _controller,
+                        // Grows with the draft; Enter sends from a hardware
+                        // keyboard and Shift+Enter starts a new line. Touch
+                        // keyboards keep their Send key.
+                        minLines: 1,
+                        maxLines: 6,
+                        keyboardType: TextInputType.multiline,
+                        textInputAction: _desktopComposer
+                            ? TextInputAction.newline
+                            : TextInputAction.send,
+                        inputFormatters: _localSelected
+                            ? [
+                                TextInputFormatter.withFunction((
+                                  oldValue,
+                                  newValue,
+                                ) {
+                                  // Check code units first to avoid encoding an
+                                  // unbounded paste or combining-character cluster.
+                                  if (newValue.text.length > 2048 ||
+                                      utf8.encode(newValue.text).length >
+                                          2048) {
+                                    return oldValue;
+                                  }
+                                  return newValue;
+                                }),
+                              ]
+                            : _localOllama
+                                ? const [NeuraOllamaTextInputFormatter()]
+                                : null,
+                        enabled: true,
+                        enableIMEPersonalizedLearning: !_localSelected,
+                        onSubmitted: (_) {
+                          if (!_composingText) _submitComposer();
+                        },
+                        decoration: InputDecoration(
+                          hintText: _listening
+                              ? 'Listening…'
+                              : (_busy
+                                  ? 'Type to interrupt Neura…'
+                                  : (_continuousMode
+                                      ? 'Getting ready to listen…'
+                                      : 'Talk to Neura…')),
+                          helperText: _listening && _waitingForMore
+                              ? "Take your time, I'm listening."
                               : null,
-                      enabled: true,
-                      enableIMEPersonalizedLearning: !_localSelected,
-                      onSubmitted: (_) => _sendFromComposer(),
-                      decoration: InputDecoration(
-                        hintText: _listening
-                            ? 'Listening…'
-                            : (_busy
-                                ? 'Type to interrupt Neura…'
-                                : (_continuousMode
-                                    ? 'Getting ready to listen…'
-                                    : 'Talk to Neura…')),
-                        helperText: _listening && _waitingForMore
-                            ? "Take your time, I'm listening."
-                            : null,
-                        border: const OutlineInputBorder(),
+                          border: const OutlineInputBorder(),
+                        ),
                       ),
                     ),
                   ),
@@ -4041,10 +4137,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
                         : (_busy
                             ? 'Interrupt and talk'
                             : 'Talk freely (hands-free)'),
-                    onPressed:
-                        _localSelected || SafeBoot.instance.safeMode.value
-                            ? null
-                            : _beginVoiceBargeIn,
+                    onPressed: _talkAvailable ? _beginVoiceBargeIn : null,
                     icon: Icon(
                       _listening ? Icons.mic : Icons.mic_none,
                       color: _listening ? Colors.redAccent : null,
@@ -4054,7 +4147,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
                     tooltip: _busy ? 'Interrupt and send' : 'Send',
                     onPressed: _localSelected && !_localSession.canSend
                         ? null
-                        : _sendFromComposer,
+                        : _submitComposer,
                     icon: const Icon(Icons.send),
                   ),
                 ],
@@ -4063,7 +4156,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
           ),
         ],
       ),
-    );
+    ));
   }
 }
 

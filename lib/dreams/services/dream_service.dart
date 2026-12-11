@@ -3,16 +3,16 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../../core/memory/encrypted_record_store.dart';
+import '../../core/memory/record_migration_authority.dart';
 import '../models/dream_entry.dart';
 import '../../shared/services/self_heal_service.dart';
 
 /// Dream journal, encrypted at rest with the device's OS-backed key. A
-/// plain-text list from older versions is migrated on first read.
+/// plain-text list from older versions requires explicit owner-authorized migration.
 class DreamService {
   DreamService._internal();
   static final DreamService instance = DreamService._internal();
 
-  @visibleForTesting
   static const storageKey = 'neura_dream_entries_v2';
   @visibleForTesting
   static const legacyStorageKey = 'neura_dream_entries_v1';
@@ -44,6 +44,8 @@ class DreamService {
       final dreams = (await _records.read()).map(DreamEntry.fromMap).toList()
         ..sort((a, b) => b.date.compareTo(a.date));
       return dreams;
+    } on LegacyMigrationPending {
+      rethrow;
     } catch (_, st) {
       await _selfHeal.recordError('DreamService.loadDreams',
           StateError('Dream records unavailable.'), st);
@@ -63,7 +65,9 @@ class DreamService {
   Future<void> deleteDream(String id) =>
       _records.update((rows) => rows.removeWhere((row) => row['id'] == id));
 
-  Future<void> migrateLegacy() => _records.migrateLegacy();
+  Future<void> migrateLegacy(RecordMigrationGrant grant) =>
+      _records.migrateLegacy(grant);
+  Future<bool> hasPendingMigration() => _records.hasPendingMigration();
   void suspendForDataWipe() => _records.suspendForDataWipe();
 
   /// Revokes and drains dream writes for a local-data wipe.

@@ -1,3 +1,6 @@
+import '../persona/services/neura_audience_service.dart';
+import '../profiles/local_profile_service.dart';
+import '../core/memory/record_migration_revocation.dart';
 import 'dart:convert';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -79,11 +82,14 @@ class SyncService {
 
   bool get _allowed =>
       _testAllowed?.call() ??
-      shouldAttemptCloudSync(
-        configured: SupabaseConfig.isConfigured,
-        safeMode: SafeBoot.instance.safeMode.value,
-        clientAvailable: AuthService.isAvailable,
-      );
+      (!RecordMigrationRevocation.restricted &&
+          !LocalProfileService.instance.enabled &&
+          NeuraAudienceService.instance.migrationAdultResolved &&
+          shouldAttemptCloudSync(
+            configured: SupabaseConfig.isConfigured,
+            safeMode: SafeBoot.instance.safeMode.value,
+            clientAvailable: AuthService.isAvailable,
+          ));
 
   void _checkSession(String userId) {
     if (!_allowed || _currentUserId != userId) {
@@ -103,7 +109,11 @@ class SyncService {
     final generation = LocalJournalStore.generation;
     SyncResult result;
     try {
+      if (_testAllowed == null) await NeuraAudienceService.instance.load();
       if (!_allowed) return const SyncResult(SyncOutcome.unavailable);
+      if (_testLoad == null && await LocalJournalStore.hasPendingMigration()) {
+        return const SyncResult(SyncOutcome.unavailable);
+      }
       final online = _testOnline != null
           ? await _testOnline!()
           : (await Connectivity().checkConnectivity())
@@ -114,6 +124,10 @@ class SyncService {
       }
       final userId = _currentUserId;
       if (userId == null) return const SyncResult(SyncOutcome.signedOut);
+      if (_testLoad == null && await LocalJournalStore.hasPendingMigration()) {
+        return const SyncResult(SyncOutcome.unavailable);
+      }
+      _checkSession(userId);
       // Pull before any push; pagination prevents dropping rows past the API cap.
       final remote = <JournalEntry>[];
       const pageSize = 500;
@@ -134,7 +148,8 @@ class SyncService {
         remote.addAll(rows);
         if (rows.length < pageSize) break;
       }
-      final planned = await _mergeRemoteSafely(userId, remote, generation: generation);
+      final planned =
+          await _mergeRemoteSafely(userId, remote, generation: generation);
       final remoteById = {for (final entry in remote) entry.id: entry};
       final acknowledgements = <JournalEntry>[];
       final sent = <String, String>{};
@@ -170,7 +185,8 @@ class SyncService {
       }
       // Server-assigned timestamps may acknowledge an older local upload.
       // Do not let that acknowledgement erase edits made during the request.
-      await _mergeRemoteSafely(userId, acknowledgements, sent: sent, generation: generation);
+      await _mergeRemoteSafely(userId, acknowledgements,
+          sent: sent, generation: generation);
       final current = await _loadLocal();
       _checkSession(userId);
       final known = {
@@ -207,11 +223,18 @@ class SyncService {
       return _localJournal.updateEntries((local) async {
         LocalJournalStore.requireGeneration(generation);
         _checkSession(userId);
-        final revisions = {for (final entry in local) entry.id: _revision(entry)};
-        final eligible = sent == null ? remote : remote.where((entry) =>
-            sent.containsKey(entry.id) && mayApplySyncAcknowledgement(
-                currentRevision: revisions[entry.id],
-                sentRevision: sent[entry.id]!)).toList();
+        final revisions = {
+          for (final entry in local) entry.id: _revision(entry)
+        };
+        final eligible = sent == null
+            ? remote
+            : remote
+                .where((entry) =>
+                    sent.containsKey(entry.id) &&
+                    mayApplySyncAcknowledgement(
+                        currentRevision: revisions[entry.id],
+                        sentRevision: sent[entry.id]!))
+                .toList();
         final merged = await mergeEntries(local, eligible);
         _checkSession(userId);
         return merged;

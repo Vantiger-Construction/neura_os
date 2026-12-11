@@ -1,3 +1,4 @@
+import '../core/memory/record_migration_revocation.dart';
 import 'dart:convert';
 import 'dart:math';
 
@@ -39,6 +40,7 @@ class LocalOwnerLogin {
   }
 
   Future<void> _write(List<int> salt, List<int> hash, bool remember) async {
+    RecordMigrationRevocation.revoke();
     final raw = jsonEncode({
       'salt': base64Encode(salt),
       'hash': base64Encode(hash),
@@ -59,21 +61,30 @@ class LocalOwnerLogin {
     return key.extractBytes();
   }
 
+  /// Fresh password proof without altering credential or remember state.
+  Future<bool> verifyForMigration(String password) => _run(() async {
+        final record = await _read();
+        return record != null &&
+            await _matches(password, record.salt, record.hash);
+      });
+
   Future<bool?> remembered() => _run(() async => (await _read())?.remembered);
 
-  Future<void> create(String password, {required bool remember}) =>
-      _run(() async {
-        if (password.trim().length < 12) {
-          throw const FormatException('Use at least 12 characters.');
-        }
-        if (await _read() != null) {
-          throw StateError('Owner password already exists.');
-        }
-        final random = Random.secure();
-        final salt = List.generate(16, (_) => random.nextInt(256));
-        await _write(salt,
-            await compute(_derive, (password: password, salt: salt)), remember);
-      });
+  Future<void> create(String password, {required bool remember}) {
+    RecordMigrationRevocation.revoke();
+    return _run(() async {
+      if (password.trim().length < 12) {
+        throw const FormatException('Use at least 12 characters.');
+      }
+      if (await _read() != null) {
+        throw StateError('Owner password already exists.');
+      }
+      final random = Random.secure();
+      final salt = List.generate(16, (_) => random.nextInt(256));
+      await _write(salt,
+          await compute(_derive, (password: password, salt: salt)), remember);
+    });
+  }
 
   Future<bool> _matches(String password, List<int> salt, List<int> hash) async {
     final derived = await compute(_derive, (password: password, salt: salt));
@@ -97,15 +108,18 @@ class LocalOwnerLogin {
         return true;
       });
 
-  Future<bool> remove(String password) => _run(() async {
-        final record = await _read();
-        if (record == null ||
-            !await _matches(password, record.salt, record.hash)) {
-          return false;
-        }
-        await _delete();
-        return true;
-      });
+  Future<bool> remove(String password) {
+    RecordMigrationRevocation.revoke();
+    return _run(() async {
+      final record = await _read();
+      if (record == null ||
+          !await _matches(password, record.salt, record.hash)) {
+        return false;
+      }
+      await _delete();
+      return true;
+    });
+  }
 
   Future<bool> unlockRemembered(Future<bool> Function() verifyDevice) => _run(
       () async => (await _read())?.remembered == true && await verifyDevice());
@@ -117,6 +131,7 @@ class LocalOwnerLogin {
   }
 
   Future<void> _delete() async {
+    RecordMigrationRevocation.revoke();
     await neuraSecureStorage.delete(key: storageKey);
     if (await neuraSecureStorage.read(key: storageKey) != null) {
       throw StateError('Owner login deletion could not be verified.');

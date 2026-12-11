@@ -18,6 +18,7 @@ class MemoryCrypto {
   static MemoryCrypto? _shared;
   static Future<MemoryCrypto>? _loadFuture;
   static int _generation = 0;
+  static int get generation => _generation;
   static bool _suspended = false;
 
   SecretKey? _key;
@@ -66,6 +67,37 @@ class MemoryCrypto {
   /// deletion has completed successfully.
   static void resumeAfterDataWipe() {
     _suspended = false;
+  }
+
+  /// Retrieves an existing OS-backed key for an authorized migration.
+  static Future<MemoryCrypto> forRecordMigration(void Function() check) async {
+    final captured = _generation;
+    void guard() {
+      check();
+      if (_suspended || captured != _generation) {
+        throw StateError('The memory key was invalidated.');
+      }
+    }
+
+    guard();
+    final sp = NeuraPrefsCache.prefs;
+    await sp.reload();
+    guard();
+    if (_loadFuture != null ||
+        sp.getBool(_secureKeyMarker) != true ||
+        sp.containsKey(_legacyKeySeed)) {
+      throw StateError('Verified OS-backed key setup is required.');
+    }
+    final seed = (await _secureStorage.read(key: _secureKeySeed))?.trim();
+    guard();
+    if (seed == null || seed.isEmpty || _loadFuture != null) {
+      throw StateError('Verified OS-backed key setup is required.');
+    }
+    final bytes = base64Url.decode(seed);
+    if (bytes.length != 32) {
+      throw const FormatException('Invalid memory key.');
+    }
+    return MemoryCrypto._(SecretKey(bytes));
   }
 
   /// Loads this device's random key from the operating-system credential
