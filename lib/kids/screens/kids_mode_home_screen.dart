@@ -1,3 +1,4 @@
+import '../../core/memory/record_migration_revocation.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -18,6 +19,19 @@ class _KidsModeHomeScreenState extends State<KidsModeHomeScreen> {
   final _games = KidsGameLibraryService.instance;
 
   bool _kidLock = true;
+  late final void Function() _leaveMigrationChildScope;
+
+  @override
+  void initState() {
+    super.initState();
+    _leaveMigrationChildScope = RecordMigrationRevocation.enterChild();
+  }
+
+  @override
+  void dispose() {
+    _leaveMigrationChildScope();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {

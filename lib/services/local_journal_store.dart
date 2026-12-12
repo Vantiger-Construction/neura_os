@@ -4,18 +4,18 @@ import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../core/memory/encrypted_record_store.dart';
+import '../core/memory/record_migration_authority.dart';
 import '../models/journal_entry.dart';
 
 /// Local journal authority shared by prompt, voice, and sync surfaces.
 ///
 /// Entries are encrypted at rest with the device's OS-backed key, like mood
 /// history and companion memory. A plain-text list written by older versions
-/// is migrated on first read and removed once the encrypted copy is verified.
+/// requires explicit owner-authorized migration and verified encrypted readback.
 /// Cloud sync remains an explicit, separate SyncService step.
 class LocalJournalStore {
   LocalJournalStore({DateTime Function()? now}) : _now = now ?? DateTime.now;
 
-  @visibleForTesting
   static const storageKey = 'neura_journal_entries_v2';
 
   /// Plain-text list written by versions before journal encryption.
@@ -26,8 +26,11 @@ class LocalJournalStore {
     key: storageKey,
     label: 'journal entries',
     legacyKey: legacyStorageKey,
+    validateRecord: (row) {
+      JournalEntry.fromMap(row);
+    },
     readLegacy: (prefs) {
-      final raw = prefs.getStringList(legacyStorageKey) ?? const <String>[];
+      final raw = prefs.getStringList(legacyStorageKey)!;
       return [
         for (final encoded in raw)
           switch (jsonDecode(encoded)) {
@@ -37,6 +40,14 @@ class LocalJournalStore {
       ];
     },
   );
+
+  static Future<void> migrateLegacy(RecordMigrationGrant grant) =>
+      _records.migrateLegacy(grant);
+  static Future<bool> hasPendingMigration() => _records.hasPendingMigration();
+  static void suspendForDataWipe() => _records.suspendForDataWipe();
+  static int get generation => _records.generation;
+  static void requireGeneration(int generation) =>
+      _records.requireGeneration(generation);
 
   /// Revokes and drains journal writes for a local-data wipe.
   static Future<void> resetAfterDataWipe() => _records.resetAfterDataWipe();
@@ -103,6 +114,17 @@ class LocalJournalStore {
 
   Future<void> saveEntries(List<JournalEntry> entries) =>
       _records.write(_encode(entries));
+
+  Future<List<JournalEntry>> updateEntries(
+    Future<List<JournalEntry>> Function(List<JournalEntry>) change,
+  ) =>
+      _records.update((rows) async {
+        final merged = await change(rows.map(JournalEntry.fromMap).toList());
+        rows
+          ..clear()
+          ..addAll(_encode(merged));
+        return merged;
+      });
 
   static List<Map<String, dynamic>> _encode(Iterable<JournalEntry> entries) =>
       (entries.toList()
