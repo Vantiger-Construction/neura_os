@@ -912,6 +912,8 @@ pub extern "C" fn neura_ollama_foreground(value: i32) {
 #[no_mangle]
 pub extern "C" fn neura_ollama_block() {
     crate::ollama_install::block();
+    crate::kokoro_install::block();
+    crate::kokoro_session::block();
     let mut session = session().lock().unwrap_or_else(|p| p.into_inner());
     {
         let mut state = session.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -930,6 +932,8 @@ pub extern "C" fn neura_ollama_block() {
 #[no_mangle]
 pub extern "C" fn neura_ollama_shutdown() {
     crate::ollama_install::shutdown();
+    crate::kokoro_install::shutdown();
+    crate::kokoro_session::shutdown();
     let mut session = session().lock().unwrap_or_else(|p| p.into_inner());
     {
         let mut state = session.state.lock().unwrap_or_else(|p| p.into_inner());
