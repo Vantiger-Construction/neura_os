@@ -25,6 +25,7 @@ import '../../services/emotion_analysis_service.dart';
 import '../../services/neura_voice_tone.dart';
 import '../../services/neura_turn_patience.dart';
 import '../../services/neura_future_notes.dart';
+import '../../services/neura_chat_history.dart';
 import '../../services/neura_language.dart';
 import '../../services/neura_language_prefs.dart';
 import '../../services/neura_note_command.dart';
@@ -117,7 +118,13 @@ class NeuraChatScreen extends StatefulWidget {
     this.speechInput,
     this.initialDraft,
     this.initialCare,
-  });
+    NeuraChatHistory? chatHistory,
+  }) : _chatHistory = chatHistory;
+
+  final NeuraChatHistory? _chatHistory;
+
+  /// Opt-in saved chats on this device.
+  NeuraChatHistory get chatHistory => _chatHistory ?? NeuraChatHistory.instance;
 
   /// Requires the saved startup-voice opt-in; never uses online OS dictation.
   final bool startWithVoice;
@@ -394,6 +401,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
           ct('We can take this at your pace. What would help right now?');
     }
     if (widget.initialDraft != null) _controller.text = widget.initialDraft!;
+    if (widget.chatHistory.enabled) unawaited(_restoreSavedChats());
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
@@ -1782,6 +1790,44 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     }
   }
 
+  /// Saves a finished exchange when the person has turned on chat history.
+  /// Nothing is saved while the screen is hidden for privacy, and a failed
+  /// save never interrupts the conversation.
+  Future<void> _saveExchange(String userText, String reply) async {
+    final history = widget.chatHistory;
+    if (!history.enabled || CompanionPrivacy.active.value) return;
+    try {
+      await history.saveExchange(userText, reply);
+    } catch (error, stack) {
+      await AppLog.instance.caught('chat_history_save_failed', error, stack);
+    }
+  }
+
+  /// Shows saved chats above the greeting's replies, under a caption. They
+  /// are display-only (see [_ChatLine.restored]).
+  Future<void> _restoreSavedChats() async {
+    final history = widget.chatHistory;
+    if (!history.enabled) return;
+    List<NeuraSavedChatTurn> saved;
+    try {
+      saved = await history.load();
+    } catch (error, stack) {
+      await AppLog.instance.caught('chat_history_load_failed', error, stack);
+      return;
+    }
+    if (!mounted || saved.isEmpty || CompanionPrivacy.active.value) return;
+    setState(() {
+      final restored = [
+        for (final turn in saved)
+          _ChatLine(turn.isUser, turn.text,
+              createdAt: turn.at.toLocal(), agentId: _activeAgent.id)
+            ..restored = true,
+      ];
+      restored.first.agentCaption = 'Saved earlier on this PC';
+      _lines.insertAll(_lines.isEmpty ? 0 : 1, restored);
+    });
+  }
+
   void _trimOllamaVisibleHistory() {
     // Failure notices are never sent to the model, so they do not count
     // against its visible-history budget; they go when older turns go.
@@ -2101,9 +2147,14 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     });
     if (!mounted || _activeReplyId != generationId) return;
 
+    // Saved chats shown from opt-in history are for the person only; they
+    // never travel to a model as context.
     final history = _lines
         .skip(1)
-        .where((l) => !l.failed && (l.text.isNotEmpty || l.imageBase64 != null))
+        .where((l) =>
+            !l.failed &&
+            !l.restored &&
+            (l.text.isNotEmpty || l.imageBase64 != null))
         .map(
           (l) => NeuraChatTurn(
             isUser: l.isUser,
@@ -2210,6 +2261,9 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         'context_receipt': cloudContextReceipt.toMetadata(),
       });
       if (!mounted || _activeReplyId != generationId) return;
+      if (!hasImage && !botLine.interrupted && !botLine.failed) {
+        unawaited(_saveExchange(displayText, botLine.text));
+      }
       _expressOwnReply(botLine.text, userText: text);
       if (useStreamSpeech) {
         await speech.finish(botLine.text);
@@ -4182,9 +4236,13 @@ class _ChatLine {
   /// The user's thumbs up (true) or down (false) for this reply, if any.
   bool? rating;
 
-  /// When this bubble was added; shown as a quiet time label and used so
-  /// only brand-new bubbles play their entrance.
-  final DateTime createdAt = DateTime.now();
+  /// When this bubble was added (or, for a saved line, first said); shown
+  /// as a quiet time label and used so only brand-new bubbles play their
+  /// entrance.
+  final DateTime createdAt;
+
+  /// Shown from opt-in saved chat history. Never sent to a model.
+  bool restored = false;
 
   /// The "switched to a different agent" label shown above this bubble, or
   /// null if the previous bot line was from the same agent. Computed once
@@ -4201,7 +4259,8 @@ class _ChatLine {
     this.imageBase64,
     this.imageMediaType,
     this.contextReceipt,
-  });
+    DateTime? createdAt,
+  }) : createdAt = createdAt ?? DateTime.now();
 
   factory _ChatLine.user(
     String t, {

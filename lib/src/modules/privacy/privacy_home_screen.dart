@@ -4,6 +4,7 @@ import 'package:local_auth/local_auth.dart';
 import '../../../screens/ambient_recordings_screen.dart';
 import '../../../screens/local_owner_password_screen.dart';
 import '../../../services/local_owner_login.dart';
+import '../../../services/neura_chat_history.dart';
 import '../../../services/ambient_listening_prefs.dart';
 import '../../../services/app_lock_prefs.dart';
 import '../../../services/wake_word_prefs.dart';
@@ -69,6 +70,7 @@ class PrivacyHomeScreen extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           const Card(child: _WakeWordToggle()),
+          const Card(child: ChatHistoryToggle()),
           const SizedBox(height: 16),
           Card(
             child: Column(
@@ -259,6 +261,133 @@ class _WakeWordToggle extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// "Save chats on this PC" toggle.
+///
+/// Off by default. When on, finished chat messages are saved encrypted on
+/// this device for 30 days and shown when chat opens. They are never sent to
+/// a model as context or copied into companion memory. Turning it off
+/// deletes what was saved.
+class ChatHistoryToggle extends StatefulWidget {
+  const ChatHistoryToggle({super.key, NeuraChatHistory? history})
+      : _history = history;
+
+  final NeuraChatHistory? _history;
+
+  @override
+  State<ChatHistoryToggle> createState() => _ChatHistoryToggleState();
+}
+
+class _ChatHistoryToggleState extends State<ChatHistoryToggle> {
+  NeuraChatHistory get _history => widget._history ?? NeuraChatHistory.instance;
+  bool _working = false;
+  String? _notice;
+
+  Future<bool> _confirm(String title, String message, String action) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(action),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  Future<void> _run(Future<void> Function() action, String done) async {
+    setState(() {
+      _working = true;
+      _notice = null;
+    });
+    String notice;
+    try {
+      await action();
+      notice = done;
+    } catch (_) {
+      notice = 'That could not be confirmed, so nothing is reported as '
+          'deleted. Try again.';
+    }
+    if (mounted) {
+      setState(() {
+        _working = false;
+        _notice = notice;
+      });
+    }
+  }
+
+  Future<void> _toggle(bool on) async {
+    if (!on &&
+        !await _confirm(
+          'Turn off and delete saved chats?',
+          'Neura will stop saving chats and delete every chat saved on this '
+              'PC.',
+          'Turn off and delete',
+        )) {
+      return;
+    }
+    await _run(() => _history.setEnabled(on),
+        on ? 'Chats will be saved on this PC.' : 'Saved chats were deleted.');
+  }
+
+  Future<void> _deleteAll() async {
+    if (!await _confirm(
+      'Delete saved chats?',
+      'Every chat saved on this PC will be deleted. Saving stays on.',
+      'Delete',
+    )) {
+      return;
+    }
+    await _run(_history.deleteAll, 'Saved chats were deleted.');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = _history.enabled;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SwitchListTile(
+          value: enabled,
+          onChanged: _working ? null : _toggle,
+          secondary: const Icon(Icons.history_outlined),
+          title: const Text('Save chats on this PC'),
+          subtitle: const Text(
+            'Keeps your chats encrypted on this computer for 30 days and '
+            'shows them when chat opens. Never sent to Neura as context or '
+            'added to her memory. Off by default; turning it off deletes them.',
+          ),
+        ),
+        if (enabled)
+          Align(
+            alignment: Alignment.centerRight,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 8, bottom: 4),
+              child: TextButton.icon(
+                onPressed: _working ? null : _deleteAll,
+                icon: const Icon(Icons.delete_outline),
+                label: const Text('Delete saved chats'),
+              ),
+            ),
+          ),
+        if (_notice != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Text(_notice!, style: Theme.of(context).textTheme.bodySmall),
+          ),
+      ],
     );
   }
 }
