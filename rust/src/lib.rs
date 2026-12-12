@@ -15,5 +15,6 @@ pub mod local_conversation;
 pub mod local_model;
 mod local_session;
 mod ollama_conversation;
+mod ollama_install;
 mod ollama_latency;
 pub mod orchestrator;
