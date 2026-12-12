@@ -27,6 +27,7 @@ class NeuraEngineSession {
   using OllamaCancel = void (*)(int64_t);
   using OllamaTiming = int (*)(int64_t, uint64_t*, size_t);
   using OllamaReadinessBegin = int64_t (*)();
+  using OllamaInstallBegin = int64_t (*)(int);
   bool Load();
   HWND window_;
   HMODULE library_ = nullptr;
@@ -46,6 +47,9 @@ class NeuraEngineSession {
   OllamaTiming ollama_timing_ = nullptr;
   OllamaReadinessBegin ollama_readiness_begin_ = nullptr;
   OllamaTiming ollama_readiness_poll_ = nullptr;
+  OllamaInstallBegin ollama_install_begin_ = nullptr;
+  OllamaTiming ollama_install_poll_ = nullptr;
+  OllamaCancel ollama_install_cancel_ = nullptr;
   StopFunction ollama_clear_timing_ = nullptr;
   ForegroundFunction ollama_foreground_ = nullptr;
   StopFunction ollama_block_ = nullptr;

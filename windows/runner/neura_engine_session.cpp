@@ -83,6 +83,62 @@ NeuraEngineSession::NeuraEngineSession(flutter::BinaryMessenger* messenger,
       else result->Success(flutter::EncodableValue(id));
       return;
     }
+    if (method == "beginOllamaInstall") {
+      // Person-initiated only: the window must be visible and in front,
+      // because Install was just pressed. Safe Mode refuses it.
+      const bool visible = IsWindowVisible(window_) && !IsIconic(window_) &&
+                           GetForegroundWindow() == window_;
+      const auto* pin = call.arguments() == nullptr ? nullptr :
+          std::get_if<int32_t>(call.arguments());
+      if (!pin || (*pin != 0 && *pin != 1) || blocked_ || !visible ||
+          !Load() || !ollama_install_begin_ || !ollama_install_poll_ ||
+          !ollama_install_cancel_) {
+        result->Error("local_unavailable", "Offline model install is unavailable in this build or state.");
+        return;
+      }
+      const auto id = ollama_install_begin_(*pin);
+      if (id == -3) result->Error("local_busy", "An offline model install is already running.");
+      else if (id <= 0) result->Error("local_unavailable", "Offline model install is unavailable.");
+      else result->Success(flutter::EncodableValue(id));
+      return;
+    }
+    if (method == "pollOllamaInstall" || method == "cancelOllamaInstall") {
+      const auto* id = call.arguments() == nullptr ? nullptr :
+          std::get_if<int64_t>(call.arguments());
+      const auto* small_id = call.arguments() == nullptr ? nullptr :
+          std::get_if<int32_t>(call.arguments());
+      if ((!id && !small_id) || !library_ || !ollama_install_poll_ ||
+          !ollama_install_cancel_) {
+        result->Error("local_unavailable", "Offline model install is unavailable.");
+        return;
+      }
+      const int64_t generation = id ? *id : *small_id;
+      if (method == "cancelOllamaInstall") {
+        ollama_install_cancel_(generation);
+        result->Success();
+        return;
+      }
+      uint64_t values[4] = {};
+      const int count = ollama_install_poll_(generation, values, 4);
+      // phase 1..5, failure 0..5, completed never above a known total.
+      if (count == 4 && values[0] >= 1 && values[0] <= 5 && values[3] <= 5 &&
+          values[2] <= static_cast<uint64_t>(INT64_MAX) &&
+          (values[2] == 0 || values[1] <= values[2])) {
+        flutter::EncodableMap snapshot;
+        snapshot[flutter::EncodableValue("phase")] =
+            flutter::EncodableValue(static_cast<int64_t>(values[0]));
+        snapshot[flutter::EncodableValue("completed")] =
+            flutter::EncodableValue(static_cast<int64_t>(values[1]));
+        snapshot[flutter::EncodableValue("total")] =
+            flutter::EncodableValue(static_cast<int64_t>(values[2]));
+        snapshot[flutter::EncodableValue("failure")] =
+            flutter::EncodableValue(static_cast<int64_t>(values[3]));
+        result->Success(flutter::EncodableValue(snapshot));
+      } else {
+        result->Error("local_unavailable", "Offline model install stopped.");
+      }
+      return;
+    }
     if (method == "beginOllama") {
       const auto* input = call.arguments() == nullptr ? nullptr :
           std::get_if<std::string>(call.arguments());
@@ -281,6 +337,10 @@ bool NeuraEngineSession::Load() {
   ollama_timing_ = Lookup<OllamaTiming>(library_, "neura_ollama_timing");
   ollama_readiness_begin_ = Lookup<OllamaReadinessBegin>(library_, "neura_ollama_readiness_begin");
   ollama_readiness_poll_ = Lookup<OllamaTiming>(library_, "neura_ollama_readiness_poll");
+  // Optional: an older packaged Rust DLL has no person-initiated install.
+  ollama_install_begin_ = Lookup<OllamaInstallBegin>(library_, "neura_ollama_install_begin");
+  ollama_install_poll_ = Lookup<OllamaTiming>(library_, "neura_ollama_install_poll");
+  ollama_install_cancel_ = Lookup<OllamaCancel>(library_, "neura_ollama_install_cancel");
   ollama_clear_timing_ = Lookup<StopFunction>(library_, "neura_ollama_clear_timing");
   ollama_foreground_ = Lookup<ForegroundFunction>(library_, "neura_ollama_foreground");
   ollama_block_ = Lookup<StopFunction>(library_, "neura_ollama_block");
@@ -304,6 +364,9 @@ bool NeuraEngineSession::Load() {
   ollama_timing_ = nullptr;
   ollama_readiness_begin_ = nullptr;
   ollama_readiness_poll_ = nullptr;
+  ollama_install_begin_ = nullptr;
+  ollama_install_poll_ = nullptr;
+  ollama_install_cancel_ = nullptr;
   ollama_clear_timing_ = nullptr;
   ollama_foreground_ = nullptr;
   ollama_block_ = nullptr;
