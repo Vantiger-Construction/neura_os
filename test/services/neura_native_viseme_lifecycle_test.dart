@@ -205,8 +205,13 @@ void main() {
     native.progressHandler
         ?.call('Synthetic private transcript.', 0, 9, 'Synthetic');
     expect(events, isEmpty, reason: 'Windows must use owned SAPI visemes only');
-    native.errorHandler
-        ?.call('Synthetic private transcript and persistent note');
+    // Drive the failure through the native poll so its timer and stream ID
+    // are revoked exactly as they are on Windows.
+    pendingPoll = Completer<Object?>();
+    await tester.pump(const Duration(milliseconds: 10));
+    pendingPoll!.completeError(PlatformException(
+        code: 'synthetic',
+        message: 'Synthetic private transcript and persistent note'));
     await tester.pump();
     await failure;
     final error = events.whereType<NeuraErrorEvent>().single;

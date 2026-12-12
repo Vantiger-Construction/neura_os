@@ -35,6 +35,7 @@ import 'package:neuro_companion/neura_link/local_conversation_session.dart';
 import 'package:neuro_companion/reliability/safe_boot.dart';
 import 'package:neuro_companion/services/neura_local_speech_input.dart';
 import 'package:neuro_companion/services/neura_tts_service.dart';
+import 'package:neuro_companion/services/neura_voice_command.dart';
 import 'package:neuro_companion/services/neura_turn_patience.dart';
 import 'package:neuro_companion/services/wake_word_prefs.dart';
 import 'package:neuro_companion/startup/neura_prefs_cache.dart';
@@ -63,6 +64,7 @@ void main() {
   final nativeCalls = <String>[];
   Completer<void>? asrStop;
   Completer<void>? speechStop;
+  var rejectNextStop = false;
   Completer<Object?>? oldSpeechPoll;
   String? modelReply;
   bool failModel = false;
@@ -154,6 +156,7 @@ void main() {
     asrListening = false;
     asrPacket = null;
     asrStop = speechStop = null;
+    rejectNextStop = false;
     oldSpeechPoll = null;
     speechState = 'speaking';
     viseme = 21;
@@ -199,7 +202,13 @@ void main() {
       if (call.method == 'speak') {
         speechId = (call.arguments as Map)['id'] as int;
       }
-      if (call.method == 'stop' && speechStop != null) await speechStop!.future;
+      if (call.method == 'stop') {
+        if (speechStop != null) await speechStop!.future;
+        if (rejectNextStop) {
+          rejectNextStop = false;
+          throw PlatformException(code: 'synthetic-stop');
+        }
+      }
       if (call.method == 'poll') {
         final gate = oldSpeechPoll;
         if (gate != null) return gate.future;
@@ -513,9 +522,179 @@ void main() {
     expect(asrListening, isFalse);
   });
 
-  for (final initiallyMuted in [false, true]) {
+  conversationTest('duplicate delivered mute joins the active stop',
+      (tester) async {
+    await chat(tester);
+    await ask(tester);
+    await answer(tester);
+    expect(avatar.signals.isTalking, isTrue);
+    final state =
+        tester.state<State<NeuraChatScreen>>(find.byType(NeuraChatScreen));
+    final payloadCount = payloads.length;
+    nativeCalls.clear();
+    speechStop = Completer<void>();
+    final first = NeuraChatScreen.deliverVoiceCommandForTesting(
+        state, NeuraVoiceCommand.muteReplies);
+    await drain(tester);
+    expect(nativeCalls.where((c) => c == 'sapi:stop'), hasLength(1));
+    final second = NeuraChatScreen.deliverVoiceCommandForTesting(
+        state, NeuraVoiceCommand.muteReplies);
+    expect(identical(first, second), isTrue);
+    var completed = false;
+    unawaited(second.then<void>((_) {
+      completed = true;
+    }));
+    await drain(tester);
+    expect(completed, isFalse);
+    expect(find.text('Stopping reply speech…'), findsOneWidget);
+    expect(nativeCalls.where((c) => c == 'sapi:stop'), hasLength(1));
+    speechStop!.complete();
+    await drain(tester);
+    await Future.wait([first, second]);
+    expect(completed, isTrue);
+    expect(find.byTooltip('Unmute Neura'), findsOneWidget);
+    expect(find.textContaining('Speech may still be playing.'), findsNothing);
+    expect(find.text('Synthetic local answer.'), findsOneWidget);
+    expect(nativeCalls, isNot(contains('asr:start')));
+    expect(payloads, hasLength(payloadCount));
+    expect(avatar.signals.isTalking, isFalse);
+  });
+
+  conversationTest('spoken mute received by ASR invalidates later phrases',
+      (tester) async {
+    await chat(tester);
+    await tester.tap(find.byTooltip('Talk freely (hands-free)'));
+    await drain(tester);
+    nativeCalls.clear();
+    await native(tester, 'onFinal', 'Neura, mute replies');
+    await drain(tester);
+    expect(find.byTooltip('Unmute Neura'), findsOneWidget);
+    await native(tester, 'onFinal', 'Neura, unmute replies');
+    await drain(tester);
+    expect(find.byTooltip('Unmute Neura'), findsOneWidget);
+    expect(nativeCalls, isNot(contains('asr:start')));
+    expect(nativeCalls, isNot(contains('sapi:stop')));
+    expect(payloads, isEmpty);
+  });
+
+  conversationTest('spoken mute in Rust local mode stops native playback',
+      (tester) async {
+    await chat(tester, rustSession: true);
+    await tester.tap(find.byTooltip('Chat options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Offline text chat (preview)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start offline chat'));
+    await tester.pumpAndSettle();
+    final speaking = tts.speak('Synthetic residual native speech.');
+    await drain(tester);
+    expect(nativeCalls, contains('sapi:speak'));
+    nativeCalls.clear();
+    speechStop = Completer<void>();
+    final state =
+        tester.state<State<NeuraChatScreen>>(find.byType(NeuraChatScreen));
+    final mute = NeuraChatScreen.deliverVoiceCommandForTesting(
+        state, NeuraVoiceCommand.muteReplies);
+    await drain(tester);
+    expect(nativeCalls.where((c) => c == 'sapi:stop'), hasLength(1));
+    expect(find.text('Stopping reply speech…'), findsOneWidget);
+    speechStop!.complete();
+    await drain(tester);
+    await mute;
+    await speaking;
+    expect(avatar.signals.isTalking, isFalse);
+    expect(nativeCalls, isNot(contains('asr:start')));
+    expect(payloads, isEmpty);
+  });
+
+  conversationTest(
+      'completion timeout publishes recovery before microphone reuse',
+      (tester) async {
+    await chat(tester);
+    await ask(tester);
+    await answer(tester);
+    nativeCalls.clear();
+    await tester.pump(const Duration(minutes: 2));
+    await drain(tester);
+    expect(tts.stopUnconfirmed.value, isTrue);
+    expect(find.textContaining('Speech may still be playing.'), findsOneWidget);
+    expect(find.text('Synthetic local answer.'), findsOneWidget);
+    expect(nativeCalls.where((c) => c == 'sapi:stop'), hasLength(1));
+    expect(nativeCalls, isNot(contains('asr:start')));
+    expect(avatar.signals.isTalking, isFalse);
+  });
+
+  for (final (safeMode, timeout) in [
+    (false, false),
+    (false, true),
+    (true, true)
+  ]) {
     conversationTest(
-        'leaving low-demand restores regular reply speech (muted: $initiallyMuted)',
+        'uncertain stop keeps text and blocks chat voice (Safe Mode: $safeMode, timeout: $timeout)',
+        (tester) async {
+      await chat(tester);
+      await ask(tester);
+      await answer(tester);
+      nativeCalls.clear();
+      speechStop = Completer<void>();
+      if (safeMode) {
+        SafeBoot.instance.safeMode.value = true;
+        await drain(tester);
+        // Exit before the held native call answers.
+        SafeBoot.instance.safeMode.value = false;
+        await tester.pump();
+      } else {
+        rejectNextStop = !timeout;
+        await tester.tap(find.byTooltip('Mute Neura'));
+        await tester.pump();
+      }
+      if (timeout) {
+        await tester.pump(const Duration(seconds: 11));
+      } else {
+        speechStop!.complete();
+      }
+      await drain(tester);
+      expect(
+          find.textContaining('Speech may still be playing.'), findsOneWidget);
+      expect(find.text('Synthetic local answer.'), findsOneWidget);
+      expect(avatar.signals.isTalking, isFalse);
+      expect(asrListening, isFalse);
+      if (!speechStop!.isCompleted) speechStop!.complete();
+      await drain(tester);
+      expect(tts.stopUnconfirmed.value, isTrue);
+      expect(nativeCalls, isNot(contains('asr:start')));
+      expect(nativeCalls, isNot(contains('sapi:speak')));
+
+      await tester.enterText(
+          find.byType(TextField), 'A second fictional question');
+      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          'A second fictional question');
+      modelReply = 'A second fictional answer.';
+      await tester.tap(find.byTooltip('Send'));
+      await drain(tester);
+      if (safeMode) {
+        // Safe Mode revokes this process's Ollama session until restart.
+        expect(nativeCalls, contains('engine:blockOllama'));
+        expect(payloads, hasLength(1));
+        expect(find.text('A second fictional answer.'), findsNothing);
+      } else {
+        expect(payloads, hasLength(2));
+        expect(find.text('A second fictional answer.'), findsOneWidget);
+      }
+      expect(
+          find.textContaining('Speech may still be playing.'), findsOneWidget);
+      expect(nativeCalls, isNot(contains('sapi:speak')));
+      expect(nativeCalls, isNot(contains('asr:start')));
+    });
+  }
+
+  for (final (initiallyMuted, stopFails) in [
+    (false, false),
+    (true, false),
+    (true, true)
+  ]) {
+    conversationTest(
+        'leaving low-demand restores regular reply speech (muted: $initiallyMuted, stop fails: $stopFails)',
         (tester) async {
       await chat(tester);
       if (initiallyMuted) {
@@ -553,16 +732,34 @@ void main() {
       expect(nativeCalls.where((call) => call == 'asr:start'),
           hasLength(initiallyMuted ? 1 : 0));
       nativeCalls.clear();
+      rejectNextStop = stopFails;
       await tester.tap(find.text('Leave low-demand mode'));
       await drain(tester);
       if (initiallyMuted) {
         expect(nativeCalls, contains('sapi:stop'));
         expect(avatar.signals.isTalking, isFalse);
       }
-      expect(
-        find.byTooltip(initiallyMuted ? 'Unmute Neura' : 'Mute Neura'),
-        findsOneWidget,
-      );
+      if (stopFails) {
+        expect(find.textContaining('Speech may still be playing.'),
+            findsOneWidget);
+        // Returning to the regular layout and showing recovery guidance
+        // reduces the chat viewport. Read the retained reply in its list.
+        await tester.scrollUntilVisible(
+          find.text('Synthetic local answer.'),
+          160,
+          scrollable: find
+              .descendant(
+                of: find.byType(ListView),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        expect(find.text('Synthetic local answer.'), findsOneWidget);
+        expect(tts.stopUnconfirmed.value, isTrue);
+      } else {
+        expect(find.byTooltip(initiallyMuted ? 'Unmute Neura' : 'Mute Neura'),
+            findsOneWidget);
+      }
       expect(asrListening, isFalse);
       expect(nativeCalls, isNot(contains('asr:start')));
     });
