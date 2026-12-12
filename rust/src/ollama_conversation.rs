@@ -911,6 +911,7 @@ pub extern "C" fn neura_ollama_foreground(value: i32) {
 }
 #[no_mangle]
 pub extern "C" fn neura_ollama_block() {
+    crate::ollama_install::block();
     let mut session = session().lock().unwrap_or_else(|p| p.into_inner());
     {
         let mut state = session.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -928,6 +929,7 @@ pub extern "C" fn neura_ollama_block() {
 /// Join the request worker before the owning DLL handle can be released.
 #[no_mangle]
 pub extern "C" fn neura_ollama_shutdown() {
+    crate::ollama_install::shutdown();
     let mut session = session().lock().unwrap_or_else(|p| p.into_inner());
     {
         let mut state = session.state.lock().unwrap_or_else(|p| p.into_inner());
