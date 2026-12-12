@@ -9,6 +9,11 @@ crate-type = ["cdylib", "staticlib", "lib"]
 
 [dependencies]
 flutter_rust_bridge = "=2.13.0"
+# Kokoro offline voice. load-dynamic: no build-time download or linking;
+# onnxruntime.dll is loaded from an explicit, person-installed path.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "ndarray", "api-31"] }
+# Dictionary-only English G2P; espeak (GPL) stays off.
+misaki-rs = { version = "=0.11.0", default-features = false }
 # Keep Tokio above the 1.53.3 fix for RUSTSEC-2026-0386.
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "net", "sync"] }
 # Retain the Ring TLS backend used before the Reqwest 0.13 upgrade. The default
