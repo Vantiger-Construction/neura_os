@@ -12,6 +12,8 @@ mod engine_session;
 mod frb_generated;
 pub mod http_client;
 mod kokoro;
+mod kokoro_install;
+mod kokoro_session;
 pub mod local_conversation;
 pub mod local_model;
 mod local_session;
