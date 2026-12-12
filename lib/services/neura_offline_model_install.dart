@@ -93,8 +93,8 @@ class NeuraOfflineModelInstaller {
       }
       final NeuraModelInstallProgress progress;
       try {
-        progress = _parse(await _channel.invokeMapMethod<String, dynamic>(
-            'pollOllamaInstall', id));
+        progress = parseSnapshot(await _channel
+            .invokeMapMethod<String, dynamic>('pollOllamaInstall', id));
       } on PlatformException {
         return const NeuraModelInstallProgress(
           NeuraModelInstallPhase.failed,
@@ -107,7 +107,9 @@ class NeuraOfflineModelInstaller {
     }
   }
 
-  static NeuraModelInstallProgress _parse(Map<String, dynamic>? values) {
+  /// Validates a native `[phase, completed, total, failure]` snapshot;
+  /// throws [PlatformException] for anything out of range.
+  static NeuraModelInstallProgress parseSnapshot(Map<String, dynamic>? values) {
     final phase = values?['phase'];
     final completed = values?['completed'];
     final total = values?['total'];
