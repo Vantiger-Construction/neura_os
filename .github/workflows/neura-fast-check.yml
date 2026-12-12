@@ -110,6 +110,14 @@ jobs:
           ./tools/Repair-NeuraCiStorage.Tests.ps1
           ./tools/VisualCppDiscovery.Tests.ps1
           ./tools/Publish-NeuraReleaseAssets.Tests.ps1
+      - name: Provide unzip for Flutter setup
+        # Some windows-2022 images lack unzip, which flutter-action's setup.sh needs.
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null 2>&1; then
+            choco install unzip -y --no-progress
+          fi
+          command -v unzip
       - name: Enable pinned Flutter
         shell: pwsh
         run: |

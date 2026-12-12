@@ -2,16 +2,25 @@ import 'package:flutter/material.dart';
 
 import '../services/neura_offline_budget.dart';
 import '../services/neura_generation_cancel.dart';
+import '../services/neura_offline_model_install.dart';
 import '../services/neura_ollama_chat.dart';
 import '../reliability/safe_boot.dart';
 import '../startup/neura_error_pipeline.dart';
 
 class NeuraOfflineControls extends StatefulWidget {
-  const NeuraOfflineControls({super.key, required this.budget, this.readiness});
+  const NeuraOfflineControls({
+    super.key,
+    required this.budget,
+    this.readiness,
+    this.installer,
+  });
   final NeuraOfflineBudget budget;
 
   /// Borrowed test seam; production owns a short-lived diagnostic adapter.
   final NeuraOllamaChat? readiness;
+
+  /// Test seam for the person-initiated model install.
+  final NeuraOfflineModelInstaller? installer;
 
   @override
   State<NeuraOfflineControls> createState() => _NeuraOfflineControlsState();
@@ -28,6 +37,12 @@ class _NeuraOfflineControlsState extends State<NeuraOfflineControls>
   NeuraOllamaReadiness? _report;
   String? _readinessMessage;
   bool _blocked = false;
+  late final NeuraOfflineModelInstaller _installer =
+      widget.installer ?? NeuraOfflineModelInstaller();
+  NeuraGenerationCancel? _installCancel;
+  NeuraModelInstallProgress? _installProgress;
+  String? _installMessage;
+  bool get _installing => _installCancel != null;
 
   @override
   void initState() {
@@ -48,6 +63,7 @@ class _NeuraOfflineControlsState extends State<NeuraOfflineControls>
       return;
     }
     _blocked = true;
+    _installCancel?.cancel();
     _cancelCheck(
       'Readiness check blocked by Safe Mode or recovery. Restart Neura before checking again.',
     );
@@ -79,6 +95,8 @@ class _NeuraOfflineControlsState extends State<NeuraOfflineControls>
   void dispose() {
     ++_serial;
     _checkCancel?.cancel();
+    // Closing these controls stops a download; it never continues unseen.
+    _installCancel?.cancel();
     if (widget.readiness == null) _readiness.dispose();
     WidgetsBinding.instance.removeObserver(this);
     SafeBoot.instance.safeMode.removeListener(_onSafetyChanged);
@@ -137,6 +155,116 @@ class _NeuraOfflineControlsState extends State<NeuraOfflineControls>
     });
   }
 
+  /// Person-initiated only: asks first, then has the local Ollama download
+  /// the reviewed model, shows progress, and re-checks readiness when done.
+  Future<void> _install() async {
+    if (_blocked || _installing || _checking) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Install the offline model?'),
+        content: const Text(
+          'Your Ollama will download qwen3:4b-instruct (about 2.5 GB) from '
+          'the Ollama registry. Neura then checks it matches the reviewed '
+          'model before using it. Closing these controls cancels the '
+          'download. Nothing else is downloaded and no chat text is sent.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Download and install'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _blocked) return;
+    final cancel = NeuraGenerationCancel('offline-install-${++_serial}');
+    setState(() {
+      _installCancel = cancel;
+      _installProgress = null;
+      _installMessage = 'Starting download…';
+    });
+    NeuraModelInstallProgress? result;
+    String? message;
+    try {
+      result = await _installer.install(
+        cancel: cancel,
+        onProgress: (progress) {
+          if (mounted && identical(_installCancel, cancel)) {
+            setState(() => _installProgress = progress);
+          }
+        },
+      );
+      message = switch (result.phase) {
+        NeuraModelInstallPhase.installed =>
+          'Installed and verified. Checking readiness again…',
+        NeuraModelInstallPhase.cancelled =>
+          'Download cancelled. Ollama keeps what it downloaded, so trying '
+              'again resumes.',
+        _ => switch (result.failure) {
+            NeuraModelInstallFailure.mismatch =>
+              'The download is not the reviewed model, so Neura will not use '
+                  'it. Remove it with: ollama rm qwen3:4b-instruct',
+            NeuraModelInstallFailure.stalled =>
+              'The download stalled. Check your connection and try again.',
+            NeuraModelInstallFailure.refused =>
+              'Ollama refused the download. Check its disk space and network, '
+                  'then try again.',
+            _ =>
+              'Ollama stopped responding. Make sure it is open, then try again.',
+          },
+      };
+    } on StateError catch (error) {
+      message = error.message.toString();
+    }
+    if (!mounted || !identical(_installCancel, cancel)) return;
+    setState(() {
+      _installCancel = null;
+      _installMessage = message;
+    });
+    if (result?.phase == NeuraModelInstallPhase.installed && !_blocked) {
+      await _checkReadiness();
+    }
+  }
+
+  Widget _installSection() {
+    final progress = _installProgress;
+    final fraction = progress?.fraction;
+    String gb(int bytes) => (bytes / 1e9).toStringAsFixed(1);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (!_installing)
+          FilledButton.icon(
+            onPressed: _blocked || _checking ? null : _install,
+            icon: const Icon(Icons.download_outlined),
+            label: const Text('Install qwen3:4b-instruct'),
+          ),
+        if (_installing) ...[
+          LinearProgressIndicator(value: fraction),
+          const SizedBox(height: 4),
+          Text(switch (progress?.phase) {
+            NeuraModelInstallPhase.verifying =>
+              'Checking it matches the reviewed model…',
+            _ when progress != null && progress.total > 0 =>
+              'Downloading… ${(fraction! * 100).round()}% of '
+                  '${gb(progress.total)} GB',
+            _ => 'Starting download…',
+          }),
+          TextButton(
+            onPressed: () => _installCancel?.cancel(),
+            child: const Text('Cancel download'),
+          ),
+        ],
+        if (!_installing && _installMessage != null) Text(_installMessage!),
+      ],
+    );
+  }
+
   Widget _readinessResults(NeuraOllamaReadiness report) {
     final memory = report.memory;
     final model = switch (report.model) {
@@ -145,7 +273,7 @@ class _NeuraOfflineControlsState extends State<NeuraOfflineControls>
       NeuraOllamaModelReadiness.verified =>
         'Verified local qwen3:4b-instruct: reviewed manifest, Qwen3 4.0B, Q4_K_M.',
       NeuraOllamaModelReadiness.notInstalled =>
-        'Required model is missing. Install it yourself in PowerShell: ollama pull qwen3:4b-instruct',
+        'Required model is missing. Install it below, or yourself in PowerShell: ollama pull qwen3:4b-instruct',
       NeuraOllamaModelReadiness.remote =>
         'Remote model rejected. Install the required local qwen3:4b-instruct model explicitly.',
       NeuraOllamaModelReadiness.mismatch =>
@@ -198,7 +326,7 @@ class _NeuraOfflineControlsState extends State<NeuraOfflineControls>
               'Qwen3 4B stays selected. Compact retains less recent text; '
               'it does not reduce the model’s base RAM requirement. '
               'The Windows floor is 7 GiB total and 3.5 GiB available. '
-              'No downloads or cloud fallback.',
+              'Nothing downloads unless you press Install; no cloud fallback.',
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<NeuraOfflineBudget>(
@@ -232,6 +360,14 @@ class _NeuraOfflineControlsState extends State<NeuraOfflineControls>
             ),
             if (_readinessMessage != null) Text(_readinessMessage!),
             if (_report != null) _readinessResults(_report!),
+            if (_installing ||
+                _installMessage != null ||
+                (_report?.daemonAvailable == true &&
+                    _report?.model == NeuraOllamaModelReadiness.notInstalled))
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: _installSection(),
+              ),
             if (_checking)
               TextButton(
                 onPressed: () => _cancelCheck(

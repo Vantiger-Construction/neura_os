@@ -126,6 +126,16 @@ jobs:
             -Version $env:FLUTTER_VERSION `
             -ExpectedSha256 $env:FLUTTER_SHA256
 
+      - name: Provide unzip for hosted Flutter setup
+        if: github.event_name != 'workflow_dispatch'
+        # Some windows-2022 images lack unzip, which flutter-action's setup.sh needs.
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null 2>&1; then
+            choco install unzip -y --no-progress
+          fi
+          command -v unzip
+
       - name: Enable pinned Flutter on the hosted runner
         if: github.event_name != 'workflow_dispatch'
         shell: pwsh

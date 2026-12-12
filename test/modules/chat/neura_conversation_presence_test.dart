@@ -41,6 +41,7 @@ import 'package:neuro_companion/services/wake_word_prefs.dart';
 import 'package:neuro_companion/startup/neura_prefs_cache.dart';
 import 'package:neuro_companion/relationships/services/promise_service.dart';
 import 'package:neuro_companion/profiles/local_profile_service.dart';
+import 'package:neuro_companion/services/neura_chat_history.dart';
 
 // The same real chat/ASR/Ollama/TTS flow runs independently on #157 and on
 // the pinned disposable #157 + #158 + #149 source combination in CI. Only
@@ -305,7 +306,8 @@ void main() {
     }
   });
 
-  Future<void> chat(WidgetTester tester, {bool rustSession = false}) async {
+  Future<void> chat(WidgetTester tester,
+      {bool rustSession = false, NeuraChatHistory? history}) async {
     final shell = NeuraShellState();
     addTearDown(shell.dispose);
     await tester.pumpWidget(
@@ -315,6 +317,7 @@ void main() {
             home: NeuraChatScreen(
                 aiService: ai,
                 ttsService: tts,
+                chatHistory: history ?? _FakeChatHistory(),
                 localSession:
                     LocalConversationSession(supported: rustSession))),
       ),
@@ -1582,4 +1585,76 @@ void main() {
     expect(jsonEncode(payloads.single),
         isNot(contains('Synthetic private continuity marker')));
   });
+
+  conversationTest('saved chats are shown but never sent to the model',
+      (tester) async {
+    final history = _FakeChatHistory(enabled: true, saved: [
+      NeuraSavedChatTurn(
+          isUser: true,
+          text: 'Synthetic saved question',
+          at: DateTime.utc(2026, 12, 1)),
+      NeuraSavedChatTurn(
+          isUser: false,
+          text: 'Synthetic saved answer',
+          at: DateTime.utc(2026, 12, 1)),
+    ]);
+    await chat(tester, history: history);
+    expect(find.text('Saved earlier on this PC'), findsOneWidget);
+    expect(find.text('Synthetic saved question'), findsOneWidget);
+    expect(find.text('Synthetic saved answer'), findsOneWidget);
+    await ask(tester);
+    expect(jsonEncode(payloads.single), isNot(contains('Synthetic saved')));
+  });
+
+  conversationTest('a finished exchange is saved only when saving is on',
+      (tester) async {
+    final off = _FakeChatHistory();
+    await chat(tester, history: off);
+    await ask(tester);
+    await answer(tester);
+    expect(off.exchanges, isEmpty);
+  });
+
+  conversationTest('with saving on, a finished exchange is saved',
+      (tester) async {
+    final on = _FakeChatHistory(enabled: true);
+    await chat(tester, history: on);
+    await ask(tester);
+    await answer(tester);
+    expect(on.exchanges, [
+      ('Synthetic private question', 'Synthetic local answer.'),
+    ]);
+  });
+}
+
+class _FakeChatHistory implements NeuraChatHistory {
+  _FakeChatHistory({this.enabled = false, this.saved = const []});
+
+  @override
+  bool enabled;
+  final List<NeuraSavedChatTurn> saved;
+  final exchanges = <(String, String)>[];
+
+  @override
+  set clock(DateTime Function() now) {}
+
+  @override
+  Future<List<NeuraSavedChatTurn>> load() async => enabled ? saved : const [];
+
+  @override
+  Future<void> saveExchange(String userText, String reply) async {
+    if (enabled) exchanges.add((userText, reply));
+  }
+
+  @override
+  Future<void> setEnabled(bool on) async => enabled = on;
+
+  @override
+  Future<void> deleteAll() async {}
+
+  @override
+  Future<void> resetAfterDataWipe() async {}
+
+  @override
+  void resumeAfterDataWipe() {}
 }
