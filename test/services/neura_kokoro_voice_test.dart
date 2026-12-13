@@ -60,6 +60,7 @@ class _FakeKokoro extends NeuraKokoroVoice {
   final speeds = <double>[];
   int stops = 0;
   bool fail = false;
+  bool hang = false;
   Completer<void>? _playing;
 
   void finish() => _playing?.complete();
@@ -74,6 +75,7 @@ class _FakeKokoro extends NeuraKokoroVoice {
     spoken.add(text);
     speeds.add(speed);
     final playing = _playing = Completer<void>();
+    if (hang) return Completer<void>().future; // Never ends, ignores Stop.
     while (!playing.isCompleted) {
       if (!current()) {
         await stop();
@@ -173,6 +175,34 @@ void main() {
     expect(kokoro.stops, greaterThanOrEqualTo(1));
     await tester.pump(const Duration(milliseconds: 50));
     await done;
+  });
+
+  testWidgets('a Kokoro reply that never ends is cut off by the timeout', (
+    tester,
+  ) async {
+    final native = _SystemTts();
+    final kokoro = _FakeKokoro()..hang = true;
+    final tts = NeuraTtsService.forTesting(
+      native,
+      nativeCommandTimeout: const Duration(seconds: 1),
+      speechTimeout: const Duration(milliseconds: 300),
+      kokoro: kokoro,
+    );
+    addTearDown(tts.dispose);
+    await tts.setKokoroSelected(true);
+
+    var finished = false;
+    final done = tts.speak('A reply that hangs.').whenComplete(() {
+      finished = true;
+    });
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(kokoro.spoken, hasLength(1));
+    expect(finished, isFalse);
+    await tester.pump(const Duration(milliseconds: 400));
+    await done;
+    expect(finished, isTrue);
+    expect(kokoro.stops, greaterThanOrEqualTo(1));
+    expect(native.spoken, isEmpty, reason: 'no system voice fallback');
   });
 
   testWidgets('a failed Kokoro reply stays silent, never the system voice', (
