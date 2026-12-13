@@ -106,7 +106,7 @@ class _NeuraKokoroVoiceCardState extends State<NeuraKokoroVoiceCard> {
       );
       message = switch (result.phase) {
         NeuraModelInstallPhase.installed =>
-          'Installed. Turn it on below to hear it.',
+          'Installed and turned on for English replies.',
         NeuraModelInstallPhase.cancelled => 'Download cancelled.',
         _ => switch (result.failure) {
             NeuraModelInstallFailure.mismatch =>
@@ -129,6 +129,8 @@ class _NeuraKokoroVoiceCardState extends State<NeuraKokoroVoiceCard> {
       _message = message;
     });
     await _refresh();
+    // A finished install turns the voice on; the switch can turn it off.
+    if (mounted && _installed == true && !_selected) await _setSelected(true);
   }
 
   Future<void> _setSelected(bool value) async {

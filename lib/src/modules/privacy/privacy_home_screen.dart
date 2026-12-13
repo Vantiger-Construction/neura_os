@@ -267,10 +267,10 @@ class _WakeWordToggle extends StatelessWidget {
 
 /// "Save chats on this PC" toggle.
 ///
-/// Off by default. When on, finished chat messages are saved encrypted on
-/// this device for 30 days and shown when chat opens. They are never sent to
-/// a model as context or copied into companion memory. Turning it off
-/// deletes what was saved.
+/// On by default; can be turned off. When on, finished chat messages are
+/// saved encrypted on this device for 30 days and shown when chat opens.
+/// They are never sent to a model as context or copied into companion
+/// memory. Turning it off deletes what was saved.
 class ChatHistoryToggle extends StatefulWidget {
   const ChatHistoryToggle({super.key, NeuraChatHistory? history})
       : _history = history;
