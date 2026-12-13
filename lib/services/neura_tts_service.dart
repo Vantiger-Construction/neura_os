@@ -166,7 +166,8 @@ class NeuraTtsService with WidgetsBindingObserver {
   // What the engine was last told, so an unchanged tone costs no native call.
   double? _appliedRate;
   double? _appliedPitch;
-  NeuraReplySpeechMode _replySpeechMode = NeuraReplySpeechMode.off;
+  // On by default: replies are spoken after they finish unless turned off.
+  NeuraReplySpeechMode _replySpeechMode = NeuraReplySpeechMode.afterComplete;
 
   bool get playbackAllowed =>
       !_disposed &&
@@ -275,10 +276,12 @@ class NeuraTtsService with WidgetsBindingObserver {
       );
     }
 
-    // Preserve existing opt-ins from the former boolean setting. A missing or
-    // false legacy value remains off, which is the privacy-safe default.
-    if (prefs?.getBool(_kLegacySpeakRepliesKey) == true) {
-      return NeuraReplySpeechMode.streamed;
+    // Respect a choice saved by the former boolean setting either way. With
+    // nothing saved, replies are spoken after they finish (on by default);
+    // Safe Mode, privacy mode and the background still keep her silent.
+    final legacy = prefs?.getBool(_kLegacySpeakRepliesKey);
+    if (legacy != null) {
+      return legacy ? NeuraReplySpeechMode.streamed : NeuraReplySpeechMode.off;
     }
     return _replySpeechMode;
   }
