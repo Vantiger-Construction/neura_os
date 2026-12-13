@@ -986,6 +986,19 @@ class NeuraTtsService with WidgetsBindingObserver {
       playback.focus = NeuraAudioFocus.instance.acquireSpeech();
       if (!current()) return _finish(playback);
       _playing = playback;
+      // Like the system voice, a reply that never reports done is cut off,
+      // so a stuck player cannot keep her speaking or holding audio focus.
+      playback.deadline = Timer(_speechTimeout, () {
+        if (!identical(_playing, playback)) return;
+        ++_speechGeneration;
+        unawaited(_kokoro.stop());
+        unawaited(AppLog.instance.caught(
+          'kokoro_speak_failed',
+          TimeoutException('Kokoro speech did not finish in time.'),
+          StackTrace.current,
+        ));
+        _finish(playback);
+      });
     });
     unawaited(start.then((_) async {
       if (!identical(_playing, playback) || playback.done.isCompleted) return;
