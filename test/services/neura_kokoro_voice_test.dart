@@ -266,7 +266,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(voice.installs, 1);
       expect(find.byKey(const Key('kokoro-voice-switch')), findsOneWidget);
-      expect(find.textContaining('Installed.'), findsOneWidget);
+      expect(find.textContaining('Installed and turned on'), findsOneWidget);
+      expect(
+        NeuraPrefsCache.prefs.getBool(_kokoroKey),
+        isTrue,
+        reason: 'a finished install turns the voice on',
+      );
+      final toggle = tester.widget<SwitchListTile>(
+        find.byKey(const Key('kokoro-voice-switch')),
+      );
+      expect(toggle.value, isTrue);
     });
 
     testWidgets('the switch saves the choice; Safe Mode disables it', (
