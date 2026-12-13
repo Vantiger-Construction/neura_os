@@ -108,14 +108,16 @@ void main() {
     });
   });
 
-  test('a full local-data wipe removes saved chats and turns saving off',
+  test('a full local-data wipe removes saved chats and resets the setting',
       () async {
     final fixture = await DataWipeFixture.create();
     await fixture.run(() async {
       await history.setEnabled(true);
       await history.saveExchange('Synthetic question', 'Synthetic answer');
       await NeuraDataWipeService.wipeAllLocalData();
-      expect(history.enabled, isFalse);
+      // No settings survive the wipe, so saving is back to its default.
+      expect(history.enabled, isTrue);
+      expect(await history.load(), isEmpty);
       expect(
           fixture.preferences.data
               .containsKey(_platform(NeuraChatHistory.storageKey)),

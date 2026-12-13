@@ -115,14 +115,10 @@ class NeuraChatHistory {
   /// Revokes and drains saving for a local-data wipe.
   Future<void> resetAfterDataWipe() => _records.resetAfterDataWipe();
 
-  /// Re-admits saving after a completed wipe, with saving left off: the wipe
-  /// cleared the setting, and an unset setting would mean on.
-  Future<void> resumeAfterDataWipe() async {
-    _records.resumeAfterDataWipe();
-    if (!await NeuraPrefsCache.prefs.setBool(enabledKey, false)) {
-      throw StateError('Saving chats could not be left off after the wipe.');
-    }
-  }
+  /// Re-admits saving after a completed wipe. The wipe leaves no settings
+  /// behind, so saving returns to its fresh-install default (on) for new
+  /// chats; everything saved before the wipe is gone.
+  void resumeAfterDataWipe() => _records.resumeAfterDataWipe();
 
   static Map<String, dynamic> _row(bool isUser, String text, DateTime at) => {
         'role': isUser ? 'user' : 'assistant',
