@@ -40,6 +40,7 @@ NeuraEngineSession::NeuraEngineSession(flutter::BinaryMessenger* messenger,
     // while the original synthetic protocol keeps its no-argument boundary.
     if (method == "blockOllama") {
       blocked_ = true;
+      kokoro_player_.Stop();
       if (ollama_block_) ollama_block_();
       result->Success();
       return;
@@ -137,6 +138,111 @@ NeuraEngineSession::NeuraEngineSession(flutter::BinaryMessenger* messenger,
       } else {
         result->Error("local_unavailable", "Offline model install stopped.");
       }
+      return;
+    }
+    if (method == "kokoroInstalled") {
+      if (!Load() || !kokoro_installed_) {
+        result->Success(flutter::EncodableValue(false));
+      } else {
+        result->Success(flutter::EncodableValue(kokoro_installed_() == 1));
+      }
+      return;
+    }
+    if (method == "beginKokoroInstall") {
+      // Person-initiated only: Install was just pressed in a visible window.
+      const bool visible = IsWindowVisible(window_) && !IsIconic(window_) &&
+                           GetForegroundWindow() == window_;
+      if ((call.arguments() &&
+           !std::holds_alternative<std::monostate>(*call.arguments())) ||
+          blocked_ || !visible || !Load() || !kokoro_install_begin_ ||
+          !kokoro_install_poll_ || !kokoro_install_cancel_) {
+        result->Error("local_unavailable", "Offline voice install is unavailable in this build or state.");
+        return;
+      }
+      const auto id = kokoro_install_begin_();
+      if (id == -3) result->Error("local_busy", "An offline voice install is already running.");
+      else if (id <= 0) result->Error("local_unavailable", "Offline voice install is unavailable.");
+      else result->Success(flutter::EncodableValue(id));
+      return;
+    }
+    if (method == "pollKokoroInstall" || method == "cancelKokoroInstall" ||
+        method == "kokoroState") {
+      const auto* id = call.arguments() == nullptr ? nullptr :
+          std::get_if<int64_t>(call.arguments());
+      const auto* small_id = call.arguments() == nullptr ? nullptr :
+          std::get_if<int32_t>(call.arguments());
+      if ((!id && !small_id) || !library_) {
+        result->Error("local_unavailable", "Offline voice is unavailable.");
+        return;
+      }
+      const int64_t generation = id ? *id : *small_id;
+      if (method == "kokoroState") {
+        result->Success(flutter::EncodableValue(
+            static_cast<int>(kokoro_player_.StateOf(generation))));
+        return;
+      }
+      if (!kokoro_install_poll_ || !kokoro_install_cancel_) {
+        result->Error("local_unavailable", "Offline voice install is unavailable.");
+        return;
+      }
+      if (method == "cancelKokoroInstall") {
+        kokoro_install_cancel_(generation);
+        result->Success();
+        return;
+      }
+      uint64_t values[4] = {};
+      const int count = kokoro_install_poll_(generation, values, 4);
+      if (count == 4 && values[0] >= 1 && values[0] <= 5 && values[3] <= 5 &&
+          values[2] <= static_cast<uint64_t>(INT64_MAX) &&
+          values[1] <= values[2]) {
+        flutter::EncodableMap snapshot;
+        snapshot[flutter::EncodableValue("phase")] =
+            flutter::EncodableValue(static_cast<int64_t>(values[0]));
+        snapshot[flutter::EncodableValue("completed")] =
+            flutter::EncodableValue(static_cast<int64_t>(values[1]));
+        snapshot[flutter::EncodableValue("total")] =
+            flutter::EncodableValue(static_cast<int64_t>(values[2]));
+        snapshot[flutter::EncodableValue("failure")] =
+            flutter::EncodableValue(static_cast<int64_t>(values[3]));
+        result->Success(flutter::EncodableValue(snapshot));
+      } else {
+        result->Error("local_unavailable", "Offline voice install stopped.");
+      }
+      return;
+    }
+    if (method == "speakKokoro") {
+      const auto* args = call.arguments() == nullptr ? nullptr :
+          std::get_if<flutter::EncodableMap>(call.arguments());
+      const std::string* text = nullptr;
+      const double* speed = nullptr;
+      if (args) {
+        const auto t = args->find(flutter::EncodableValue("text"));
+        const auto r = args->find(flutter::EncodableValue("speed"));
+        if (t != args->end()) text = std::get_if<std::string>(&t->second);
+        if (r != args->end()) speed = std::get_if<double>(&r->second);
+      }
+      // Matches MAX_TEXT in rust/src/kokoro.rs.
+      if (!text || text->empty() || text->size() > 16384 || !speed ||
+          !(*speed >= 0.5 && *speed <= 2.0) || blocked_ || !Load() ||
+          !kokoro_player_.Bound() || !kokoro_foreground_) {
+        result->Error("local_unavailable", "Offline voice is unavailable.");
+        return;
+      }
+      const bool visible = IsWindowVisible(window_) && !IsIconic(window_);
+      if (!visible) {
+        result->Error("local_unavailable", "Offline voice speaks only while Neura is open.");
+        return;
+      }
+      kokoro_foreground_(1);
+      const auto id = kokoro_player_.Speak(*text, static_cast<float>(*speed));
+      if (id == -4) result->Error("voice_not_installed", "The offline voice is not installed.");
+      else if (id <= 0) result->Error("local_unavailable", "Offline voice is unavailable.");
+      else result->Success(flutter::EncodableValue(id));
+      return;
+    }
+    if (method == "stopKokoro") {
+      kokoro_player_.Stop();
+      result->Success();
       return;
     }
     if (method == "beginOllama") {
@@ -275,6 +381,7 @@ NeuraEngineSession::NeuraEngineSession(flutter::BinaryMessenger* messenger,
       // be reversed by reopening the Console or returning to the foreground.
       blocked_ = true;
       if (block_) block_();
+      kokoro_player_.Stop();
       if (ollama_block_) ollama_block_();
       result->Success(flutter::EncodableValue("blocked"));
     } else if (method == "pauseSynthetic") {
@@ -341,6 +448,16 @@ bool NeuraEngineSession::Load() {
   ollama_install_begin_ = Lookup<OllamaInstallBegin>(library_, "neura_ollama_install_begin");
   ollama_install_poll_ = Lookup<OllamaTiming>(library_, "neura_ollama_install_poll");
   ollama_install_cancel_ = Lookup<OllamaCancel>(library_, "neura_ollama_install_cancel");
+  // Optional: an older packaged Rust DLL has no Kokoro voice.
+  kokoro_installed_ = Lookup<KokoroInstalled>(library_, "neura_kokoro_installed");
+  kokoro_install_begin_ = Lookup<KokoroInstallBegin>(library_, "neura_kokoro_install_begin");
+  kokoro_install_poll_ = Lookup<OllamaTiming>(library_, "neura_kokoro_install_poll");
+  kokoro_install_cancel_ = Lookup<OllamaCancel>(library_, "neura_kokoro_install_cancel");
+  kokoro_foreground_ = Lookup<ForegroundFunction>(library_, "neura_kokoro_foreground");
+  kokoro_player_.Bind(
+      Lookup<NeuraKokoroPlayer::Begin>(library_, "neura_kokoro_begin"),
+      Lookup<NeuraKokoroPlayer::Read>(library_, "neura_kokoro_read"),
+      Lookup<NeuraKokoroPlayer::Cancel>(library_, "neura_kokoro_cancel"));
   ollama_clear_timing_ = Lookup<StopFunction>(library_, "neura_ollama_clear_timing");
   ollama_foreground_ = Lookup<ForegroundFunction>(library_, "neura_ollama_foreground");
   ollama_block_ = Lookup<StopFunction>(library_, "neura_ollama_block");
@@ -367,6 +484,12 @@ bool NeuraEngineSession::Load() {
   ollama_install_begin_ = nullptr;
   ollama_install_poll_ = nullptr;
   ollama_install_cancel_ = nullptr;
+  kokoro_installed_ = nullptr;
+  kokoro_install_begin_ = nullptr;
+  kokoro_install_poll_ = nullptr;
+  kokoro_install_cancel_ = nullptr;
+  kokoro_foreground_ = nullptr;
+  kokoro_player_.Bind(nullptr, nullptr, nullptr);
   ollama_clear_timing_ = nullptr;
   ollama_foreground_ = nullptr;
   ollama_block_ = nullptr;
@@ -377,11 +500,16 @@ bool NeuraEngineSession::Load() {
 void NeuraEngineSession::Background() {
   if (foreground_) foreground_(0);
   if (ollama_foreground_) ollama_foreground_(0);
+  kokoro_player_.Stop();
+  if (kokoro_foreground_) kokoro_foreground_(0);
 }
 
 NeuraEngineSession::~NeuraEngineSession() {
   channel_->SetMethodCallHandler(nullptr);
   if (stop_) stop_();
+  // Stop playback while the DLL it calls into is still loaded.
+  kokoro_player_.Stop();
+  kokoro_player_.Bind(nullptr, nullptr, nullptr);
   if (ollama_shutdown_) ollama_shutdown_();
   if (library_) FreeLibrary(library_);
 }

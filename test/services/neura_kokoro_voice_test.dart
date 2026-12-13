@@ -1,0 +1,319 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:neuro_companion/reliability/safe_boot.dart';
+import 'package:neuro_companion/services/neura_generation_cancel.dart';
+import 'package:neuro_companion/services/neura_kokoro_voice.dart';
+import 'package:neuro_companion/services/neura_language.dart';
+import 'package:neuro_companion/services/neura_offline_model_install.dart';
+import 'package:neuro_companion/services/neura_tts_service.dart';
+import 'package:neuro_companion/startup/neura_prefs_cache.dart';
+import 'package:neuro_companion/widgets/neura_kokoro_voice_card.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const _kokoroKey = 'neura.tts.kokoro.v1';
+
+/// Records system-voice calls; no native speech.
+class _SystemTts extends FlutterTts {
+  final spoken = <String>[];
+
+  Future<void> event(String method) =>
+      platformCallHandler(MethodCall(method, null));
+
+  @override
+  Future<dynamic> awaitSpeakCompletion(bool awaitCompletion) async => 1;
+  @override
+  Future<dynamic> setSpeechRate(double rate) async => 1;
+  @override
+  Future<dynamic> setPitch(double pitch) async => 1;
+  @override
+  Future<dynamic> setVolume(double volume) async => 1;
+  @override
+  Future<dynamic> setVoice(Map<String, String> voice) async => 1;
+  @override
+  Future<dynamic> setLanguage(String language) async => 1;
+  @override
+  Future<dynamic> get getVoices async => <dynamic>[
+        {
+          'name': 'Synthetic',
+          'locale': 'en-US',
+          'gender': 'female',
+          'network_required': '0',
+        },
+      ];
+  @override
+  Future<dynamic> speak(String text, {bool focus = false}) async {
+    spoken.add(text);
+    return 1;
+  }
+
+  @override
+  Future<dynamic> stop() async => 1;
+}
+
+/// Records Kokoro calls; a reply "plays" until [finish] or it is stopped.
+class _FakeKokoro extends NeuraKokoroVoice {
+  final spoken = <String>[];
+  final speeds = <double>[];
+  int stops = 0;
+  bool fail = false;
+  Completer<void>? _playing;
+
+  void finish() => _playing?.complete();
+
+  @override
+  Future<void> speak(
+    String text, {
+    required double speed,
+    required bool Function() current,
+  }) async {
+    if (fail) throw StateError('The offline voice is unavailable.');
+    spoken.add(text);
+    speeds.add(speed);
+    final playing = _playing = Completer<void>();
+    while (!playing.isCompleted) {
+      if (!current()) {
+        await stop();
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+  }
+
+  @override
+  Future<void> stop() async {
+    stops++;
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    await NeuraPrefsCache.init();
+    await NeuraPrefsCache.prefs.remove(_kokoroKey);
+    SafeBoot.instance.safeMode.value = false;
+  });
+
+  NeuraTtsService service(_SystemTts native, _FakeKokoro kokoro) =>
+      NeuraTtsService.forTesting(
+        native,
+        nativeCommandTimeout: const Duration(seconds: 1),
+        speechTimeout: const Duration(seconds: 3),
+        kokoro: kokoro,
+      );
+
+  testWidgets('English replies use Kokoro only when chosen', (tester) async {
+    final native = _SystemTts();
+    final kokoro = _FakeKokoro();
+    final tts = service(native, kokoro);
+    addTearDown(tts.dispose);
+    expect(tts.kokoroSelected, isFalse);
+
+    var done = tts.speak('System voice first.');
+    await tester.pump();
+    await native.event('speak.onComplete');
+    await done;
+    expect(native.spoken, ['System voice first.']);
+    expect(kokoro.spoken, isEmpty);
+
+    await tts.setKokoroSelected(true);
+    done = tts.speak('Hello from Kokoro.');
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(kokoro.spoken, ['Hello from Kokoro.']);
+    expect(kokoro.speeds.single, 1.0, reason: 'rate 0.5 is normal speed');
+    kokoro.finish();
+    await tester.pump(const Duration(milliseconds: 50));
+    await done;
+    expect(native.spoken, ['System voice first.'], reason: 'no system voice');
+
+    await tts.setKokoroSelected(false);
+    expect(NeuraPrefsCache.prefs.containsKey(_kokoroKey), isFalse);
+  });
+
+  testWidgets('other languages and the startup greeting keep the system voice',
+      (tester) async {
+    final native = _SystemTts();
+    final kokoro = _FakeKokoro();
+    final tts = service(native, kokoro);
+    addTearDown(tts.dispose);
+    await tts.setKokoroSelected(true);
+
+    final greeting = tts.speak('Good morning.', requireCompletion: true);
+    await tester.pump();
+    await native.event('speak.onComplete');
+    await greeting;
+    expect(native.spoken, ['Good morning.']);
+
+    tts.setReplyLanguage(NeuraLanguage.es);
+    final spanish = tts.speak('Hola.');
+    await tester.pump();
+    await native.event('speak.onComplete');
+    await spanish.catchError((_) {});
+    expect(kokoro.spoken, isEmpty);
+  });
+
+  testWidgets('Stop silences Kokoro at once and ends the reply', (
+    tester,
+  ) async {
+    final native = _SystemTts();
+    final kokoro = _FakeKokoro();
+    final tts = service(native, kokoro);
+    addTearDown(tts.dispose);
+    await tts.setKokoroSelected(true);
+
+    final done = tts.speak('A long reply.');
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(kokoro.spoken, hasLength(1));
+    await tts.stop();
+    expect(kokoro.stops, greaterThanOrEqualTo(1));
+    await tester.pump(const Duration(milliseconds: 50));
+    await done;
+  });
+
+  testWidgets('a failed Kokoro reply stays silent, never the system voice', (
+    tester,
+  ) async {
+    final native = _SystemTts();
+    final kokoro = _FakeKokoro()..fail = true;
+    final tts = service(native, kokoro);
+    addTearDown(tts.dispose);
+    await tts.setKokoroSelected(true);
+
+    final done = tts.speak('Hello.');
+    await tester.pump(const Duration(milliseconds: 50));
+    await done;
+    expect(native.spoken, isEmpty);
+  });
+
+  group('native channel', () {
+    const channel = MethodChannel('neura/engine_synthetic_session');
+    late List<MethodCall> calls;
+    late List<Object?> states;
+
+    setUp(() {
+      calls = [];
+      states = [0, 0, 1];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        switch (call.method) {
+          case 'speakKokoro':
+            return 4;
+          case 'kokoroState':
+            return states.length > 1 ? states.removeAt(0) : states.first;
+          case 'kokoroInstalled':
+            return true;
+        }
+        return null;
+      });
+    });
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    test('speak sends text and a bounded speed, then waits to finish',
+        () async {
+      final voice = NeuraKokoroVoice(pollInterval: Duration.zero);
+      await voice.speak('Hi.', speed: 9, current: () => true);
+      expect(calls.first.method, 'speakKokoro');
+      expect(calls.first.arguments, {'text': 'Hi.', 'speed': 2.0});
+      expect(calls.where((c) => c.method == 'kokoroState'), hasLength(3));
+      expect(await voice.installed(), isTrue);
+    });
+
+    test('a reply that is no longer current is stopped', () async {
+      states = [0];
+      final voice = NeuraKokoroVoice(pollInterval: Duration.zero);
+      var polls = 0;
+      await voice.speak('Hi.', speed: 1, current: () => polls++ < 2);
+      expect(calls.last.method, 'stopKokoro');
+    });
+
+    test('a failed reply reports an error', () async {
+      states = [2];
+      final voice = NeuraKokoroVoice(pollInterval: Duration.zero);
+      expect(
+        voice.speak('Hi.', speed: 1, current: () => true),
+        throwsStateError,
+      );
+    });
+  });
+
+  group('voice card', () {
+    testWidgets('install asks first and only then downloads', (tester) async {
+      final voice = _CardVoice(installedNow: false);
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: NeuraKokoroVoiceCard(voice: voice)),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('kokoro-voice-switch')), findsNothing);
+      await tester.tap(find.byKey(const Key('kokoro-install-button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Install the offline voice?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(voice.installs, 0);
+
+      await tester.tap(find.byKey(const Key('kokoro-install-button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Download and install'));
+      await tester.pumpAndSettle();
+      expect(voice.installs, 1);
+      expect(find.byKey(const Key('kokoro-voice-switch')), findsOneWidget);
+      expect(find.textContaining('Installed.'), findsOneWidget);
+    });
+
+    testWidgets('the switch saves the choice; Safe Mode disables it', (
+      tester,
+    ) async {
+      final voice = _CardVoice(installedNow: true);
+      final tts = NeuraTtsService.forTesting(_SystemTts(), kokoro: voice);
+      addTearDown(tts.dispose);
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: NeuraKokoroVoiceCard(voice: voice, service: tts)),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('kokoro-voice-switch')));
+      await tester.pumpAndSettle();
+      expect(NeuraPrefsCache.prefs.getBool(_kokoroKey), isTrue);
+
+      SafeBoot.instance.safeMode.value = true;
+      await tester.pump();
+      final toggle = tester.widget<SwitchListTile>(
+        find.byKey(const Key('kokoro-voice-switch')),
+      );
+      expect(toggle.onChanged, isNull);
+      SafeBoot.instance.safeMode.value = false;
+    });
+  });
+}
+
+class _CardVoice extends _FakeKokoro {
+  _CardVoice({required this.installedNow});
+  bool installedNow;
+  int installs = 0;
+
+  @override
+  Future<bool> installed() async => installedNow;
+
+  @override
+  Future<NeuraModelInstallProgress> install({
+    required NeuraGenerationCancel cancel,
+    void Function(NeuraModelInstallProgress progress)? onProgress,
+  }) async {
+    installs++;
+    onProgress?.call(const NeuraModelInstallProgress(
+      NeuraModelInstallPhase.downloading,
+      completed: 5,
+      total: 10,
+    ));
+    installedNow = true;
+    return const NeuraModelInstallProgress(NeuraModelInstallPhase.installed);
+  }
+}

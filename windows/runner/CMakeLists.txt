@@ -50,6 +50,7 @@ add_executable(${BINARY_NAME} WIN32
   "neura_native_diagnostics.cpp"
   "neura_on_device_asr.cpp"
   "neura_engine_session.cpp"
+  "neura_kokoro_player.cpp"
   "neura_local_conversation.cpp"
   "neura_local_speech_input.cpp"
   "neura_speech_recognizer.cpp"
@@ -90,7 +91,7 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
-target_link_libraries(${BINARY_NAME} PRIVATE "sapi.lib" "ole32.lib")
+target_link_libraries(${BINARY_NAME} PRIVATE "sapi.lib" "ole32.lib" "winmm.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}" "${FLUTTER_MANAGED_DIR}")
 
 # --- Optional verified-local Windows ASR prototype -------------------------
