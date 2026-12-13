@@ -111,7 +111,7 @@ fn speak(dir: &Path, text: &str, speed: f32, state: &Arc<Mutex<State>>, generati
     let Some(phonemes) = loaded.phonemizer.phonemize(text) else {
         return FINISHED;
     };
-    for chunk in kokoro::chunk(&kokoro::tokenize(&phonemes), kokoro::MAX_TOKENS) {
+    for chunk in kokoro::speech_chunks(&kokoro::tokenize(&phonemes), kokoro::MAX_TOKENS) {
         // Wait for playback to catch up, or stop if this reply is over.
         loop {
             let s = state.lock().unwrap_or_else(|p| p.into_inner());

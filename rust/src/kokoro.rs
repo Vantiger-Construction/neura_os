@@ -242,11 +242,39 @@ pub fn tokenize(phonemes: &str) -> Vec<i64> {
     phonemes.chars().filter_map(vocab_id).collect()
 }
 
+const SENTENCE: [i64; 5] = [4, 5, 6, 1, 10]; // . ! ? ; …
+const SPACE: i64 = 16;
+
+/// Fewest tokens before the first run may end, so a short "Sure." is spoken
+/// together with the sentence after it.
+const FIRST_MIN: usize = 12;
+
+/// Splits ids for speaking: the first run ends at the first sentence end
+/// (at least [FIRST_MIN] tokens in), so the first words play after one
+/// sentence is synthesized instead of a whole run; later runs use [chunk].
+pub fn speech_chunks(tokens: &[i64], limit: usize) -> Vec<Vec<i64>> {
+    let skip = tokens.iter().take_while(|t| **t == SPACE).count();
+    let rest = &tokens[skip..];
+    let window = &rest[..rest.len().min(limit)];
+    let first = window
+        .iter()
+        .enumerate()
+        .skip(FIRST_MIN)
+        .find(|(_, t)| SENTENCE.contains(t))
+        .map(|(i, _)| i + 1);
+    match first {
+        Some(end) if end < rest.len() => {
+            let mut chunks = vec![rest[..end].to_vec()];
+            chunks.extend(chunk(&rest[end..], limit));
+            chunks
+        }
+        _ => chunk(rest, limit),
+    }
+}
+
 /// Splits ids into runs of at most `limit`, preferring to end a run after
 /// sentence punctuation, then after a space, so speech pauses naturally.
 pub fn chunk(tokens: &[i64], limit: usize) -> Vec<Vec<i64>> {
-    const SENTENCE: [i64; 5] = [4, 5, 6, 1, 10]; // . ! ? ; …
-    const SPACE: i64 = 16;
     let mut chunks = Vec::new();
     let mut rest = tokens;
     loop {
@@ -461,6 +489,42 @@ mod tests {
             .iter()
             .all(|c| c.len() <= MAX_TOKENS));
         assert_eq!(chunk(&unbroken, MAX_TOKENS).concat(), unbroken);
+    }
+
+    #[test]
+    fn the_first_spoken_run_ends_after_the_first_full_sentence() {
+        let sentence = tokenize("həlˈO wˈɜɹld. ");
+        let tokens: Vec<i64> = sentence.iter().copied().cycle().take(1200).collect();
+        let chunks = speech_chunks(&tokens, MAX_TOKENS);
+        assert_eq!(chunks[0], tokenize("həlˈO wˈɜɹld."), "one sentence first");
+        // A sentence shorter than FIRST_MIN is spoken with the next one.
+        let short = tokenize("ʃˈʊɹ. ");
+        let replies: Vec<i64> = short.iter().copied().cycle().take(600).collect();
+        let first = &speech_chunks(&replies, MAX_TOKENS)[0];
+        assert!(first.len() > FIRST_MIN && first.len() < 2 * FIRST_MIN);
+        assert_eq!(*first.last().unwrap(), 4);
+        assert!(chunks[1].len() > chunks[0].len(), "later runs stay large");
+        for c in &chunks {
+            assert!(!c.is_empty() && c.len() <= MAX_TOKENS);
+            assert_ne!(c[0], SPACE, "no run starts with a space");
+        }
+        let joined: Vec<i64> = tokens.iter().copied().filter(|t| *t != SPACE).collect();
+        let spoken: Vec<i64> = chunks
+            .concat()
+            .into_iter()
+            .filter(|t| *t != SPACE)
+            .collect();
+        assert_eq!(spoken, joined, "nothing but spaces is dropped");
+
+        // Without a sentence end, or with one only at the end, it is chunk().
+        let unbroken = vec![43i64; 1100];
+        assert_eq!(
+            speech_chunks(&unbroken, MAX_TOKENS),
+            chunk(&unbroken, MAX_TOKENS)
+        );
+        let one = tokenize("ðɪs ɪz ə lˈɔŋɡɚ sˈɛntəns.");
+        assert_eq!(speech_chunks(&one, MAX_TOKENS), vec![one.clone()]);
+        assert!(speech_chunks(&[SPACE, SPACE], MAX_TOKENS).is_empty());
     }
 
     #[test]
