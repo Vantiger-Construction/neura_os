@@ -123,7 +123,7 @@ class NeuraChatScreen extends StatefulWidget {
 
   final NeuraChatHistory? _chatHistory;
 
-  /// Opt-in saved chats on this device.
+  /// Saved chats on this device (on by default; can be turned off).
   NeuraChatHistory get chatHistory => _chatHistory ?? NeuraChatHistory.instance;
 
   /// Requires the saved startup-voice opt-in; never uses online OS dictation.
@@ -2147,7 +2147,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     });
     if (!mounted || _activeReplyId != generationId) return;
 
-    // Saved chats shown from opt-in history are for the person only; they
+    // Saved chats shown from saved history are for the person only; they
     // never travel to a model as context.
     final history = _lines
         .skip(1)
@@ -4241,7 +4241,7 @@ class _ChatLine {
   /// entrance.
   final DateTime createdAt;
 
-  /// Shown from opt-in saved chat history. Never sent to a model.
+  /// Shown from saved chat history. Never sent to a model.
   bool restored = false;
 
   /// The "switched to a different agent" label shown above this bubble, or

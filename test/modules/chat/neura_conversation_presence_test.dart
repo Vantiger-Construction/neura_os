@@ -1459,5 +1459,5 @@ class _FakeChatHistory implements NeuraChatHistory {
   Future<void> resetAfterDataWipe() async {}
 
   @override
-  void resumeAfterDataWipe() {}
+  Future<void> resumeAfterDataWipe() async {}
 }

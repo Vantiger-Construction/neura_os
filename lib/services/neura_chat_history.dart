@@ -17,9 +17,9 @@ class NeuraSavedChatTurn {
   final DateTime at;
 }
 
-/// Opt-in chat history kept on this device only, encrypted with the same
-/// OS-backed key as journals and dreams.
-///
+/// Chat history kept on this device only (on by default, can be turned off),
+/// encrypted with the same OS-backed key as journals and dreams.
+/// - On by default; turning it off deletes what was saved and keeps it off.
 /// - Off until the person turns it on; turning it off deletes what was saved.
 /// - Holds text only, for [maxAge] and at most [maxTurns] messages.
 /// - Saved chats are shown back to the person. They are never sent to a
@@ -53,7 +53,8 @@ class NeuraChatHistory {
   set clock(DateTime Function() now) => _now = now;
 
   /// Whether new chat messages are being saved.
-  bool get enabled => NeuraPrefsCache.prefsOrNull?.getBool(enabledKey) ?? false;
+  /// On by default; turning it off is saved and deletes everything stored.
+  bool get enabled => NeuraPrefsCache.prefsOrNull?.getBool(enabledKey) ?? true;
 
   /// Turns saving on, or turns it off and deletes everything saved. Throws
   /// if the change or the deletion cannot be confirmed.
@@ -65,9 +66,11 @@ class NeuraChatHistory {
       }
       return;
     }
-    // Stop new saves first, then delete what is stored.
-    await prefs.remove(enabledKey);
-    if (enabled) throw StateError('Saving chats could not be turned off.');
+    // Stop new saves first (an explicit off, since on is the default), then
+    // delete what is stored.
+    if (!await prefs.setBool(enabledKey, false) || enabled) {
+      throw StateError('Saving chats could not be turned off.');
+    }
     await _records.delete();
   }
 
@@ -112,8 +115,14 @@ class NeuraChatHistory {
   /// Revokes and drains saving for a local-data wipe.
   Future<void> resetAfterDataWipe() => _records.resetAfterDataWipe();
 
-  /// Re-admits saving after a completed wipe.
-  void resumeAfterDataWipe() => _records.resumeAfterDataWipe();
+  /// Re-admits saving after a completed wipe, with saving left off: the wipe
+  /// cleared the setting, and an unset setting would mean on.
+  Future<void> resumeAfterDataWipe() async {
+    _records.resumeAfterDataWipe();
+    if (!await NeuraPrefsCache.prefs.setBool(enabledKey, false)) {
+      throw StateError('Saving chats could not be left off after the wipe.');
+    }
+  }
 
   static Map<String, dynamic> _row(bool isUser, String text, DateTime at) => {
         'role': isUser ? 'user' : 'assistant',

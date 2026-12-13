@@ -515,7 +515,7 @@ class NeuraDataWipeService {
     LocalJournalStore.resumeAfterDataWipe();
     DreamService.instance.resumeAfterDataWipe();
     DreamThemeService.instance.resumeAfterDataWipe();
-    NeuraChatHistory.instance.resumeAfterDataWipe();
+    await NeuraChatHistory.instance.resumeAfterDataWipe();
     NeuraAdaptiveIntentRuntime.instance.resumeAfterDataWipe();
     ProactiveBannerService.instance.resumeAfterDataWipe();
     NeuraActionLoom.instance.resumeAfterDataWipe();

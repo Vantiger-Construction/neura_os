@@ -16,9 +16,12 @@ void main() {
     history.clock = () => now;
   });
 
-  test('saving is off by default and saves nothing', () async {
+  test('saving is on by default; turned off, it stays off and saves nothing',
+      () async {
     final fixture = await DataWipeFixture.create();
     await fixture.run(() async {
+      expect(history.enabled, isTrue);
+      await history.setEnabled(false);
       expect(history.enabled, isFalse);
       await history.saveExchange('Synthetic question', 'Synthetic answer');
       expect(
