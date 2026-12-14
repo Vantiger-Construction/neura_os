@@ -82,6 +82,7 @@ import '../../planning/neura_daily_plan_screen.dart';
 import '../../services/neura_reply_batch.dart';
 import '../../services/neura_speech_input.dart';
 import '../../services/neura_local_speech_input.dart';
+import '../../services/neura_on_device_speech_input.dart';
 import '../../services/neura_spoken_lexicon_store.dart';
 import '../../services/neura_spoken_meaning.dart';
 import '../../services/neura_voice_input_router.dart';
