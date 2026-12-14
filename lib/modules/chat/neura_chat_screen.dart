@@ -154,6 +154,13 @@ class NeuraChatScreen extends StatefulWidget {
   final NeuraAiService? aiService;
   final NeuraTtsService? ttsService;
 
+  /// Deliver an already-recognized command to the real handler in widget tests.
+  /// Never used by ASR or production UI; does not grant capture permission.
+  @visibleForTesting
+  static Future<void> deliverVoiceCommandForTesting(
+          State<NeuraChatScreen> state, NeuraVoiceCommand command) =>
+      (state as _NeuraChatScreenState)._handleVoiceCommand(command);
+
   @override
   State<NeuraChatScreen> createState() => _NeuraChatScreenState();
 }
@@ -174,8 +181,13 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   bool _regularSpeechEnabled = true;
   bool _lowDemandSpeechEnabled = false;
 
+  bool _mutePending = false;
+  Future<void>? _pendingSpokenMute;
+  bool get _chatVoiceBlocked => _mutePending || _tts.stopUnconfirmed.value;
+  bool get _micBlocked => _chatVoiceBlocked || _tts.stopInFlight;
   bool get _speechEnabled =>
-      _lowDemand ? _lowDemandSpeechEnabled : _regularSpeechEnabled;
+      !_chatVoiceBlocked &&
+      (_lowDemand ? _lowDemandSpeechEnabled : _regularSpeechEnabled);
 
   void _setSpeechEnabled(bool enabled) {
     if (_lowDemand) {
@@ -192,11 +204,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         !enabled && _lowDemandSpeechEnabled && !_regularSpeechEnabled;
     _lowDemandSpeechEnabled = false;
     _lowDemand = enabled;
-    if (stopOptionalSpeech) {
-      // Do not let a reply interrupted by this transition reopen the mic.
-      if (!_listening) _continuousMode = false;
-      _stopReplySpeech();
-    }
+    if (stopOptionalSpeech) unawaited(_stopReplySpeech());
   }
 
   CompanionSupportStyle? _careStyle;
@@ -457,6 +465,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
       unawaited(_endConversation().catchError((_) {}));
       _showVoiceNotice(message);
     });
+    _tts.stopUnconfirmed.addListener(_speechStopFailed);
     _tts.missingVoice.addListener(_onMissingVoice);
     _notes.active.addListener(_onNotesChanged);
     _notes.phrases.addListener(_onNotesChanged);
@@ -545,7 +554,11 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   }
 
   Future<void> _greetAndListen() async {
-    if (!mounted || !NeuraStartupVoicePrefs.instance.enabled.value) return;
+    if (!mounted ||
+        _micBlocked ||
+        !NeuraStartupVoicePrefs.instance.enabled.value) {
+      return;
+    }
     _continuousMode = true;
     final session = ++_voiceSession;
     if (!_voiceSessionActive(session)) {
@@ -587,6 +600,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
 
   Future<void> _listenNow() async {
     if (!mounted ||
+        _micBlocked ||
         _localSelected ||
         _continuousMode ||
         SafeBoot.instance.safeMode.value ||
@@ -831,6 +845,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
 
   @override
   void dispose() {
+    _tts.stopUnconfirmed.removeListener(_speechStopFailed);
     _tts.missingVoice.removeListener(_onMissingVoice);
     _notes.active.removeListener(_onNotesChanged);
     _notes.phrases.removeListener(_onNotesChanged);
@@ -1565,7 +1580,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
       } else if (_speechEnabled &&
           _tts.replySpeechMode == NeuraReplySpeechMode.afterComplete &&
           botLine.text.trim().isNotEmpty) {
-        await _tts.speak(botLine.text);
+        await _speakTextReply(botLine.text);
       }
       if (!mounted || _activeReplyId != generationId) return;
       unawaited(_offerFutureNote(text));
@@ -1577,7 +1592,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
       if (!mounted || _activeReplyId != generationId) return;
       updates.flush();
       speech.cancel();
-      await _tts.stop();
+      await _stopNativeReply();
       await AppLog.instance.info('chat_generation_cancelled', {
         'utterance_id': e.generationId,
         'seq': botLine.seq,
@@ -1591,7 +1606,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
       if (!mounted || _activeReplyId != generationId) return;
       updates.flush();
       speech.cancel();
-      await _tts.stop();
+      await _stopNativeReply();
       await AppLog.instance.caught(
         'chat_generation_failed',
         error,
@@ -1849,7 +1864,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     });
     _scrollToEnd();
     if (_speechEnabled && _tts.replySpeechMode != NeuraReplySpeechMode.off) {
-      await _tts.speak(reply);
+      await _speakTextReply(reply);
     }
 
     if (!mounted || _activeReplyId != generationId) return;
@@ -2026,6 +2041,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   }
 
   void _toggleSpeech() {
+    if (_chatVoiceBlocked) return;
     if (_tts.replySpeechMode == NeuraReplySpeechMode.off) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -2036,12 +2052,56 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     }
 
     setState(() => _setSpeechEnabled(!_speechEnabled));
-    if (!_speechEnabled) _stopReplySpeech();
+    if (!_speechEnabled) unawaited(_stopReplySpeech());
   }
 
-  void _stopReplySpeech() {
+  Future<void> _stopNativeReply() async {
+    try {
+      await _tts.stop();
+    } catch (_) {
+      // The service publishes stop failures before completing this future.
+      if (!_tts.stopUnconfirmed.value) rethrow;
+    }
+  }
+
+  Future<void> _speakTextReply(String text) async {
+    try {
+      await _tts.speak(text);
+    } catch (_) {
+      // A failed mute must not replace a valid text answer with a model error.
+      if (!_tts.stopUnconfirmed.value) rethrow;
+    }
+  }
+
+  void _disarmChatVoice() {
+    final capturing =
+        _startingListening || _listening || _voiceInput.isListening;
+    ++_voiceSession;
+    _continuousMode = false;
+    _clearPatience();
+    _notes.pause();
+    _listening = false;
+    if (capturing) unawaited(_voiceInput.stopRecording().catchError((_) => ''));
+  }
+
+  void _speechStopFailed() {
+    if (!mounted || _disposed) return;
     _replySpeech?.cancel();
-    unawaited(_tts.stop().catchError((_) {}));
+    setState(_disarmChatVoice);
+  }
+
+  Future<void> _stopReplySpeech() async {
+    if (_chatVoiceBlocked) return;
+    _replySpeech?.cancel();
+    setState(() {
+      _mutePending = true;
+      _disarmChatVoice();
+    });
+    try {
+      await _stopNativeReply();
+    } finally {
+      if (mounted) setState(() => _mutePending = false);
+    }
   }
 
   void _showAiDiagnostics() {
@@ -2093,7 +2153,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   /// Whether the microphone button is live. The keyboard shortcut uses the
   /// same rule: never in Safe Mode or an offline local session.
   bool get _talkAvailable =>
-      !_localSelected && !SafeBoot.instance.safeMode.value;
+      !_localSelected && !_micBlocked && !SafeBoot.instance.safeMode.value;
 
   @override
   Widget build(BuildContext context) => _buildChat(context);
