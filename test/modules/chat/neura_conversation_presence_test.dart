@@ -1074,8 +1074,8 @@ void main() {
     asrStop = Completer<void>();
     await talkShortcut(tester);
     await tester.pump();
-    expect(nativeCalls.where((c) => c == 'asr:stop').length,
-        greaterThan(stops));
+    expect(
+        nativeCalls.where((c) => c == 'asr:stop').length, greaterThan(stops));
     expect(asrStop!.isCompleted, isFalse);
     SafeBoot.instance.safeMode.value = true;
     await tester.pump();
@@ -1104,8 +1104,8 @@ void main() {
     asrStop = Completer<void>();
     await talkShortcut(tester);
     await tester.pump();
-    expect(nativeCalls.where((c) => c == 'asr:stop').length,
-        greaterThan(stops));
+    expect(
+        nativeCalls.where((c) => c == 'asr:stop').length, greaterThan(stops));
     // Separate key down/up events, not OS-generated key repeats.
     await talkShortcut(tester);
     await tester.pump();
@@ -1129,8 +1129,8 @@ void main() {
     asrStop = Completer<void>();
     await talkShortcut(tester);
     await tester.pump();
-    expect(nativeCalls.where((c) => c == 'asr:stop').length,
-        greaterThan(stops));
+    expect(
+        nativeCalls.where((c) => c == 'asr:stop').length, greaterThan(stops));
     await tester.pumpWidget(const MaterialApp(home: SizedBox()));
     asrStop!.complete();
     await drain(tester);

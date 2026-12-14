@@ -20,7 +20,6 @@ class NeuraSavedChatTurn {
 /// Chat history kept on this device only (on by default, can be turned off),
 /// encrypted with the same OS-backed key as journals and dreams.
 /// - On by default; turning it off deletes what was saved and keeps it off.
-/// - Off until the person turns it on; turning it off deletes what was saved.
 /// - Holds text only, for [maxAge] and at most [maxTurns] messages.
 /// - Saved chats are shown back to the person. They are never sent to a
 ///   model as context and never copied into companion memory.
@@ -45,33 +44,34 @@ class NeuraChatHistory {
   /// Longest single message kept; a longer one is saved shortened.
   static const maxTextChars = 8000;
 
-  final _records = EncryptedRecordStore(key: storageKey, label: 'saved chats');
+  final _records = EncryptedRecordStore.ordered(
+    key: storageKey,
+    label: 'saved chats',
+    validateRecord: (row) {
+      if (_parse(row) == null) {
+        throw const FormatException('Invalid saved chat turn.');
+      }
+    },
+  );
 
   DateTime Function() _now = DateTime.now;
 
   @visibleForTesting
   set clock(DateTime Function() now) => _now = now;
 
-  /// Whether new chat messages are being saved.
-  /// On by default; turning it off is saved and deletes everything stored.
-  bool get enabled => NeuraPrefsCache.prefsOrNull?.getBool(enabledKey) ?? true;
+  int _settingRevision = 0;
+  bool _paused = false;
 
-  /// Turns saving on, or turns it off and deletes everything saved. Throws
-  /// if the change or the deletion cannot be confirmed.
+  bool get enabled =>
+      !_paused && (NeuraPrefsCache.prefsOrNull?.getBool(enabledKey) ?? true);
+
+  /// Pause synchronously, including while an earlier save drains. Only a
+  /// confirmed, current setting change may re-admit saves after a failure.
   Future<void> setEnabled(bool on) async {
-    final prefs = NeuraPrefsCache.prefs;
-    if (on) {
-      if (!await prefs.setBool(enabledKey, true)) {
-        throw StateError('Saving chats could not be turned on.');
-      }
-      return;
-    }
-    // Stop new saves first (an explicit off, since on is the default), then
-    // delete what is stored.
-    if (!await prefs.setBool(enabledKey, false) || enabled) {
-      throw StateError('Saving chats could not be turned off.');
-    }
-    await _records.delete();
+    final revision = ++_settingRevision;
+    _paused = true;
+    await _records.setLogEnabled(enabledKey, on);
+    if (revision == _settingRevision) _paused = false;
   }
 
   /// Deletes every saved message and keeps the setting as it is.
@@ -81,8 +81,13 @@ class NeuraChatHistory {
   Future<List<NeuraSavedChatTurn>> load() async {
     if (!enabled) return const [];
     final cutoff = _now().subtract(maxAge);
+    final revision = _settingRevision;
+    final generation = _records.generation;
+    final rows = await _records.read();
+    _records.requireGeneration(generation);
+    if (!enabled || revision != _settingRevision) return const [];
     return [
-      for (final row in await _records.read())
+      for (final row in rows)
         if (_parse(row) case final turn? when turn.at.isAfter(cutoff)) turn,
     ];
   }
@@ -112,13 +117,20 @@ class NeuraChatHistory {
     }
   }
 
+  /// Stop admitting saves before the first asynchronous wipe operation.
+  static void suspendForDataWipe() => instance._records.suspendForDataWipe();
+
   /// Revokes and drains saving for a local-data wipe.
   Future<void> resetAfterDataWipe() => _records.resetAfterDataWipe();
 
   /// Re-admits saving after a completed wipe. The wipe leaves no settings
   /// behind, so saving returns to its fresh-install default (on) for new
   /// chats; everything saved before the wipe is gone.
-  void resumeAfterDataWipe() => _records.resumeAfterDataWipe();
+  void resumeAfterDataWipe() {
+    _records.resumeAfterDataWipe();
+    ++_settingRevision;
+    _paused = false;
+  }
 
   static Map<String, dynamic> _row(bool isUser, String text, DateTime at) => {
         'role': isUser ? 'user' : 'assistant',
