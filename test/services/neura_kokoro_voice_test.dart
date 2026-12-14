@@ -61,6 +61,7 @@ class _FakeKokoro extends NeuraKokoroVoice {
   int stops = 0;
   bool fail = false;
   bool hang = false;
+  Completer<void>? stopGate;
   Completer<void>? _playing;
 
   void finish() => _playing?.complete();
@@ -88,6 +89,7 @@ class _FakeKokoro extends NeuraKokoroVoice {
   @override
   Future<void> stop() async {
     stops++;
+    await stopGate?.future;
   }
 }
 
@@ -177,6 +179,44 @@ void main() {
     await done;
   });
 
+  for (final timeout in [false, true]) {
+    testWidgets('Kokoro stop blocks voice until confirmed (timeout: $timeout)',
+        (tester) async {
+      final native = _SystemTts();
+      final gate = Completer<void>();
+      final kokoro = _FakeKokoro()
+        ..hang = true
+        ..stopGate = gate;
+      final tts = service(native, kokoro);
+      addTearDown(() async {
+        if (!gate.isCompleted) gate.complete();
+        await tts.dispose();
+      });
+      await tts.setKokoroSelected(true);
+      final done = tts.speak('Synthetic reply.').catchError((_) {});
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(kokoro.spoken, hasLength(1));
+      final stop = tts.stop();
+      final checked = expectLater(
+          stop, timeout ? throwsA(isA<TimeoutException>()) : completes);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tts.stopInFlight, isTrue);
+      expect(tts.stopUnconfirmed.value, isFalse);
+      expect(kokoro.stops, 1);
+      if (timeout) {
+        await tester.pump(const Duration(seconds: 2));
+        expect(tts.stopUnconfirmed.value, isTrue);
+      }
+      gate.complete();
+      await tester.pump();
+      await checked;
+      await done;
+      expect(tts.stopInFlight, isFalse);
+      expect(tts.stopUnconfirmed.value, timeout);
+      expect(native.spoken, isEmpty);
+    });
+  }
+
   testWidgets('a Kokoro reply that never ends is cut off by the timeout', (
     tester,
   ) async {
@@ -263,6 +303,41 @@ void main() {
       var polls = 0;
       await voice.speak('Hi.', speed: 1, current: () => polls++ < 2);
       expect(calls.last.method, 'stopKokoro');
+    });
+
+    test('native Stop rejection is visible to the speech service', () async {
+      final voice = NeuraKokoroVoice(pollInterval: Duration.zero);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        throw PlatformException(code: 'synthetic-stop-failure');
+      });
+      await expectLater(voice.stop(), throwsA(isA<PlatformException>()));
+    });
+
+    test('a late poll cannot issue a second Stop after acknowledgement',
+        () async {
+      final polled = Completer<void>();
+      final release = Completer<int>();
+      final voice = NeuraKokoroVoice(pollInterval: Duration.zero);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        if (call.method == 'speakKokoro') return 5;
+        if (call.method == 'kokoroState') {
+          polled.complete();
+          return release.future;
+        }
+        return null;
+      });
+      var current = true;
+      final speech =
+          voice.speak('Synthetic reply.', speed: 1, current: () => current);
+      await polled.future;
+      current = false;
+      await voice.stop();
+      release.complete(0);
+      await speech;
+      expect(calls.where((c) => c.method == 'stopKokoro'), hasLength(1));
     });
 
     test('a failed reply reports an error', () async {
