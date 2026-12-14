@@ -1204,6 +1204,85 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
   }
 
+  // PR #312 differential probes: run unchanged at both pinned revisions.
+  conversationTest(
+      'PR312 shortcut pending capture stop cannot survive Safe Mode',
+      (tester) async {
+    await chat(tester);
+    await talkShortcut(tester);
+    await drain(tester);
+    expect(asrListening, isTrue);
+    final starts = nativeCalls.where((c) => c == 'asr:start').length;
+    final stops = nativeCalls.where((c) => c == 'asr:stop').length;
+    asrStop = Completer<void>();
+    await talkShortcut(tester);
+    await tester.pump();
+    expect(
+        nativeCalls.where((c) => c == 'asr:stop').length, greaterThan(stops));
+    expect(asrStop!.isCompleted, isFalse);
+    SafeBoot.instance.safeMode.value = true;
+    await tester.pump();
+    await talkShortcut(tester);
+    await tester.pump();
+    asrStop!.complete();
+    await drain(tester);
+    expect(asrListening, isFalse);
+    expect(nativeCalls.where((c) => c == 'asr:start'), hasLength(starts));
+    expect(payloads, isEmpty);
+    SafeBoot.instance.safeMode.value = false;
+    await drain(tester);
+    expect(asrListening, isFalse);
+    expect(nativeCalls.where((c) => c == 'asr:start'), hasLength(starts));
+  });
+
+  conversationTest(
+      'PR312 separate shortcut presses during capture stop do not restart',
+      (tester) async {
+    await chat(tester);
+    await talkShortcut(tester);
+    await drain(tester);
+    expect(asrListening, isTrue);
+    final starts = nativeCalls.where((c) => c == 'asr:start').length;
+    final stops = nativeCalls.where((c) => c == 'asr:stop').length;
+    asrStop = Completer<void>();
+    await talkShortcut(tester);
+    await tester.pump();
+    expect(
+        nativeCalls.where((c) => c == 'asr:stop').length, greaterThan(stops));
+    // Separate key down/up events, not OS-generated key repeats.
+    await talkShortcut(tester);
+    await tester.pump();
+    expect(nativeCalls.where((c) => c == 'asr:start'), hasLength(starts));
+    asrStop!.complete();
+    await drain(tester);
+    expect(asrListening, isFalse);
+    expect(nativeCalls.where((c) => c == 'asr:start'), hasLength(starts));
+    expect(payloads, isEmpty);
+  });
+
+  conversationTest(
+      'PR312 pending capture stop after disposal cannot restart capture',
+      (tester) async {
+    await chat(tester);
+    await talkShortcut(tester);
+    await drain(tester);
+    expect(asrListening, isTrue);
+    final starts = nativeCalls.where((c) => c == 'asr:start').length;
+    final stops = nativeCalls.where((c) => c == 'asr:stop').length;
+    asrStop = Completer<void>();
+    await talkShortcut(tester);
+    await tester.pump();
+    expect(
+        nativeCalls.where((c) => c == 'asr:stop').length, greaterThan(stops));
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    asrStop!.complete();
+    await drain(tester);
+    expect(asrListening, isFalse);
+    expect(nativeCalls.where((c) => c == 'asr:start'), hasLength(starts));
+    expect(payloads, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   conversationTest('Ctrl+Shift+Space starts talking like the microphone',
       (tester) async {
     await chat(tester);
