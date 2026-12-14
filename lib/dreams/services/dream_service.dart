@@ -37,8 +37,7 @@ class DreamService {
   final _selfHeal = SelfHealService.instance;
 
   /// Dreams newest first. If they cannot be read (for example the OS key
-  /// store is unavailable) this shows none, but the stored copy is kept and
-  /// every change below fails instead of overwriting it.
+  /// store is unavailable), report the failure and preserve the stored copy.
   Future<List<DreamEntry>> loadDreams() async {
     try {
       final dreams = (await _records.read()).map(DreamEntry.fromMap).toList()

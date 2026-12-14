@@ -9,6 +9,8 @@ final class RecordMigrationRevocation {
   static int get epoch => _epoch;
   static bool get restricted => _wipeStarted || _childDepth != 0;
   static void addListener(void Function() listener) => _listeners.add(listener);
+  static void removeListener(void Function() listener) =>
+      _listeners.remove(listener);
   static void revoke({bool invalidateCaches = true}) {
     ++_epoch;
     if (!invalidateCaches) return;
