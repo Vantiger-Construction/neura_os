@@ -133,7 +133,7 @@ jobs:
           python3 tools/android_validation/check_dependencies.py compare \
             --baseline "$NEURA_ANDROID_EVIDENCE/baseline/graphs" \
             --candidate "$NEURA_ANDROID_EVIDENCE/candidate/graphs" \
-            --expected-gradle '9.9.2-20261117031137+0000' \
+            --expected-gradle '9.9.4' \
             --output "$NEURA_ANDROID_EVIDENCE/comparison.json"
           python3 tools/android_validation/check_apk.py --output "$NEURA_ANDROID_EVIDENCE/apk-comparison.json" \
             compare "$NEURA_ANDROID_EVIDENCE/baseline/apk.json" "$NEURA_ANDROID_EVIDENCE/candidate/apk.json"

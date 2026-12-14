@@ -112,6 +112,7 @@ extension _ChatVoice on _NeuraChatScreenState {
       _foreground &&
       _continuousMode &&
       session == _voiceSession &&
+      !_micBlocked &&
       !SafeBoot.instance.safeMode.value &&
       !SafeBoot.instance.restartRequired.value &&
       (!widget.startWithVoice ||
@@ -121,6 +122,10 @@ extension _ChatVoice on _NeuraChatScreenState {
       (ModalRoute.of(context)?.isCurrent ?? true);
 
   Future<void> _startListeningTurn() async {
+    if (_micBlocked) {
+      _continuousMode = false;
+      return;
+    }
     if (_startingListening ||
         _listening ||
         !_continuousMode ||
@@ -214,7 +219,10 @@ extension _ChatVoice on _NeuraChatScreenState {
     }
   }
 
-  Future<void> _endConversation({bool revokePendingMemory = true}) async {
+  Future<void> _endConversation({
+    bool revokePendingMemory = true,
+    bool stopNativeSpeech = false,
+  }) async {
     // Leaving the conversation pauses note-taking; the words stay on screen
     // until the person saves or discards them.
     if (_notes.active.value) _notes.pause();
@@ -225,7 +233,13 @@ extension _ChatVoice on _NeuraChatScreenState {
     }
     if (_localSelected) {
       _voiceSession++;
-      await _localSession.stop();
+      if (stopNativeSpeech) {
+        _replySpeech?.cancel();
+        final speechStop = _stopNativeReply();
+        await Future.wait<void>([_localSession.stop(), speechStop]);
+      } else {
+        await _localSession.stop();
+      }
       return;
     }
     final hadVoice = _continuousMode || _listening || _startingListening;
@@ -410,12 +424,52 @@ extension _ChatVoice on _NeuraChatScreenState {
   }
 
   Future<void> _handleVoiceCommand(NeuraVoiceCommand command,
+      {NeuraLanguage? language}) {
+    if (command != NeuraVoiceCommand.muteReplies) {
+      return _applyVoiceCommand(command, language: language);
+    }
+    final pending = _pendingSpokenMute;
+    if (pending != null) return pending;
+    if (!mounted || _chatVoiceBlocked) return Future<void>.value();
+    // Publish the shared future before the first handler can invalidate ASR.
+    final completion = Completer<void>();
+    _pendingSpokenMute = completion.future;
+    unawaited(_applyVoiceCommand(command, language: language).then<void>(
+      (_) {
+        _pendingSpokenMute = null;
+        completion.complete();
+      },
+      onError: (Object error, StackTrace stack) {
+        _pendingSpokenMute = null;
+        completion.completeError(error, stack);
+      },
+    ));
+    return completion.future;
+  }
+
+  Future<void> _applyVoiceCommand(NeuraVoiceCommand command,
       {NeuraLanguage? language}) async {
     // Stop capture and invalidate late native callbacks before acting. A
     // command is never appended to model history or persistent memory.
     final session = _voiceSession;
-    await _endConversation(revokePendingMemory: false);
+    final muting = command == NeuraVoiceCommand.muteReplies;
+    if (_chatVoiceBlocked) return;
+    if (muting) {
+      setState(() {
+        _setSpeechEnabled(false);
+        _mutePending = true;
+      });
+    }
+    try {
+      await _endConversation(
+        revokePendingMemory: false,
+        stopNativeSpeech: muting,
+      );
+    } finally {
+      if (muting && mounted) setState(() => _mutePending = false);
+    }
     if (!mounted ||
+        _chatVoiceBlocked ||
         !_foreground ||
         !_routeVisible ||
         SafeBoot.instance.safeMode.value ||
@@ -455,7 +509,6 @@ extension _ChatVoice on _NeuraChatScreenState {
         _showVoiceNotice('Reply stopped. Tap the mic when you want to talk.');
         return;
       case NeuraVoiceCommand.muteReplies:
-        setState(() => _setSpeechEnabled(false));
         _showVoiceNotice('Replies are muted in this chat.');
         return;
       case NeuraVoiceCommand.unmuteReplies:
@@ -637,8 +690,9 @@ extension _ChatVoice on _NeuraChatScreenState {
   }
 
   Future<void> _beginVoiceBargeIn() async {
+    final session = _voiceSession;
     if (_busy) await _interruptActiveReply();
-    if (!mounted) return;
+    if (!mounted || session != _voiceSession || _micBlocked) return;
     await _toggleListening();
   }
 
@@ -648,6 +702,10 @@ extension _ChatVoice on _NeuraChatScreenState {
   Future<void> _interruptActiveReply({bool flush = true}) async {
     final interruptedId = _activeReplyId;
     final interruptedLine = _activeBotLine;
+    final hadReplySpeech = _startupGreeting ||
+        interruptedId != null ||
+        interruptedLine != null ||
+        _replySpeech != null;
     if (flush) _replyUpdates?.flush();
     _replyUpdates?.dispose();
     _replyUpdates = null;
@@ -662,7 +720,7 @@ extension _ChatVoice on _NeuraChatScreenState {
         if (_localOllama) _trimOllamaVisibleHistory();
       });
     }
-    await _tts.stop();
+    if (hadReplySpeech) await _stopNativeReply();
 
     if (interruptedId != null) {
       await AppLog.instance.info('speak_interrupted', {
