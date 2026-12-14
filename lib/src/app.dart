@@ -1,3 +1,4 @@
+import '../core/memory/record_migration_authority.dart';
 import '../teaching/teach_neura_screen.dart';
 import '../companion_tools/companion_privacy_shell.dart';
 import 'package:flutter/material.dart';
@@ -60,6 +61,7 @@ class _OwnerApp extends StatelessWidget {
         return MaterialApp(
           navigatorKey: NeuroCompanionApp.navigatorKey,
           navigatorObservers: [
+            RecordMigrationRouteObserver(),
             AvatarRouteObserver(NeuraEventBus.I),
             clinicContactRouteObserver,
             wearableRouteObserver,

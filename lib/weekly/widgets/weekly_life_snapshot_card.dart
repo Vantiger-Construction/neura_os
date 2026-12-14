@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../widgets/owner_record_view.dart';
+
 import '../services/weekly_snapshot_service.dart';
 import '../models/weekly_summary.dart';
 
@@ -10,7 +12,8 @@ class WeeklyLifeSnapshotCard extends StatefulWidget {
   State<WeeklyLifeSnapshotCard> createState() => _WeeklyLifeSnapshotCardState();
 }
 
-class _WeeklyLifeSnapshotCardState extends State<WeeklyLifeSnapshotCard> {
+class _WeeklyLifeSnapshotCardState extends State<WeeklyLifeSnapshotCard>
+    with OwnerRecordView<WeeklyLifeSnapshotCard> {
   final _service = WeeklySnapshotService.instance;
 
   bool _loading = true;
@@ -22,12 +25,14 @@ class _WeeklyLifeSnapshotCardState extends State<WeeklyLifeSnapshotCard> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load() => loadOwnerRecords(_readRecords);
+
+  Future<void> _readRecords() async {
     setState(() {
       _loading = true;
     });
     final summary = await _service.buildSummary(days: 7);
-    if (!mounted) return;
+    if (!recordsAccessible) return;
     setState(() {
       _summary = summary;
       _loading = false;
@@ -36,6 +41,9 @@ class _WeeklyLifeSnapshotCardState extends State<WeeklyLifeSnapshotCard> {
 
   @override
   Widget build(BuildContext context) {
+    if (!recordsAccessible) {
+      return recordsUnavailableView('Weekly Life Snapshot', inline: true);
+    }
     final summary = _summary;
 
     return Card(
