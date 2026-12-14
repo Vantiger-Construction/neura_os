@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../startup/neura_prefs_cache.dart';
 import 'memory_crypto.dart';
+import 'record_migration_authority.dart';
 
 /// The platform did not confirm a write. The preferences cache is reloaded
 /// from durable storage, so the unconfirmed value is never treated as saved
@@ -16,11 +18,16 @@ class EncryptedRecordsUnconfirmedException extends StateError {
   final String label;
 }
 
+class LegacyMigrationPending extends StateError {
+  LegacyMigrationPending(String label)
+      : super('Owner authorization is required to migrate $label.');
+}
+
 /// A list of JSON records kept encrypted at rest under one preference key,
 /// with the same OS-backed key as [MemoryCrypto]'s other callers.
 ///
-/// - A record list stored in plain text by an older version is read once,
-///   written back encrypted, verified, and only then removed.
+/// - Legacy records require a separately authorized migration. Ordinary
+///   reads and mutations fail closed while a legacy source exists.
 /// - An encrypted value that cannot be decrypted is never replaced or
 ///   deleted: reads and writes fail until it can be read again.
 /// - Writes are serialised, so a read-modify-write ([update]) cannot lose a
@@ -31,7 +38,21 @@ class EncryptedRecordStore {
     required this.label,
     this.legacyKey,
     this.readLegacy,
-  }) : assert((legacyKey == null) == (readLegacy == null));
+    required this.validateRecord,
+  })  : _ordered = false,
+        assert((legacyKey == null) == (readLegacy == null));
+
+  /// Chat turns are an ordered log. Repeated messages and equal timestamps
+  /// are valid. Never reconcile them by ID or admit a legacy source.
+  EncryptedRecordStore.ordered({
+    required this.key,
+    required this.label,
+    required this.validateRecord,
+  })  : _ordered = true,
+        legacyKey = null,
+        readLegacy = null;
+
+  final bool _ordered;
 
   /// Preference key of the encrypted envelope.
   final String key;
@@ -47,57 +68,131 @@ class EncryptedRecordStore {
   final List<Map<String, dynamic>> Function(SharedPreferences prefs)?
       readLegacy;
 
+  final void Function(Map<String, dynamic>) validateRecord;
   Future<void>? _queue;
   int _pending = 0;
   bool _suspended = false;
   bool _unconfirmed = false;
   int _generation = 0;
 
-  /// Current records. Migrates an old plain-text copy on first read.
-  Future<List<Map<String, dynamic>>> read() async {
-    _requireUsable();
-    if (_needsMigration) {
-      return _enqueue((generation) => _load(generation, migrate: true));
-    }
-    return _load(_generation, migrate: false);
-  }
+  Future<List<Map<String, dynamic>>> read() =>
+      _enqueue((generation) => _loadEncryptedOnly(generation));
 
-  /// Replaces all records.
+  // Metadata-only check; no legacy parsing, key creation, or encryption.
+  Future<bool> hasPendingMigration() => _enqueue((generation) async {
+        await _refresh(generation);
+        return _needsMigration;
+      });
+
+  Future<void> migrateLegacy(RecordMigrationGrant grant) =>
+      _enqueue((generation) async {
+        void check() {
+          _requireCurrent(generation);
+          grant.requireCurrentFor(key);
+        }
+
+        check();
+        await _refresh(generation);
+        check();
+        if (!_needsMigration) return;
+        final prefs = NeuraPrefsCache.prefs;
+        final source = _fingerprint(prefs.get(legacyKey!));
+        final legacy = _validated(readLegacy!(prefs));
+        check();
+        final encrypted = await _readEncrypted(generation, check: check);
+        check();
+        final records = _reconcile(encrypted, legacy);
+        final verified = await _persist(records, generation,
+            requireOsKey: true, check: check);
+        check();
+        await _refresh(generation);
+        check();
+        if (prefs.getString(key) != verified ||
+            !_needsMigration ||
+            _fingerprint(prefs.get(legacyKey!)) != source) {
+          throw StateError('Legacy source changed during migration.');
+        }
+        await _removeLegacy(generation, check: check);
+        check();
+      });
+
   Future<void> write(List<Map<String, dynamic>> records) =>
-      _enqueue((generation) => _persist(records, generation));
+      _enqueue((generation) async {
+        if (_ordered) throw StateError('Use update for ordered records.');
+        final requested = _validated(records);
+        final current = await _loadEncryptedOnly(generation);
+        final ids = requested.map((row) => row['id']).toSet();
+        if (current.any((row) => !ids.contains(row['id']))) {
+          throw StateError('Replacement would discard stored records.');
+        }
+        await _persist(requested, generation, refuseLegacy: true);
+      });
 
-  /// Reads, changes and writes the records as one queued step. Returns
-  /// whatever [change] returns; the list it is given may be modified in place.
   Future<T> update<T>(
     FutureOr<T> Function(List<Map<String, dynamic>> records) change,
   ) =>
       _enqueue((generation) async {
-        final records = await _load(generation, migrate: false);
+        final records = await _loadEncryptedOnly(generation);
         final result = await change(records);
-        await _persist(records, generation);
+        _requireCurrent(generation);
+        await _persist(records, generation, refuseLegacy: true);
         return result;
       });
 
-  /// Removes the stored records, queued after any write in flight. Throws if
-  /// the removal cannot be confirmed, so a caller never reports a deletion
-  /// that did not happen.
-  Future<void> delete() => _enqueue((generation) async {
-        _requireCurrent(generation);
+  int get generation => _generation;
+  void requireGeneration(int generation) => _requireCurrent(generation);
+
+  /// Serialize the setting with every read, save and deletion. A reload from
+  /// a concurrent save must not revive a previous opt-in during revocation.
+  Future<void> setLogEnabled(String setting, bool on) =>
+      _enqueue((generation) async {
+        if (!_ordered) throw StateError('Expected an ordered log.');
         final prefs = NeuraPrefsCache.prefs;
-        final removed = await prefs.remove(key);
-        if (!removed || prefs.containsKey(key)) {
-          await _discardUnconfirmedCache();
-          throw StateError('Deleting $label could not be confirmed.');
+        bool written = false;
+        try {
+          written = await prefs.setBool(setting, on);
+        } catch (_) {
+          // Check the platform value before permitting subsequent operations.
         }
+        await _refresh(generation);
+        if (!written || prefs.getBool(setting) != on) {
+          throw StateError('Changing the $label setting was not confirmed.');
+        }
+        if (!on) await _deleteLog(generation);
       });
 
+  Future<void> delete() => _enqueue(_deleteLog);
+
+  /// SharedPreferences may update its cache even when removal fails.
+  Future<void> _deleteLog(int generation) async {
+    if (!_ordered) throw StateError('Only an ordered log can be cleared.');
+    _requireCurrent(generation);
+    final prefs = NeuraPrefsCache.prefs;
+    bool removed = false;
+    try {
+      removed = await prefs.remove(key);
+    } catch (_) {
+      // Reload the platform value even when removal threw.
+    }
+    await _refresh(generation);
+    if (!removed || prefs.containsKey(key)) {
+      throw StateError('Deleting $label could not be confirmed.');
+    }
+  }
+
   /// Revokes queued and later operations, then waits for the one in flight.
+  void suspendForDataWipe() {
+    if (!_suspended) {
+      _suspended = true;
+      _generation += 1;
+    }
+  }
+
   Future<void> resetAfterDataWipe() async {
-    _suspended = true;
-    _generation += 1;
+    suspendForDataWipe();
     Object? drainFailure;
     final queue = _queue;
-    if (queue != null) {
+    if (_pending != 0 && queue != null) {
       try {
         await queue.timeout(const Duration(seconds: 3));
       } catch (error) {
@@ -111,6 +206,9 @@ class EncryptedRecordStore {
 
   /// Re-admits reads and writes once the wipe has finished.
   void resumeAfterDataWipe() {
+    if (_pending != 0) {
+      throw StateError('Record operations have not drained.');
+    }
     _suspended = false;
     _unconfirmed = false;
   }
@@ -120,88 +218,175 @@ class EncryptedRecordStore {
     return legacy != null && NeuraPrefsCache.prefs.containsKey(legacy);
   }
 
-  Future<List<Map<String, dynamic>>> _load(
-    int generation, {
-    required bool migrate,
-  }) async {
+  Future<void> _refresh(int generation) async {
     _requireCurrent(generation);
-    final prefs = NeuraPrefsCache.prefs;
-    final blob = prefs.getString(key);
-    if (blob != null && blob.trim().isNotEmpty) {
-      final records = await _decrypt(blob, generation);
-      // A plain-text copy left by an interrupted migration is now redundant.
-      if (migrate && _needsMigration) await _removeLegacy(generation);
-      return records;
-    }
-    if (!_needsMigration) return <Map<String, dynamic>>[];
-    final legacy = readLegacy!(prefs);
-    if (migrate) await _persist(legacy, generation);
-    return legacy;
-  }
-
-  Future<List<Map<String, dynamic>>> _decrypt(
-    String blob,
-    int generation,
-  ) async {
-    final crypto = await MemoryCrypto.demo();
-    _requireCurrent(generation);
-    final decrypted = await crypto.decryptJson(blob);
-    _requireCurrent(generation);
-    final rows = decrypted['items'];
-    if (rows is! List || rows.any((row) => row is! Map)) {
-      throw FormatException('Stored $label could not be read.');
-    }
-    return rows
-        .cast<Map>()
-        .map((row) => Map<String, dynamic>.from(row))
-        .toList();
-  }
-
-  Future<void> _persist(
-    List<Map<String, dynamic>> records,
-    int generation,
-  ) async {
-    _requireCurrent(generation);
-    final crypto = await MemoryCrypto.demo();
-    _requireCurrent(generation);
-    final blob = await crypto.encryptJson({'items': records});
-    _requireCurrent(generation);
-    final prefs = NeuraPrefsCache.prefs;
-    bool written;
-    try {
-      written = await prefs.setString(key, blob);
-    } catch (_) {
-      await _discardUnconfirmedCache();
-      throw EncryptedRecordsUnconfirmedException(label);
-    }
-    if (!_isCurrent(generation)) {
-      // A wipe began while this write was in flight: do not leave it behind.
-      await prefs.remove(key);
-      _requireCurrent(generation);
-    }
-    if (!written || prefs.getString(key) != blob) {
-      await _discardUnconfirmedCache();
-      throw EncryptedRecordsUnconfirmedException(label);
-    }
-    // Prove the stored copy decrypts before dropping any plain-text copy.
-    await _decrypt(blob, generation);
-    if (_needsMigration) await _removeLegacy(generation);
-  }
-
-  /// Drops the speculative cached value of a write the platform did not
-  /// confirm, so reads and retries see durable storage again.
-  Future<void> _discardUnconfirmedCache() async {
     try {
       await NeuraPrefsCache.prefs.reload();
     } catch (_) {
       _unconfirmed = true;
+      throw EncryptedRecordsUnconfirmedException(label);
     }
+    _requireCurrent(generation);
   }
 
-  Future<void> _removeLegacy(int generation) async {
+  static Object? _canonical(Object? value) {
+    if (value is Map) {
+      final keys = value.keys.cast<String>().toList()..sort();
+      return {for (final key in keys) key: _canonical(value[key])};
+    }
+    if (value is List) return value.map(_canonical).toList();
+    return value;
+  }
+
+  static String _fingerprint(Object? value) => jsonEncode(_canonical(value));
+
+  List<Map<String, dynamic>> _validated(List<Map<String, dynamic>> rows) {
+    final ids = <String>{};
+    for (final row in rows) {
+      try {
+        validateRecord(row);
+        if (_ordered) continue;
+        final id = row['id'];
+        if (id is! String || id.trim().isEmpty || !ids.add(id)) {
+          throw const FormatException('Invalid or duplicate record identity.');
+        }
+      } catch (_) {
+        throw FormatException('Stored $label could not be validated.');
+      }
+    }
+    return rows;
+  }
+
+  List<Map<String, dynamic>> _reconcile(
+      List<Map<String, dynamic>> encrypted, List<Map<String, dynamic>> legacy) {
+    final byId = {for (final row in encrypted) row['id']: row};
+    for (final row in legacy) {
+      final existing = byId[row['id']];
+      if (existing != null && _fingerprint(existing) != _fingerprint(row)) {
+        // No reliable revision clock for all dream records. Preserve both
+        // sources and require explicit conflict resolution; never guess.
+        throw StateError('Conflicting legacy and encrypted records.');
+      }
+      byId[row['id']] = row;
+    }
+    return byId.values.toList();
+  }
+
+  Future<List<Map<String, dynamic>>> _loadEncryptedOnly(int generation) async {
+    await _refresh(generation);
+    if (_needsMigration) throw LegacyMigrationPending(label);
+    final rows = await _readEncrypted(generation);
+    await _refresh(generation);
+    if (_needsMigration) throw LegacyMigrationPending(label);
+    return rows;
+  }
+
+  // Caller must have refreshed prefs. No legacy access on this path.
+  Future<List<Map<String, dynamic>>> _readEncrypted(int generation,
+      {void Function()? check}) async {
     _requireCurrent(generation);
-    final removed = await NeuraPrefsCache.prefs.remove(legacyKey!);
-    if (!removed) {
+    check?.call();
+    final prefs = NeuraPrefsCache.prefs;
+    if (!prefs.containsKey(key)) return <Map<String, dynamic>>[];
+    final blob = prefs.getString(key);
+    if (blob == null || blob.trim().isEmpty) {
+      throw FormatException('Stored $label envelope is invalid.');
+    }
+    final rows = await _decrypt(blob, generation, check: check);
+    _requireCurrent(generation);
+    check?.call();
+    return rows;
+  }
+
+  Future<List<Map<String, dynamic>>> _decrypt(String blob, int generation,
+      {void Function()? check}) async {
+    void guard() {
+      _requireCurrent(generation);
+      check?.call();
+    }
+
+    guard();
+    final crypto = await (check == null
+        ? MemoryCrypto.demo()
+        : MemoryCrypto.forRecordMigration(check));
+    guard();
+    final decrypted = await crypto.decryptJson(blob);
+    guard();
+    final rows = decrypted['items'];
+    if (rows is! List || rows.any((row) => row is! Map)) {
+      throw FormatException('Stored $label could not be read.');
+    }
+    return _validated(
+        rows.cast<Map>().map((row) => Map<String, dynamic>.from(row)).toList());
+  }
+
+  Future<String> _persist(List<Map<String, dynamic>> records, int generation,
+      {bool requireOsKey = false,
+      bool refuseLegacy = false,
+      void Function()? check}) async {
+    void guard() {
+      _requireCurrent(generation);
+      check?.call();
+    }
+
+    guard();
+    if (refuseLegacy) {
+      await _refresh(generation);
+      guard();
+      if (_needsMigration) throw LegacyMigrationPending(label);
+    }
+    _validated(records);
+    final expected = _fingerprint(records);
+    final crypto = await (check == null
+        ? MemoryCrypto.demo()
+        : MemoryCrypto.forRecordMigration(check));
+    guard();
+    if (requireOsKey) {
+      await _refresh(generation);
+      guard();
+      crypto.requireOsBackedKey();
+    }
+    final blob = await crypto.encryptJson({'items': records});
+    guard();
+    if (refuseLegacy) {
+      await _refresh(generation);
+      guard();
+      if (_needsMigration) throw LegacyMigrationPending(label);
+    }
+    final prefs = NeuraPrefsCache.prefs;
+    bool written = false;
+    guard(); // No await between this check and issuance of the platform write.
+    try {
+      written = await prefs.setString(key, blob);
+    } catch (_) {}
+    // Keep #299's reload even if the platform reports failure. A revoked
+    // operation must never perform subsequent mutations. Refresh itself is read-only.
+    await _refresh(generation);
+    guard();
+    final stored = prefs.getString(key);
+    if (!written || stored != blob) {
+      throw EncryptedRecordsUnconfirmedException(label);
+    }
+    final decoded = await _decrypt(stored!, generation, check: check);
+    guard();
+    if (_fingerprint(decoded) != expected) {
+      throw EncryptedRecordsUnconfirmedException(label);
+    }
+    return blob;
+  }
+
+  Future<void> _removeLegacy(int generation,
+      {required void Function() check}) async {
+    _requireCurrent(generation);
+    check();
+    bool removed = false;
+    try {
+      removed = await NeuraPrefsCache.prefs.remove(legacyKey!);
+    } catch (_) {}
+    await _refresh(generation);
+    _requireCurrent(generation);
+    check();
+    if (!removed || _needsMigration) {
       throw StateError('The plain-text copy of $label could not be removed.');
     }
   }

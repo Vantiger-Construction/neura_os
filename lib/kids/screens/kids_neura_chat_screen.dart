@@ -1,3 +1,4 @@
+import '../../core/memory/record_migration_revocation.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -46,6 +47,7 @@ class _KidsNeuraChatScreenState extends State<KidsNeuraChatScreen> {
 
   bool _busy = false;
   NeuraAudience? _previousAudience;
+  late final void Function() _leaveMigrationChildScope;
 
   NeuraAiService get _ai => widget.aiService ?? NeuraAiService.instance;
 
@@ -55,6 +57,7 @@ class _KidsNeuraChatScreenState extends State<KidsNeuraChatScreen> {
   @override
   void initState() {
     super.initState();
+    _leaveMigrationChildScope = RecordMigrationRevocation.enterChild();
     unawaited(_forceChildAudience());
   }
 
@@ -66,6 +69,7 @@ class _KidsNeuraChatScreenState extends State<KidsNeuraChatScreen> {
 
   @override
   void dispose() {
+    _leaveMigrationChildScope();
     final previous = _previousAudience;
     if (previous != null) {
       unawaited(NeuraAudienceService.instance.setAudience(previous));
