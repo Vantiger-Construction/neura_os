@@ -11,6 +11,7 @@ import '../services/neura_startup_voice_prefs.dart';
 import '../services/neura_startup_voice_setup.dart';
 import '../reliability/safe_boot.dart';
 import '../modules/chat/neura_chat_screen.dart';
+import '../widgets/neura_kokoro_voice_card.dart';
 import '../widgets/neura_safe_mode_switch.dart';
 
 const _sampleTexts = {
@@ -688,6 +689,8 @@ class _NeuraVoiceSettingsScreenState extends State<NeuraVoiceSettingsScreen>
               ],
             ),
           ),
+          const Divider(height: 1),
+          NeuraKokoroVoiceCard(service: widget.service),
           const Divider(height: 1),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),

@@ -11,8 +11,10 @@ import '../avatar/motion/neura_body_cues.dart';
 import '../integrations/tts/neura_flutter_tts_viseme_bridge.dart';
 import '../integrations/tts/neura_windows_tts.dart';
 import '../avatar/motion/neura_motion.dart';
+import '../modules/core/app_log.dart';
 import 'neura_audio_focus.dart';
 import 'neura_companion_presence.dart';
+import 'neura_kokoro_voice.dart';
 import 'neura_language.dart';
 import 'neura_spoken_text.dart';
 import 'neura_voice_tone.dart';
@@ -97,7 +99,9 @@ class NeuraTtsService with WidgetsBindingObserver {
     FlutterTts tts, {
     Duration nativeCommandTimeout = const Duration(seconds: 10),
     Duration speechTimeout = const Duration(minutes: 2),
+    NeuraKokoroVoice? kokoro,
   })  : _tts = tts,
+        _kokoro = kokoro ?? NeuraKokoroVoice.instance,
         _nativeCommandTimeout = nativeCommandTimeout,
         _speechTimeout = speechTimeout {
     SafeBoot.instance.safeMode.addListener(_onSafeModeChanged);
@@ -120,8 +124,12 @@ class NeuraTtsService with WidgetsBindingObserver {
   // One atomic identity record per language; old keys are read, never overwritten.
   static const _kVoiceV2Prefix = 'neura.tts.voice_for.v2.';
   static const _kRateForLanguagePrefix = 'neura.tts.rate_for.v1.';
+  static const _kKokoroKey = 'neura.tts.kokoro.v1';
 
   FlutterTts? _tts;
+  NeuraKokoroVoice _kokoro = NeuraKokoroVoice.instance;
+  // Only the active player can acknowledge a stop for this reply.
+  _TtsPlayback? _kokoroPlayback;
   final Duration _nativeCommandTimeout;
   final Duration _speechTimeout;
   Future<bool>? _initialization;
@@ -170,7 +178,8 @@ class NeuraTtsService with WidgetsBindingObserver {
   // What the engine was last told, so an unchanged tone costs no native call.
   double? _appliedRate;
   double? _appliedPitch;
-  NeuraReplySpeechMode _replySpeechMode = NeuraReplySpeechMode.off;
+  // On by default: replies are spoken after they finish unless turned off.
+  NeuraReplySpeechMode _replySpeechMode = NeuraReplySpeechMode.afterComplete;
 
   bool get playbackAllowed =>
       !_disposed &&
@@ -194,6 +203,21 @@ class NeuraTtsService with WidgetsBindingObserver {
   }
 
   bool get _engineUsable => playbackAllowed && !_nativeUncertain;
+
+  /// Whether English replies use the installed Kokoro offline voice instead
+  /// of the system voice. Off by default; set only from Voice settings.
+  bool get kokoroSelected =>
+      NeuraPrefsCache.prefsOrNull?.getBool(_kKokoroKey) ?? false;
+
+  Future<void> setKokoroSelected(bool value) async {
+    final prefs = NeuraPrefsCache.prefs;
+    if (value) {
+      await prefs.setBool(_kKokoroKey, true);
+    } else {
+      await prefs.remove(_kKokoroKey);
+      if (_kokoroPlayback != null) await stop();
+    }
+  }
 
   /// The currently active voice's display name, or null before initialization
   /// or when no voice has been explicitly selected.
@@ -264,10 +288,12 @@ class NeuraTtsService with WidgetsBindingObserver {
       );
     }
 
-    // Preserve existing opt-ins from the former boolean setting. A missing or
-    // false legacy value remains off, which is the privacy-safe default.
-    if (prefs?.getBool(_kLegacySpeakRepliesKey) == true) {
-      return NeuraReplySpeechMode.streamed;
+    // Respect a choice saved by the former boolean setting either way. With
+    // nothing saved, replies are spoken after they finish (on by default);
+    // Safe Mode, privacy mode and the background still keep her silent.
+    final legacy = prefs?.getBool(_kLegacySpeakRepliesKey);
+    if (legacy != null) {
+      return legacy ? NeuraReplySpeechMode.streamed : NeuraReplySpeechMode.off;
     }
     return _replySpeechMode;
   }
@@ -730,7 +756,15 @@ class NeuraTtsService with WidgetsBindingObserver {
     _acceptCallbacks = false;
     NeuraFlutterTtsVisemeBridge.reset(_tts);
     Object? failure = error;
+    final isKokoro = playback != null && identical(_kokoroPlayback, playback);
     try {
+      if (isKokoro) {
+        // Take ownership of completion before a late poll can finish the
+        // reply. The system TTS result says nothing about the offline player.
+        _kokoroPlayback = null;
+        await _kokoro.stop().timeout(_nativeCommandTimeout);
+        return;
+      }
       final engine = _tts;
       if (engine != null &&
           (playback != null ||
@@ -745,7 +779,7 @@ class NeuraTtsService with WidgetsBindingObserver {
         _nativePlaybackNeedsStop = false;
       }
     } catch (stopError) {
-      if (playback != null) _nativePlaybackNeedsStop = true;
+      if (!isKokoro && playback != null) _nativePlaybackNeedsStop = true;
       _markStopUnconfirmed();
       failure = stopError;
       rethrow;
@@ -888,6 +922,15 @@ class NeuraTtsService with WidgetsBindingObserver {
         generation == _speechGeneration &&
         _configurationAllowed(cancellation) &&
         enabled;
+    // Kokoro speaks English replies only when chosen; previews and the
+    // startup greeting keep the system voice. It never falls back to the
+    // system voice on failure: a failed reply stays silent and is logged.
+    if (preview == null &&
+        !requireCompletion &&
+        language == NeuraLanguage.en &&
+        kokoroSelected) {
+      return _speakKokoro(text, playback, current, baseRate);
+    }
     final dispatch = _queueNative(() async {
       if (!current() || !await _ensureInit() || !current()) {
         _finish(playback);
@@ -956,6 +999,64 @@ class NeuraTtsService with WidgetsBindingObserver {
         _finish(playback, error: error, stack: stack);
       }),
     );
+    return playback.done.future;
+  }
+
+  Future<void> _speakKokoro(
+    String text,
+    _TtsPlayback playback,
+    bool Function() current,
+    double baseRate,
+  ) {
+    // Only the hand-over runs in the bounded native queue: stop any system
+    // voice and take presence/focus. The reply itself plays outside it.
+    final start = _queueNative(() async {
+      if (!current()) return _finish(playback);
+      await _stopPlayback();
+      if (!current()) return _finish(playback);
+      final presence = NeuraCompanionPresence.instance.acquireSpeaking();
+      if (presence == null) return _finish(playback);
+      playback.presence = presence;
+      playback.focus = NeuraAudioFocus.instance.acquireSpeech();
+      if (!current()) return _finish(playback);
+      _playing = playback;
+      _kokoroPlayback = playback;
+      // Like the system voice, a reply that never reports done is cut off,
+      // so a stuck player cannot keep her speaking or holding audio focus.
+      playback.deadline = Timer(_speechTimeout, () {
+        if (!identical(_playing, playback)) return;
+        ++_speechGeneration;
+        unawaited(_beginStop().catchError((_) {}));
+        unawaited(AppLog.instance.caught(
+          'kokoro_speak_failed',
+          TimeoutException('Kokoro speech did not finish in time.'),
+          StackTrace.current,
+        ));
+      });
+    });
+    unawaited(start.then((_) async {
+      if (!identical(_kokoroPlayback, playback) || playback.done.isCompleted) {
+        return;
+      }
+      NeuraSpeechBeats.instance.begin(text);
+      try {
+        await _kokoro.speak(
+          text,
+          // Rate 0.25-0.75 (0.5 normal) maps to Kokoro speed 0.5-1.5.
+          speed: _boundedRate(baseRate, 0.5) * 2,
+          current: () => current() && identical(_playing, playback),
+        );
+      } catch (error, stack) {
+        // Log without delaying the end of the reply.
+        unawaited(AppLog.instance.caught('kokoro_speak_failed', error, stack));
+      }
+      if (identical(_kokoroPlayback, playback)) {
+        _kokoroPlayback = null;
+        _finish(playback);
+      }
+    }, onError: (Object error, StackTrace stack) {
+      _finish(playback, error: error, stack: stack);
+    }));
     return playback.done.future;
   }
 
