@@ -21,6 +21,7 @@ class NeuraKokoroVoice {
   static final NeuraKokoroVoice instance = NeuraKokoroVoice();
 
   final MethodChannel _channel;
+  int _playbackGeneration = 0;
   final Duration pollInterval;
   final Duration installPollInterval;
 
@@ -98,6 +99,7 @@ class NeuraKokoroVoice {
     required double speed,
     required bool Function() current,
   }) async {
+    final generation = ++_playbackGeneration;
     final Object? id;
     try {
       id = await _channel.invokeMethod<Object>('speakKokoro', {
@@ -117,7 +119,8 @@ class NeuraKokoroVoice {
     if (id is! int || id <= 0) {
       throw StateError('The offline voice is unavailable.');
     }
-    while (true) {
+    // A stale poll must never send a second, untagged Stop to a newer reply.
+    while (generation == _playbackGeneration) {
       if (!current()) {
         await stop();
         return;
@@ -135,12 +138,8 @@ class NeuraKokoroVoice {
   }
 
   Future<void> stop() async {
-    try {
-      await _channel.invokeMethod<void>('stopKokoro');
-    } on PlatformException {
-      // Nothing is playing in an unavailable engine.
-    } on MissingPluginException {
-      // Not the Windows app: nothing to stop.
-    }
+    ++_playbackGeneration;
+    // The service bounds this call and disarms chat voice on failure.
+    await _channel.invokeMethod<void>('stopKokoro');
   }
 }

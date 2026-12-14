@@ -220,12 +220,17 @@ extension _ChatView on _NeuraChatScreenState {
               icon: const Icon(Icons.stop_circle_outlined),
             ),
           IconButton(
-            tooltip: !replySpeechAvailable
-                ? 'Reply speech is off in Voice settings'
-                : replySpeechActive
-                    ? 'Mute Neura'
-                    : 'Unmute Neura',
-            onPressed: _localSelected ? null : _toggleSpeech,
+            tooltip: _tts.stopUnconfirmed.value
+                ? ct('Voice unavailable until Neura restarts')
+                : _mutePending
+                    ? ct('Stopping reply speech…')
+                    : !replySpeechAvailable
+                        ? 'Reply speech is off in Voice settings'
+                        : replySpeechActive
+                            ? 'Mute Neura'
+                            : 'Unmute Neura',
+            onPressed:
+                _localSelected || _chatVoiceBlocked ? null : _toggleSpeech,
             icon: Icon(
               !_localSelected && replySpeechActive
                   ? Icons.volume_up
@@ -236,6 +241,24 @@ extension _ChatView on _NeuraChatScreenState {
       ),
       body: Column(
         children: [
+          if (_chatVoiceBlocked)
+            Semantics(
+              liveRegion: true,
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                child: Text(ct(_tts.stopUnconfirmed.value
+                    ? 'Speech may still be playing. Lower your media volume if needed. You can keep typing. Fully close and reopen Neura to use voice again.'
+                    : 'Stopping reply speech…')),
+              ),
+            ),
+          if (_tts.stopUnconfirmed.value &&
+              NeuraStartupVoicePrefs.instance.enabled.value)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Text(ct(
+                  'To keep the chat mic off when you reopen Neura, first turn off “Voice on startup” in Voice settings.')),
+            ),
           ValueListenableBuilder<String>(
             valueListenable: AvatarGlobals.service.selectedAvatarId,
             child: NeuraActivityBadge(offline: _localOllama || _localSelected),
@@ -633,11 +656,13 @@ extension _ChatView on _NeuraChatScreenState {
                       icon: const Icon(Icons.image_outlined),
                     ),
                   IconButton(
-                    tooltip: _listening
-                        ? 'Done — send it'
-                        : (_busy
-                            ? 'Interrupt and talk'
-                            : 'Talk freely (hands-free)'),
+                    tooltip: _tts.stopUnconfirmed.value
+                        ? ct('Voice unavailable until Neura restarts')
+                        : _listening
+                            ? 'Done — send it'
+                            : (_busy
+                                ? 'Interrupt and talk'
+                                : 'Talk freely (hands-free)'),
                     onPressed: _talkAvailable ? _beginVoiceBargeIn : null,
                     icon: Icon(
                       _listening ? Icons.mic : Icons.mic_none,
