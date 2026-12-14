@@ -39,7 +39,20 @@ class EncryptedRecordStore {
     this.legacyKey,
     this.readLegacy,
     required this.validateRecord,
-  }) : assert((legacyKey == null) == (readLegacy == null));
+  })  : _ordered = false,
+        assert((legacyKey == null) == (readLegacy == null));
+
+  /// Chat turns are an ordered log. Repeated messages and equal timestamps
+  /// are valid. Never reconcile them by ID or admit a legacy source.
+  EncryptedRecordStore.ordered({
+    required this.key,
+    required this.label,
+    required this.validateRecord,
+  })  : _ordered = true,
+        legacyKey = null,
+        readLegacy = null;
+
+  final bool _ordered;
 
   /// Preference key of the encrypted envelope.
   final String key;
@@ -105,6 +118,7 @@ class EncryptedRecordStore {
 
   Future<void> write(List<Map<String, dynamic>> records) =>
       _enqueue((generation) async {
+        if (_ordered) throw StateError('Use update for ordered records.');
         final requested = _validated(records);
         final current = await _loadEncryptedOnly(generation);
         final ids = requested.map((row) => row['id']).toSet();
@@ -127,6 +141,44 @@ class EncryptedRecordStore {
 
   int get generation => _generation;
   void requireGeneration(int generation) => _requireCurrent(generation);
+
+  /// Serialize the setting with every read, save and deletion. A reload from
+  /// a concurrent save must not revive a previous opt-in during revocation.
+  Future<void> setLogEnabled(String setting, bool on) =>
+      _enqueue((generation) async {
+        if (!_ordered) throw StateError('Expected an ordered log.');
+        final prefs = NeuraPrefsCache.prefs;
+        bool written = false;
+        try {
+          written = await prefs.setBool(setting, on);
+        } catch (_) {
+          // Check the platform value before permitting subsequent operations.
+        }
+        await _refresh(generation);
+        if (!written || prefs.getBool(setting) != on) {
+          throw StateError('Changing the $label setting was not confirmed.');
+        }
+        if (!on) await _deleteLog(generation);
+      });
+
+  Future<void> delete() => _enqueue(_deleteLog);
+
+  /// SharedPreferences may update its cache even when removal fails.
+  Future<void> _deleteLog(int generation) async {
+    if (!_ordered) throw StateError('Only an ordered log can be cleared.');
+    _requireCurrent(generation);
+    final prefs = NeuraPrefsCache.prefs;
+    bool removed = false;
+    try {
+      removed = await prefs.remove(key);
+    } catch (_) {
+      // Reload the platform value even when removal threw.
+    }
+    await _refresh(generation);
+    if (!removed || prefs.containsKey(key)) {
+      throw StateError('Deleting $label could not be confirmed.');
+    }
+  }
 
   /// Revokes queued and later operations, then waits for the one in flight.
   void suspendForDataWipe() {
@@ -193,6 +245,7 @@ class EncryptedRecordStore {
     for (final row in rows) {
       try {
         validateRecord(row);
+        if (_ordered) continue;
         final id = row['id'];
         if (id is! String || id.trim().isEmpty || !ids.add(id)) {
           throw const FormatException('Invalid or duplicate record identity.');

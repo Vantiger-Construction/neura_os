@@ -27,6 +27,7 @@ import '../../care/services/trusted_contacts_service.dart';
 import '../../dashboard/proactive_banner_service.dart';
 import '../../dreams/services/dream_service.dart';
 import '../../dreams/services/dream_theme_service.dart';
+import '../../services/neura_chat_history.dart';
 import '../../services/local_journal_store.dart';
 import '../../intelligence/action_loom.dart';
 import '../../intelligence/neura_intelligence_controller.dart';
@@ -148,6 +149,7 @@ class NeuraDataWipeService {
     NeuraSpokenLexiconStore.instance.suspendForDataWipe();
     NeuraQuickNotes.suspendAllForDataWipe();
     LocalJournalStore.suspendForDataWipe();
+    NeuraChatHistory.suspendForDataWipe();
     DreamService.instance.suspendForDataWipe();
     DreamThemeService.instance.suspendForDataWipe();
     NeuraNoteSession.instance.resetAfterDataWipe();
@@ -211,6 +213,8 @@ class NeuraDataWipeService {
         DreamService.instance.resetAfterDataWipe);
     await _attempt(failures, 'dream theme writer shutdown',
         DreamThemeService.instance.resetAfterDataWipe);
+    await _attempt(failures, 'saved chat writer shutdown',
+        NeuraChatHistory.instance.resetAfterDataWipe);
     if (failures.length != recordDrainStart) {
       throw NeuraDataWipeException(List<String>.unmodifiable(failures));
     }
@@ -510,6 +514,7 @@ class NeuraDataWipeService {
     LocalJournalStore.resumeAfterDataWipe();
     DreamService.instance.resumeAfterDataWipe();
     DreamThemeService.instance.resumeAfterDataWipe();
+    NeuraChatHistory.instance.resumeAfterDataWipe();
     NeuraAdaptiveIntentRuntime.instance.resumeAfterDataWipe();
     ProactiveBannerService.instance.resumeAfterDataWipe();
     NeuraActionLoom.instance.resumeAfterDataWipe();
