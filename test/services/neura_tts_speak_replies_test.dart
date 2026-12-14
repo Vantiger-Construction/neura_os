@@ -14,10 +14,21 @@ void main() {
     await NeuraPrefsCache.init();
   });
 
-  test('automatic reply speech defaults to off', () {
+  test('automatic reply speech defaults to after the reply', () {
     final service = NeuraTtsService.instance;
-    expect(service.replySpeechMode, NeuraReplySpeechMode.off);
-    expect(service.speakRepliesEnabled, isFalse);
+    expect(service.replySpeechMode, NeuraReplySpeechMode.afterComplete);
+    expect(service.speakRepliesEnabled, isTrue);
+  });
+
+  test('an off choice saved by the old setting stays off', () async {
+    final prefs = NeuraPrefsCache.prefs;
+    await prefs.remove('neura.tts.reply_speech_mode.v1');
+    await prefs.setBool('neura.tts.speak_replies', false);
+    addTearDown(() => prefs.remove('neura.tts.speak_replies'));
+    expect(
+      NeuraTtsService.instance.replySpeechMode,
+      NeuraReplySpeechMode.off,
+    );
   });
 
   test('each explicit reply speech mode persists', () async {

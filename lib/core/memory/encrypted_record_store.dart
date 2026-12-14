@@ -78,6 +78,19 @@ class EncryptedRecordStore {
         return result;
       });
 
+  /// Removes the stored records, queued after any write in flight. Throws if
+  /// the removal cannot be confirmed, so a caller never reports a deletion
+  /// that did not happen.
+  Future<void> delete() => _enqueue((generation) async {
+        _requireCurrent(generation);
+        final prefs = NeuraPrefsCache.prefs;
+        final removed = await prefs.remove(key);
+        if (!removed || prefs.containsKey(key)) {
+          await _discardUnconfirmedCache();
+          throw StateError('Deleting $label could not be confirmed.');
+        }
+      });
+
   /// Revokes queued and later operations, then waits for the one in flight.
   Future<void> resetAfterDataWipe() async {
     _suspended = true;

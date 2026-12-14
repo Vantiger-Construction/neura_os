@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../../startup/neura_error_pipeline.dart';
 import 'app_log.dart';
@@ -31,9 +32,39 @@ class ErrorHandler {
     );
   }
 
+  /// Shows [msg] the way a contained error does; for tests only.
+  @visibleForTesting
+  static void debugNotice(String msg) => _toast(msg);
+
+  static bool _toastScheduled = false;
+
+  /// Errors are often reported while a frame is being built. Showing a
+  /// snackbar then would mark the messenger dirty mid-build and raise a second
+  /// error, so the notice waits for the frame to end. Several errors in one
+  /// frame share one notice.
   static void _toast(String msg) {
+    final binding = SchedulerBinding.instance;
+    final midFrame = switch (binding.schedulerPhase) {
+      SchedulerPhase.persistentCallbacks ||
+      SchedulerPhase.midFrameMicrotasks =>
+        true,
+      _ => false,
+    };
+    if (!midFrame) {
+      _show(msg);
+      return;
+    }
+    if (_toastScheduled) return;
+    _toastScheduled = true;
+    binding.addPostFrameCallback((_) {
+      _toastScheduled = false;
+      _show(msg);
+    });
+  }
+
+  static void _show(String msg) {
     final messenger = _snackKey.currentState;
-    if (messenger == null) return;
+    if (messenger == null || !messenger.mounted) return;
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(
