@@ -51,6 +51,10 @@ class NeuraVoiceInputRouter
   /// Short, fixed name of the recognizer used for the current or last turn.
   String get activeEngine => _usingStreaming ? 'sherpa' : 'sapi';
 
+  /// The on-device adapter returns the entire turn, including any text
+  /// recovered during stop. SAPI's stop result may be only the last phrase.
+  bool get stopReturnsWholeTurn => _usingStreaming;
+
   String? get lastFailure {
     if (_usingStreaming) return _onDevice?.lastFailure;
     return _local.lastFailure;
