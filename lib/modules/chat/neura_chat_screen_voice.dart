@@ -33,16 +33,27 @@ extension _ChatVoice on _NeuraChatScreenState {
     _patienceTimer?.cancel();
     _patienceTimer = null;
     try {
-      final last = await _voiceInput.stopRecording();
-      final router = _voiceInput;
-      if (router is NeuraVoiceInputRouter &&
-          (router.lastFailure == 'capture_unconfirmed' ||
-              router.lastFailure == 'decode_failed')) {
+      final input = _voiceInput;
+      final last = await input.stopRecording();
+      if (!_voiceSessionActive(session)) return;
+      final failure = switch (input) {
+        NeuraVoiceInputRouter router => router.lastFailure,
+        NeuraOnDeviceSpeechInput direct => direct.lastFailure,
+        NeuraLocalSpeechInput local => local.lastFailure,
+        _ => null,
+      };
+      if (failure == 'capture_unconfirmed' || failure == 'decode_failed') {
         await _endConversation();
         return;
       }
       // Route literal commands and note intent before any dictionary correction.
-      final text = _heard.isNotEmpty ? _heard : last;
+      final completeTurn = input is NeuraOnDeviceSpeechInput ||
+          (input is NeuraVoiceInputRouter && input.stopReturnsWholeTurn);
+      // Sherpa returns the entire turn, not a suffix to append. SAPI may
+      // return just the last phrase, so keep the accumulated text for SAPI.
+      final text = completeTurn && last.isNotEmpty
+          ? last
+          : (_heard.isNotEmpty ? _heard : last);
       _clearPatience();
       if (!_voiceSessionActive(session)) return;
       final command = NeuraVoiceCommand.match(text);
