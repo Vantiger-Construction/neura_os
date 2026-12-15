@@ -96,6 +96,59 @@ void main() {
     });
   });
 
+  test('a falsely acknowledged chat deletion leaves the original readable',
+      () async {
+    final fixture = await DataWipeFixture.create();
+    await fixture.run(() async {
+      await history.setEnabled(true);
+      await history.saveExchange('Synthetic question', 'Synthetic answer');
+      final key = _platform(NeuraChatHistory.storageKey);
+      final original = fixture.preferences.data[key];
+      fixture.preferences.ignoredRemovals.add(key);
+      await expectLater(history.deleteAll(), throwsStateError);
+      expect(fixture.preferences.data[key], original);
+      expect(await history.load(), hasLength(2));
+      fixture.preferences.ignoredRemovals.clear();
+      await history.deleteAll();
+      expect(await history.load(), isEmpty);
+      fixture.expectIsolation();
+    });
+  });
+
+  test('identical chat exchanges at one timestamp remain in order', () async {
+    final fixture = await DataWipeFixture.create();
+    await fixture.run(() async {
+      await history.setEnabled(true);
+      for (var i = 0; i < 2; ++i) {
+        await history.saveExchange('Synthetic question', 'Synthetic answer');
+      }
+      expect((await history.load()).map((t) => t.isUser),
+          [true, false, true, false]);
+      await history.setEnabled(false);
+      fixture.expectIsolation();
+    });
+  });
+
+  test('an ignored off switch pauses saving until a confirmed retry', () async {
+    final fixture = await DataWipeFixture.create();
+    await fixture.run(() async {
+      await history.setEnabled(true);
+      await history.saveExchange('Synthetic question', 'Synthetic answer');
+      final key = _platform(NeuraChatHistory.storageKey);
+      final original = fixture.preferences.data[key];
+      fixture.preferences.ignoredWrites
+          .add(_platform(NeuraChatHistory.enabledKey));
+      await expectLater(history.setEnabled(false), throwsStateError);
+      expect(history.enabled, isFalse);
+      await history.saveExchange('Synthetic late', 'Synthetic reply');
+      expect(fixture.preferences.data[key], original);
+      fixture.preferences.ignoredWrites.clear();
+      await history.setEnabled(false);
+      expect(fixture.preferences.data.containsKey(key), isFalse);
+      fixture.expectIsolation();
+    });
+  });
+
   test('delete all keeps saving on', () async {
     final fixture = await DataWipeFixture.create();
     await fixture.run(() async {

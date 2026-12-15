@@ -1,3 +1,4 @@
+import '../core/memory/record_migration_authority.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -90,8 +91,12 @@ class _NeuraBootScreenState extends State<NeuraBootScreen> {
             final dashboard = offerSetup
                 ? OwnerPasswordSetup(child: widget.home)
                 : widget.home;
-            final destination =
-                needsDeviceLock ? AuthGuard(child: dashboard) : dashboard;
+            final migrationBoundary = widget.hasOwnerPassword && !safeMode
+                ? OwnerRecordMigrationGate(child: dashboard)
+                : dashboard;
+            final destination = needsDeviceLock
+                ? AuthGuard(child: migrationBoundary)
+                : migrationBoundary;
             return destination;
           },
           transitionsBuilder: (_, animation, __, child) {

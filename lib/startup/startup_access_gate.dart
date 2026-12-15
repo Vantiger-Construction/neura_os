@@ -1,3 +1,4 @@
+import '../core/memory/record_migration_revocation.dart';
 import 'package:flutter/material.dart';
 
 import '../modules/support/wellbeing_session_screen.dart';
@@ -12,6 +13,13 @@ class StartupAccessGate extends StatefulWidget {
   final Widget Function(bool hasPassword) ownerBuilder;
   final LocalOwnerLogin? login;
 
+  /// This is a read-only proof from the actual owner gate, not a role flag.
+  static bool authenticatedOwnerOf(BuildContext context) =>
+      context
+          .findAncestorStateOfType<_StartupAccessGateState>()
+          ?._ownerHasPassword ==
+      true;
+
   @override
   State<StartupAccessGate> createState() => _StartupAccessGateState();
 }
@@ -25,12 +33,14 @@ class _StartupAccessGateState extends State<StartupAccessGate> {
   static bool _ownerStarted = false;
 
   void _openOwner(bool hasPassword) => setState(() {
+        RecordMigrationRevocation.revoke();
         _ownerStarted = true;
         _ownerHasPassword = hasPassword;
       });
 
   Future<void> _owner(BuildContext context) async {
     if (_loading) return;
+    RecordMigrationRevocation.revoke();
     setState(() {
       _loading = true;
       _error = null;
@@ -57,6 +67,12 @@ class _StartupAccessGateState extends State<StartupAccessGate> {
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  @override
+  void dispose() {
+    RecordMigrationRevocation.revoke();
+    super.dispose();
   }
 
   @override

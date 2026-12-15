@@ -261,6 +261,8 @@ class VoiceJournalService {
   }
 
   Future<String> stopRecording() async {
+    // A revoked journal may still be awaiting permission or native startup.
+    ++_startGeneration;
     if (_usesNativeWindows) {
       try {
         return await _native.stopRecording();

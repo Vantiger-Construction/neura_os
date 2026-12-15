@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+
+import '../widgets/owner_record_view.dart';
 import '../models/journal_entry.dart';
 import '../services/local_journal_store.dart';
 import '../services/journal_prompt_service.dart';
@@ -24,7 +26,8 @@ class JournalPromptScreen extends StatefulWidget {
   State<JournalPromptScreen> createState() => _JournalPromptScreenState();
 }
 
-class _JournalPromptScreenState extends State<JournalPromptScreen> {
+class _JournalPromptScreenState extends State<JournalPromptScreen>
+    with OwnerRecordView<JournalPromptScreen> {
   late final JournalPromptService _service =
       widget._promptService ?? JournalPromptService();
   late final DateTime Function() _now = widget._now ?? DateTime.now;
@@ -48,10 +51,13 @@ class _JournalPromptScreenState extends State<JournalPromptScreen> {
   bool get _hasUnsavedDraft =>
       !_loading && _controller.text.trim() != _savedResponse;
 
-  Future<void> _loadPrompt() async {
+  Future<void> _loadPrompt() => loadOwnerRecords(_readRecords);
+
+  Future<void> _readRecords() async {
     final now = _now();
     final moodTag = LocalJournalStore.journalPromptMoodTag(now);
     final existing = await _journalStore.findJournalPromptForDate(now);
+    if (!recordsAccessible) return;
     final prompt = existing == null
         ? await _service.fetchPrompt(time: now)
         : _JournalPromptEntryCodec.decode(existing.content).prompt ??
@@ -60,8 +66,9 @@ class _JournalPromptScreenState extends State<JournalPromptScreen> {
     final response = existing == null
         ? ''
         : _JournalPromptEntryCodec.decode(existing.content).response;
+    if (!recordsAccessible) return;
     final history = await _loadHistory();
-    if (!mounted) return;
+    if (!recordsAccessible) return;
     _controller.text = response;
     setState(() {
       _prompt = prompt;
@@ -92,7 +99,7 @@ class _JournalPromptScreenState extends State<JournalPromptScreen> {
 
   Future<void> _saveResponse() async {
     final response = _controller.text.trim();
-    if (response.isEmpty || _saving) return;
+    if (!recordsAccessible || response.isEmpty || _saving) return;
     final savedRevision = _draftRevision;
     final entryId = _entryId;
     final prompt = _prompt;
@@ -111,9 +118,9 @@ class _JournalPromptScreenState extends State<JournalPromptScreen> {
         ),
         moodTag: moodTag,
       );
-      if (!mounted) return;
+      if (!recordsAccessible) return;
       final history = await _loadHistory();
-      if (!mounted) return;
+      if (!recordsAccessible) return;
       setState(() {
         _history = history;
         if (_draftRevision == savedRevision &&
@@ -125,7 +132,7 @@ class _JournalPromptScreenState extends State<JournalPromptScreen> {
         }
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!recordsAccessible) return;
       setState(() => _status = 'Could not save. Your draft is still here.');
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -136,8 +143,8 @@ class _JournalPromptScreenState extends State<JournalPromptScreen> {
     if (_hasUnsavedDraft && !await _confirmDiscardDraft()) return;
     final decoded = _JournalPromptEntryCodec.decode(entry.content);
     final prompt = decoded.prompt ?? _prompt;
+    if (!recordsAccessible) return;
     _controller.text = decoded.response;
-    if (!mounted) return;
     setState(() {
       _prompt = prompt;
       _entryId = entry.id;
@@ -149,7 +156,7 @@ class _JournalPromptScreenState extends State<JournalPromptScreen> {
   }
 
   Future<void> _showAllSavedResponses() async {
-    final selected = await showModalBottomSheet<JournalEntry>(
+    final selected = await showRecordSheet<JournalEntry>(
       context: context,
       builder: (context) => SafeArea(
         child: ListView.builder(
@@ -200,6 +207,7 @@ class _JournalPromptScreenState extends State<JournalPromptScreen> {
 
   @override
   Widget build(BuildContext ctx) {
+    if (!recordsAccessible) return recordsUnavailableView('Journal Prompt');
     return PopScope(
       canPop: !_hasUnsavedDraft && !_saving,
       onPopInvokedWithResult: (didPop, _) async {
