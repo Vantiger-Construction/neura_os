@@ -95,17 +95,38 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
-        stop()
-        tts!!.shutdown()
-        releaseAudioFocus()
+        speechGeneration++
+        isPaused = false
+        try {
+            stop()
+        } catch (_: RuntimeException) {
+            // Detach must still tear down the engine if native Stop failed.
+        } finally {
+            tts?.shutdown()
+            releaseAudioFocus()
+        }
         context = null
         methodChannel!!.setMethodCallHandler(null)
         methodChannel = null
     }
 
+    // The engine reports callbacks on binder threads, sometimes after Stop.
+    // Check membership on the channel thread immediately before delivery.
+    // A callback for a revoked ID can never finish a replacement reply.
+    private fun dispatchUtterance(id: String, terminal: Boolean, action: () -> Unit) {
+        handler?.post {
+            if (methodChannel == null || id.startsWith(SILENCE_PREFIX)) return@post
+            if (!id.startsWith(SYNTHESIZE_TO_FILE_PREFIX)) {
+                if (!utterances.containsKey(id)) return@post
+                if (terminal) utterances.remove(id)
+            }
+            action()
+        }
+    }
+
     private val utteranceProgressListener: UtteranceProgressListener =
         object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String) {
+            override fun onStart(utteranceId: String) = dispatchUtterance(utteranceId, false) {
                 if (utteranceId.startsWith(SYNTHESIZE_TO_FILE_PREFIX)) {
                     invokeMethod("synth.onStart", true)
                 } else {
@@ -118,13 +139,12 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
                     }
                 }
                 if (Build.VERSION.SDK_INT < 26) {
-                    onProgress(utteranceId, 0, utterances[utteranceId]!!.length)
+                    utterances[utteranceId]?.let { onProgress(utteranceId, 0, it.length) }
                 }
             }
 
-            override fun onDone(utteranceId: String) {
+            override fun onDone(utteranceId: String) = dispatchUtterance(utteranceId, true) {
                 releaseAudioFocus(utteranceId)
-                if (utteranceId.startsWith(SILENCE_PREFIX)) return
                 if (utteranceId.startsWith(SYNTHESIZE_TO_FILE_PREFIX)) {
                     closeParcelFileDescriptor(false)
                     Log.d(tag, "Utterance ID has completed: $utteranceId")
@@ -141,10 +161,9 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
                 }
                 lastProgress = 0
                 pauseText = null
-                utterances.remove(utteranceId)
             }
 
-            override fun onStop(utteranceId: String, interrupted: Boolean) {
+            override fun onStop(utteranceId: String, interrupted: Boolean) = dispatchUtterance(utteranceId, true) {
                 releaseAudioFocus(utteranceId)
                 Log.d(
                     tag,
@@ -162,27 +181,27 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
 
             private fun onProgress(utteranceId: String?, startAt: Int, endAt: Int) {
                 if (utteranceId != null && !utteranceId.startsWith(SYNTHESIZE_TO_FILE_PREFIX)) {
-                    val text = utterances[utteranceId]
+                    val text = utterances[utteranceId] ?: return
+                    if (startAt < 0 || endAt < startAt || endAt > text.length) return
                     val data = HashMap<String, String?>()
                     data["text"] = text
                     data["start"] = startAt.toString()
                     data["end"] = endAt.toString()
-                    data["word"] = text!!.substring(startAt, endAt)
+                    data["word"] = text.substring(startAt, endAt)
                     invokeMethod("speak.onProgress", data)
                 }
             }
 
             // Requires Android 26 or later
-            override fun onRangeStart(utteranceId: String, startAt: Int, endAt: Int, frame: Int) {
+            override fun onRangeStart(utteranceId: String, startAt: Int, endAt: Int, frame: Int) = dispatchUtterance(utteranceId, false) {
                 if (!utteranceId.startsWith(SYNTHESIZE_TO_FILE_PREFIX)) {
-                    lastProgress = startAt
-                    super.onRangeStart(utteranceId, startAt, endAt, frame)
+                    lastProgress = startAt.coerceIn(0, utterances[utteranceId]?.length ?: 0)
                     onProgress(utteranceId, startAt, endAt)
                 }
             }
 
             @Deprecated("")
-            override fun onError(utteranceId: String) {
+            override fun onError(utteranceId: String) = dispatchUtterance(utteranceId, true) {
                 releaseAudioFocus(utteranceId)
                 if (utteranceId.startsWith(SYNTHESIZE_TO_FILE_PREFIX)) {
                     closeParcelFileDescriptor(true)
@@ -198,7 +217,7 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
                 }
             }
 
-            override fun onError(utteranceId: String, errorCode: Int) {
+            override fun onError(utteranceId: String, errorCode: Int) = dispatchUtterance(utteranceId, true) {
                 releaseAudioFocus(utteranceId)
                 if (utteranceId.startsWith(SYNTHESIZE_TO_FILE_PREFIX)) {
                     closeParcelFileDescriptor(true)
@@ -217,10 +236,9 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
 
     fun speakCompletion(success: Int) {
         speaking = false
-        handler!!.post {
-            speakResult?.success(success)
-            speakResult = null
-        }
+        val reply = speakResult
+        speakResult = null
+        reply?.success(success)
     }
 
     fun synthCompletion(success: Int) {
@@ -326,6 +344,10 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
                 }
                 val b = speak(text, focus)
                 if (!b) {
+                    if (ttsStatus != null) {
+                        result.success(0)
+                        return
+                    }
                     synchronized(this@FlutterTtsPlugin) {
                         deferCall(call, result)
                     }
@@ -682,8 +704,12 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
 
     private fun speak(text: String, focus: Boolean): Boolean {
         val uuid: String = UUID.randomUUID().toString()
-        utterances[uuid] = text
         return if (ismServiceConnectionUsable(tts)) {
+            if (silencems > 0 || queueMode == TextToSpeech.QUEUE_FLUSH) {
+                utterances.clear()
+                if (!focus) releaseAudioFocus()
+            }
+            utterances[uuid] = text
             if (focus) {
                 requestAudioFocus(uuid, silencems > 0 || queueMode == TextToSpeech.QUEUE_FLUSH)
             }
@@ -698,7 +724,10 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
             } else {
                 tts!!.speak(text, queueMode, bundle, uuid) == 0
             }
-            if (!accepted) releaseAudioFocus(uuid)
+            if (!accepted) {
+                utterances.remove(uuid)
+                releaseAudioFocus(uuid)
+            }
             accepted
         } else {
             ttsStatus = null
@@ -710,6 +739,10 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
     private fun stop(): Int {
         if (awaitSynthCompletion) synth = false
         if (awaitSpeakCompletion) speaking = false
+        if (!isPaused) {
+            utterances.clear()
+            currentText = null
+        }
         val status = tts?.stop() ?: TextToSpeech.ERROR
         if (status == TextToSpeech.SUCCESS) releaseAudioFocus()
         return status
@@ -770,12 +803,8 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
     }
 
     private fun invokeMethod(method: String, arguments: Any) {
-        handler!!.post {
-            if (methodChannel != null) methodChannel!!.invokeMethod(
-                method,
-                arguments
-            )
-        }
+        // dispatchUtterance already runs on the main looper.
+        methodChannel?.invokeMethod(method, arguments)
     }
 
     private fun ismServiceConnectionUsable(tts: TextToSpeech?): Boolean {

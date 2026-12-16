@@ -11,9 +11,25 @@ class NeuraAudienceService {
   NeuraAudience _currentAudience = NeuraAudience.adult;
   bool _loaded = false;
 
-  NeuraAudience get currentAudience => _currentAudience;
+  // Temporary child views never write or later restore a stale adult preference.
+  int _childViews = 0;
+  NeuraAudience get currentAudience =>
+      _childViews > 0 ? NeuraAudience.child : _currentAudience;
+
+  void Function() enterChildView() {
+    _childViews++;
+    final leave = RecordMigrationRevocation.enterChild();
+    var closed = false;
+    return () {
+      if (closed) return;
+      closed = true;
+      _childViews--;
+      leave();
+    };
+  }
+
   bool get migrationAdultResolved {
-    if (!_loaded || _currentAudience != NeuraAudience.adult) return false;
+    if (!_loaded || currentAudience != NeuraAudience.adult) return false;
     final prefs = NeuraPrefsCache.prefsOrNull;
     if (prefs == null) return false;
     final raw = prefs.get(_keyAudience);

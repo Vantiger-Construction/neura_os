@@ -249,13 +249,22 @@ void main() {
     tester,
   ) async {
     final native = _SystemTts();
-    final kokoro = _FakeKokoro()..fail = true;
+    final gate = Completer<void>();
+    final kokoro = _FakeKokoro()
+      ..fail = true
+      ..stopGate = gate;
     final tts = service(native, kokoro);
     addTearDown(tts.dispose);
     await tts.setKokoroSelected(true);
 
     final done = tts.speak('Hello.');
     await tester.pump(const Duration(milliseconds: 50));
+    // A failed poll may leave the native voice playing: stop it, and finish
+    // the reply only after the stop is acknowledged.
+    expect(kokoro.stops, 1);
+    expect(tts.stopInFlight, isTrue);
+    gate.complete();
+    await tester.pump();
     await done;
     expect(native.spoken, isEmpty);
   });

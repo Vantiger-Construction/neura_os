@@ -531,6 +531,27 @@ void main() {
     expect(asrListening, isFalse);
   });
 
+  conversationTest('double Talk waits for one speech stop and one new capture',
+      (tester) async {
+    await chat(tester);
+    await ask(tester);
+    await answer(tester);
+    nativeCalls.clear();
+    speechStop = Completer<void>();
+    final talk = find.byTooltip('Interrupt and talk');
+    expect(talk, findsOneWidget);
+    await tester.tap(talk);
+    await tester.tap(talk);
+    await drain(tester);
+    expect(nativeCalls.where((c) => c == 'sapi:stop'), hasLength(1));
+    expect(nativeCalls, isNot(contains('asr:start')));
+    speechStop!.complete();
+    await drain(tester);
+    expect(nativeCalls.where((c) => c == 'asr:start'), hasLength(1));
+    expect(payloads, hasLength(1));
+    expect(find.text('Synthetic local answer.'), findsOneWidget);
+  });
+
   conversationTest('duplicate delivered mute joins the active stop',
       (tester) async {
     await chat(tester);
@@ -1268,6 +1289,70 @@ void main() {
     });
   }
 
+  conversationTest('direct Sherpa ignores a shutdown tail after privacy revoke',
+      (tester) async {
+    const first = 'Could you check the garden?';
+    final gate = Completer<void>();
+    final speech = _FlushTailEngine(
+      stopText: '$first Then tell me what needs watering.',
+      failStop: false,
+      stopGate: gate,
+    );
+    final adapter = NeuraOnDeviceSpeechInput(engine: speech);
+    try {
+      await chat(tester, voiceInput: adapter);
+      await tester.tap(find.byTooltip('Talk freely (hands-free)'));
+      await drain(tester);
+      speech.finalPhrase(first);
+      await drain(tester);
+      await tester.pump(NeuraTurnPatience.settled);
+      await drain(tester);
+      expect(speech.stops, 1);
+      expect(payloads, isEmpty);
+      CompanionPrivacy.hide();
+      await drain(tester);
+      CompanionPrivacy.reveal();
+      gate.complete();
+      await drain(tester);
+      expect(payloads, isEmpty);
+      expect(speech.starts, 1);
+      expect(speech.isListening, isFalse);
+      expect(find.byTooltip('End hands-free conversation'), findsNothing);
+      expect(nativeCalls, isNot(contains('asr:start')));
+    } finally {
+      if (!gate.isCompleted) gate.complete();
+      CompanionPrivacy.reveal();
+      await close(tester);
+      await tester.runAsync(() async {
+        await adapter.dispose();
+        await speech.close();
+      });
+    }
+  });
+
+  for (final direct in [false, true]) {
+    conversationTest('SAPI preserves both final phrases (direct: $direct)',
+        (tester) async {
+      const first = 'Could you check the garden?';
+      const second = 'Tell me what needs watering.';
+      await chat(tester,
+          voiceInput: direct ? NeuraLocalSpeechInput.instance : null);
+      await tester.tap(find.byTooltip('Talk freely (hands-free)'));
+      await drain(tester);
+      await native(tester, 'onFinal', first);
+      await tester.pump();
+      await native(tester, 'onFinal', second);
+      await drain(tester);
+      await tester.pump(NeuraTurnPatience.settled);
+      await drain(tester);
+      expect(payloads, hasLength(1));
+      expect((payloads.single['messages'] as List).last, {
+        'role': 'user',
+        'content': '$first $second',
+      });
+    });
+  }
+
   for (final cancelled in [false, true]) {
     conversationTest(
         'Ollama ${cancelled ? 'cancellation' : 'failure'} ends hands-free mode without restarting capture',
@@ -1899,6 +1984,7 @@ class _DecodeFailureInput extends NeuraOnDeviceSpeechInput {
   }
 }
 
+// Isolates chat failure handling without a native decoder or status event.
 class _FlushTailEngine implements NeuraSpeechEngine {
   _FlushTailEngine({
     required this.stopText,

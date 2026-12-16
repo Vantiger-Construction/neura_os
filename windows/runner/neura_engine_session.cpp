@@ -241,7 +241,10 @@ NeuraEngineSession::NeuraEngineSession(flutter::BinaryMessenger* messenger,
       return;
     }
     if (method == "stopKokoro") {
-      kokoro_player_.Stop();
+      if (!kokoro_player_.Stop()) {
+        result->Error("stop_unconfirmed", "Voice shutdown could not be confirmed.");
+        return;
+      }
       result->Success();
       return;
     }
