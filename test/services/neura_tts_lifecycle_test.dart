@@ -389,6 +389,30 @@ void main() {
     expectIdle();
   });
 
+  lifecycleTest(
+      'explicit stop joins replacement shutdown and cancels its pending reply',
+      (tester) async {
+    await service.warmUp();
+    final original = service.speak('Synthetic original.');
+    await tester.pump();
+    final ack = Completer<int>();
+    native.onStop = () => ack.future;
+    native.calls.clear();
+    final pending = service.speak('Synthetic replacement.');
+    await tester.pump();
+    final stop = service.stop();
+    await native.event('speak.onComplete');
+    await tester.pump();
+    expect(service.stopInFlight, isTrue);
+    expect(native.calls.where((event) => event == 'stop'), hasLength(1));
+    expect(native.spoken, ['Synthetic original.']);
+    ack.complete(1);
+    await tester.pump();
+    await Future.wait([original, pending, stop]);
+    expect(native.spoken, ['Synthetic original.']);
+    expectIdle();
+  });
+
   lifecycleTest('overlapping stops share a single native acknowledgement',
       (tester) async {
     final speech = service.speak('Synthetic overlap.');

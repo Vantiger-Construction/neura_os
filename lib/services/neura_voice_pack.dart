@@ -79,7 +79,11 @@ class NeuraVoicePack with WidgetsBindingObserver {
   int _micGeneration = 0;
   bool _micEnabled = false;
 
+  bool _clipStopFailed = false;
+  Future<void>? _clipStopping;
+  Future<void>? _clipStarting;
   bool get isPlaying => _playing;
+  bool get microphoneActive => _micEnabled && audioAllowed;
   bool get audioAllowed =>
       !_disposed &&
       !SafeBoot.instance.safeMode.value &&
@@ -99,6 +103,10 @@ class NeuraVoicePack with WidgetsBindingObserver {
   }
 
   Future<void> startMic() {
+    // A fresh tap after shutdown is required. Never queue a restart behind Stop.
+    if (_micStopInFlight != null || _clipStopFailed) {
+      return Future<void>.value();
+    }
     final existing = _micStartInFlight;
     if (existing != null) return existing;
     if (_micEnabled || !audioAllowed) return Future<void>.value();
@@ -113,8 +121,6 @@ class NeuraVoicePack with WidgetsBindingObserver {
   }
 
   Future<void> _startMicOnce() async {
-    final stopping = _micStopInFlight;
-    if (stopping != null) await stopping;
     if (_micEnabled || !audioAllowed) return;
 
     final generation = ++_micGeneration;
@@ -208,7 +214,8 @@ class NeuraVoicePack with WidgetsBindingObserver {
     _micEnabled = false;
     if (!_out.isClosed && !_playing) _out.add(NeuraVoiceFrame.idle);
     late final Future<void> operation;
-    operation = _stopMicOnce().whenComplete(() {
+    operation =
+        _stopMicOnce().timeout(const Duration(seconds: 4)).whenComplete(() {
       if (identical(_micStopInFlight, operation)) _micStopInFlight = null;
     });
     _micStopInFlight = operation;
@@ -223,30 +230,14 @@ class NeuraVoicePack with WidgetsBindingObserver {
       } catch (_) {}
     }
 
-    Object? cleanupError;
-    StackTrace? cleanupStack;
     final subscription = _micSub;
     _micSub = null;
-    if (subscription != null) {
-      try {
-        await subscription.cancel();
-      } catch (error, stack) {
-        cleanupError = error;
-        cleanupStack = stack;
-      }
-    }
-
-    try {
-      await _mic?.stop();
-    } catch (error, stack) {
-      cleanupError ??= error;
-      cleanupStack ??= stack;
-    }
-
-    final error = cleanupError;
-    if (error != null) {
-      Error.throwWithStackTrace(error, cleanupStack ?? StackTrace.current);
-    }
+    // Revocation is synchronous. A stalled stream cancellation must never
+    // keep the recorder's native Stop from being dispatched.
+    await Future.wait<void>([
+      if (_mic != null) _mic!.stop(),
+      if (subscription != null) subscription.cancel(),
+    ]);
   }
 
   bool _clipRequestCurrent(int generation) =>
@@ -256,10 +247,12 @@ class NeuraVoicePack with WidgetsBindingObserver {
       _clipRequestCurrent(generation) && _playing;
 
   Future<void> playAsset(String filename) async {
-    await _stopClip();
-    if (!audioAllowed) return;
+    if (_clipStopFailed || !audioAllowed) return;
     _observeLifecycle();
+    final stopping = _stopClip();
     final generation = _clipGeneration;
+    await stopping;
+    if (!_clipRequestCurrent(generation) || _clipStopFailed) return;
 
     try {
       final envelope = await NeuraEnvelopeLoader.loadFor(filename);
@@ -284,7 +277,16 @@ class NeuraVoicePack with WidgetsBindingObserver {
         unawaited(_stopClip().catchError((_) {}));
       });
 
-      await player.play(AssetSource('audio/neura/$filename'));
+      final starting = player.play(AssetSource('audio/neura/$filename'));
+      _clipStarting = starting;
+      try {
+        await starting.timeout(const Duration(seconds: 5));
+      } finally {
+        if (identical(_clipStarting, starting) &&
+            _clipPlaybackCurrent(generation)) {
+          _clipStarting = null;
+        }
+      }
       if (!_clipPlaybackCurrent(generation)) return;
 
       _tick = Timer.periodic(const Duration(milliseconds: 33), (_) {
@@ -323,7 +325,7 @@ class NeuraVoicePack with WidgetsBindingObserver {
     if (!_out.isClosed) _out.add(NeuraVoiceFrame.idle);
   }
 
-  Future<void> _stopClip() async {
+  Future<void> _stopClip() {
     _clipGeneration += 1;
     _playing = false;
     _tick?.cancel();
@@ -333,17 +335,42 @@ class NeuraVoicePack with WidgetsBindingObserver {
     _timeline = null;
     _fallback = null;
 
-    final completionSubscription = _playerCompleteSub;
+    final existing = _clipStopping;
+    if (existing != null) return existing;
+    final completion = _playerCompleteSub;
     _playerCompleteSub = null;
-    try {
-      await completionSubscription?.cancel();
-    } catch (_) {}
-
+    final starting = _clipStarting;
+    _clipStarting = null;
     final player = _player;
-    if (player == null) return;
-    try {
+    Future<void> silence() async {
+      if (player == null) return;
       await player.stop();
-    } catch (_) {}
+      if (starting != null) {
+        // Native playback can start after the first stop. Drain and stop
+        // again before a replacement is allowed to own this player.
+        try {
+          await starting;
+        } catch (_) {
+          // Stop even when the platform reported a failed start.
+        }
+        await player.stop();
+      }
+    }
+
+    late final Future<void> operation;
+    operation = Future.wait<void>([
+      if (completion != null) completion.cancel(),
+      silence(),
+    ]).then<void>((_) {}).timeout(const Duration(seconds: 3)).catchError(
+      (Object failure, StackTrace stack) {
+        _clipStopFailed = true;
+        Error.throwWithStackTrace(failure, stack);
+      },
+    ).whenComplete(() {
+      if (identical(_clipStopping, operation)) _clipStopping = null;
+    });
+    _clipStopping = operation;
+    return operation;
   }
 
   Future<void> dispose() async {
@@ -835,25 +862,13 @@ class _VoicePackMicDriver {
     _audioSub = null;
     _stateSub = null;
     _stoppedSub = null;
-    Object? failure;
-    StackTrace? failureStack;
-    for (final sub in subscriptions) {
-      try {
-        await sub?.cancel();
-      } catch (error, stack) {
-        failure ??= error;
-        failureStack ??= stack;
-      }
-    }
-    try {
-      _shutdownUnverified = true;
-      await _recorder.stop().timeout(const Duration(seconds: 3));
-      _shutdownUnverified = false;
-    } catch (error, stack) {
-      failure ??= error;
-      failureStack ??= stack;
-    }
-    if (failure != null) Error.throwWithStackTrace(failure, failureStack!);
+    _shutdownUnverified = true;
+    await Future.wait<void>([
+      _recorder.stop().timeout(const Duration(seconds: 3)).then<void>((_) {}),
+      for (final sub in subscriptions)
+        if (sub != null) sub.cancel(),
+    ]);
+    _shutdownUnverified = false;
   }
 
   Future<void> dispose() async {

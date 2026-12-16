@@ -112,7 +112,10 @@ class NeuraVoiceInputRouter
 
   @override
   Future<bool> startRecording() async {
-    if (_starting || _stopping != null || _onDevice?.blocksFallback == true) {
+    if (_starting ||
+        _stopping != null ||
+        _local.shutdownUnconfirmed ||
+        _onDevice?.blocksFallback == true) {
       return false;
     }
     final generation = ++_generation;

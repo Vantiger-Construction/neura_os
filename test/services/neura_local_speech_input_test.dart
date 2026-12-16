@@ -51,6 +51,24 @@ void main() {
     });
   }
 
+  localTest('a late native Stop cannot lift the capture quarantine', () async {
+    final ack = Completer<void>();
+    handler = (call) async {
+      if (call.method == 'stop') {
+        await ack.future;
+        return null;
+      }
+      return true;
+    };
+    expect(await input.startRecording(), isTrue);
+    expect(await input.stopRecording(), isEmpty);
+    expect(input.shutdownUnconfirmed, isTrue);
+    ack.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(await input.startRecording(), isFalse);
+    expect(calls.where((c) => c.method == 'start'), hasLength(1));
+  });
+
   localTest('a late failed poll cannot stop or starve a newer session',
       () async {
     final pending = Completer<Map<String, Object?>>();

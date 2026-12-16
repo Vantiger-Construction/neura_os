@@ -1,11 +1,9 @@
-import '../../core/memory/record_migration_revocation.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 
 import '../../modules/chat/neura_reply_text.dart';
 import '../../persona/agents/agent_persona_catalog.dart';
-import '../../persona/models/neura_audience.dart';
 import '../../persona/services/neura_audience_service.dart';
 import '../../services/neura_ai_service.dart';
 import '../../services/neura_tts_service.dart';
@@ -46,8 +44,7 @@ class _KidsNeuraChatScreenState extends State<KidsNeuraChatScreen> {
   ];
 
   bool _busy = false;
-  NeuraAudience? _previousAudience;
-  late final void Function() _leaveMigrationChildScope;
+  late final void Function() _leaveChild;
 
   NeuraAiService get _ai => widget.aiService ?? NeuraAiService.instance;
 
@@ -57,24 +54,15 @@ class _KidsNeuraChatScreenState extends State<KidsNeuraChatScreen> {
   @override
   void initState() {
     super.initState();
-    _leaveMigrationChildScope = RecordMigrationRevocation.enterChild();
-    unawaited(_forceChildAudience());
-  }
-
-  Future<void> _forceChildAudience() async {
-    await NeuraAudienceService.instance.load();
-    _previousAudience = NeuraAudienceService.instance.currentAudience;
-    await NeuraAudienceService.instance.setAudience(NeuraAudience.child);
+    // A temporary child view: the saved audience is never rewritten, so
+    // leaving cannot restore a stale adult preference over a newer choice.
+    _leaveChild = NeuraAudienceService.instance.enterChildView();
   }
 
   @override
   void dispose() {
-    _leaveMigrationChildScope();
-    final previous = _previousAudience;
-    if (previous != null) {
-      unawaited(NeuraAudienceService.instance.setAudience(previous));
-    }
-    unawaited(NeuraTtsService.instance.stop());
+    _leaveChild();
+    unawaited(NeuraTtsService.instance.stop().catchError((_) {}));
     // Leaving mid-reply stops the reply now, not at its next chunk.
     unawaited(_reply?.cancel());
     final done = _replyDone;
@@ -154,7 +142,11 @@ class _KidsNeuraChatScreenState extends State<KidsNeuraChatScreen> {
     try {
       await done.future;
       if (!mounted) return;
-      await NeuraTtsService.instance.speak(botLine.text);
+      try {
+        await NeuraTtsService.instance.speak(botLine.text);
+      } catch (_) {
+        // A failed playback must not discard the completed text reply.
+      }
     } catch (_) {
       if (!mounted) return;
       setState(() {

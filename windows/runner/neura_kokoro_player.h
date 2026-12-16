@@ -9,9 +9,8 @@
 #include <thread>
 
 // Plays one Kokoro reply at a time through waveOut. Samples come from the
-// Rust session (16-bit mono 24 kHz); this owns only the audio device. Stop is
-// immediate: it resets the device, cancels synthesis and joins the thread, so
-// no audio plays after Stop, Safe Mode or leaving the foreground.
+// Rust session (16-bit mono 24 kHz); this owns only the audio device. Stop checks
+// the device reset and close results before acknowledging shutdown.
 class NeuraKokoroPlayer {
  public:
   using Begin = int64_t (*)(const unsigned char*, size_t, float);
@@ -31,12 +30,15 @@ class NeuraKokoroPlayer {
   // Stops any current reply, then starts this one. Returns the reply id, or
   // the session's negative refusal code.
   int64_t Speak(const std::string& text, float speed);
-  void Stop();
+  // Unconfirmed driver cleanup permanently disarms this player.
+  bool Stop();
   // State of reply `id`; a superseded or stopped id reports kFinished.
   State StateOf(int64_t id) const;
 
  private:
+  bool StopLocked();
   void Play(int64_t id);
+  std::atomic<bool> cleanup_ok_{true};
 
   Begin begin_ = nullptr;
   Read read_ = nullptr;

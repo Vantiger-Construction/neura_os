@@ -701,9 +701,30 @@ extension _ChatVoice on _NeuraChatScreenState {
   }
 
   Future<void> _beginVoiceBargeIn() async {
-    final session = _voiceSession;
-    if (_busy) await _interruptActiveReply();
-    if (!mounted || session != _voiceSession || _micBlocked) return;
+    if (_bargePending || _micBlocked || _turnEnding) return;
+    if (_busy) {
+      final session = _voiceSession;
+      final draft = _controller.text;
+      _bargePending = true;
+      try {
+        await _interruptActiveReply();
+      } finally {
+        _bargePending = false;
+      }
+      // The interruption can take a while. Anything the person did meanwhile
+      // (typed, left, muted, entered Safe Mode) wins over reopening the mic.
+      if (!mounted ||
+          _busy ||
+          session != _voiceSession ||
+          _micBlocked ||
+          _controller.text != draft ||
+          !_foreground ||
+          !_routeVisible ||
+          CompanionPrivacy.active.value ||
+          SafeBoot.instance.restartRequired.value) {
+        return;
+      }
+    }
     await _toggleListening();
   }
 

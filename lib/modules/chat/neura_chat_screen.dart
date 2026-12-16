@@ -330,6 +330,8 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   // session — WinRT's continuous recognizer can in principle deliver more
   // than one 'onFinal' in quick succession while stopRecording() is in flight.
   bool _turnEnding = false;
+  // A barge-in is interrupting the reply. A second tap must not queue another.
+  bool _bargePending = false;
 
   // Patient listening: each recognized phrase is collected here, and the turn
   // ends only after a pause that fits what was said (longer when the words
@@ -1503,9 +1505,15 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _tts.setReplyLanguage(replyLanguage);
     final speech = ReplySpeechQueue(
       speak: (text) => _tts.speak(text).timeout(
-            const Duration(seconds: 45),
-            onTimeout: () => _tts.stop(),
-          ),
+        const Duration(seconds: 45),
+        onTimeout: () async {
+          // Only this reply's playback may be stopped, and a stop failure is
+          // published by the service rather than thrown into the queue.
+          if (mounted && _activeReplyId == generationId) {
+            await _stopNativeReply();
+          }
+        },
+      ),
       allowed: () =>
           mounted &&
           _activeReplyId == generationId &&
@@ -2069,8 +2077,12 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     try {
       await _tts.speak(text);
     } catch (_) {
-      // A failed mute must not replace a valid text answer with a model error.
-      if (!_tts.stopUnconfirmed.value) rethrow;
+      // Text is complete. A playback failure cannot invalidate it or cause
+      // the generation error path to replace it with a connection notice.
+      if (mounted && !_disposed && !_tts.stopUnconfirmed.value) {
+        _showVoiceNotice(
+            'Voice playback failed. The written reply is still available.');
+      }
     }
   }
 
