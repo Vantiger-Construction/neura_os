@@ -341,7 +341,8 @@ class NeuraLocalSpeechInput
 
   Future<bool> _stopNative(int session) async {
     try {
-      await _channel.invokeMethod<void>('stop', {'session': session});
+      await _channel.invokeMethod<void>(
+          'stop', {'session': session}).timeout(const Duration(seconds: 3));
       if (_nativeSession != null && session >= _nativeSession!) {
         _nativeSession = null;
       }
@@ -370,7 +371,8 @@ class NeuraLocalSpeechInput
     final session = _nativeSession;
     if (session != null) {
       // A failed stop is an incomplete wipe, never a successful shutdown.
-      await _channel.invokeMethod<void>('stop', {'session': session});
+      await _channel.invokeMethod<void>(
+          'stop', {'session': session}).timeout(const Duration(seconds: 3));
       _nativeSession = null;
     }
   }

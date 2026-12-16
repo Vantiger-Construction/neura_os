@@ -465,7 +465,7 @@ class NeuraTtsService with WidgetsBindingObserver {
     bool saved = false;
     await _queueNative(() async {
       if (!_configurationAllowed(cancellation)) return;
-      await _stopPlayback();
+      await _beginStop(stopIdleInitializedEngine: false);
       if (!_configurationAllowed(cancellation)) return;
       final raw = await _tts!.getVoices as List<dynamic>;
       if (!_configurationAllowed(cancellation)) return;
@@ -729,10 +729,14 @@ class NeuraTtsService with WidgetsBindingObserver {
         onTimeout: () {
           // A Dart timeout cannot cancel a native operation. Quarantine this
           // engine so a late acknowledgement cannot overlap a new utterance.
-          _markStopUnconfirmed();
-          if (_playing != null) _nativePlaybackNeedsStop = true;
           final error = TimeoutException('Local speech command timed out.');
-          _finish(_playing, error: error);
+          _markStopUnconfirmed();
+          // A hung dispatch can still have started playback. Keep the
+          // captured reply behind the same Stop barrier as an explicit mute.
+          if (_playing != null) {
+            _nativePlaybackNeedsStop = true;
+            unawaited(_beginStop(error: error).catchError((_) {}));
+          }
           throw error;
         },
       );
@@ -936,7 +940,7 @@ class NeuraTtsService with WidgetsBindingObserver {
         _finish(playback);
         return;
       }
-      await _stopPlayback();
+      await _beginStop(stopIdleInitializedEngine: false);
       if (!current()) {
         _finish(playback);
         return;
@@ -988,14 +992,23 @@ class NeuraTtsService with WidgetsBindingObserver {
       });
       // Body language follows her speech rhythm (punctuation only).
       NeuraSpeechBeats.instance.begin(text);
-      final result = await _tts!.speak(text);
-      if (result == 0) {
+      final dynamic result;
+      try {
+        result = await _tts!.speak(text);
+      } catch (error) {
+        if (identical(_playing, playback)) {
+          await _beginStop(error: error);
+        }
+        rethrow;
+      }
+      if (result == 0 && _stopBarrier == null) {
         NeuraSpeechBeats.instance.end();
         _finish(playback);
       }
     });
     unawaited(
       dispatch.catchError((Object error, StackTrace stack) {
+        if (identical(_playing, playback) && _stopBarrier != null) return;
         _finish(playback, error: error, stack: stack);
       }),
     );
@@ -1047,8 +1060,14 @@ class NeuraTtsService with WidgetsBindingObserver {
           current: () => current() && identical(_playing, playback),
         );
       } catch (error, stack) {
-        // Log without delaying the end of the reply.
         unawaited(AppLog.instance.caught('kokoro_speak_failed', error, stack));
+        // A failed poll can leave the native voice playing. Only the current
+        // utterance may initiate cleanup. Stop owns completion and disarms
+        // further voice activity if the native acknowledgement is missing.
+        if (identical(_kokoroPlayback, playback)) {
+          await _beginStop().catchError((_) {});
+        }
+        return;
       }
       if (identical(_kokoroPlayback, playback)) {
         _kokoroPlayback = null;
@@ -1082,22 +1101,32 @@ class NeuraTtsService with WidgetsBindingObserver {
     return _beginStop();
   }
 
-  Future<void> _beginStop({Object? error}) {
+  Future<void> _beginStop({
+    Object? error,
+    bool stopIdleInitializedEngine = true,
+  }) {
     final existing = _stopBarrier;
     if (existing != null) return existing;
-    late final Future<void> barrier;
-    // An explicit Stop must still be ordered at the native boundary once the
-    // engine is initialized, including while a voice-selection command is
-    // awaiting acknowledgement. During initialization there is no admitted
-    // utterance to stop, so keep that state as a safe no-op.
-    barrier = _stopPlayback(
-      error: error,
-      stopIdleInitializedEngine: true,
-    ).whenComplete(() {
-      if (identical(_stopBarrier, barrier)) _stopBarrier = null;
-    });
+    // Publish the barrier before dispatch. A synchronous callback, a
+    // replacement and a repeated Stop must join the same acknowledgement and
+    // never issue another native Stop. Once the engine is initialized an
+    // explicit Stop is ordered at the native boundary even with no admitted
+    // utterance, including while a voice-selection command awaits
+    // acknowledgement. Replacing an utterance stops only admitted speech.
+    final done = Completer<void>();
+    final barrier = done.future;
     _stopBarrier = barrier;
-    return barrier;
+    _stopPlayback(
+      error: error,
+      stopIdleInitializedEngine: stopIdleInitializedEngine,
+    ).then((_) {
+      if (identical(_stopBarrier, barrier)) _stopBarrier = null;
+      done.complete();
+    }, onError: (Object failure, StackTrace stack) {
+      if (identical(_stopBarrier, barrier)) _stopBarrier = null;
+      done.completeError(failure, stack);
+    });
+    return done.future;
   }
 
   /// The singleton normally lives for the process. Owners of an isolated
