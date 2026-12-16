@@ -1,5 +1,6 @@
 #include "flutter_window.h"
 
+#include <cstdlib>
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -111,6 +112,19 @@ void FlutterWindow::OnDestroy() {
   // queued segments before the engine or window can disappear.
   on_device_asr_.reset();
   speech_recognizer_.reset();
+
+  if (!is_mascot_ && flutter_controller_) {
+    // Closing the main window ends Neura. Every native resource Neura owns
+    // (speech, voice, offline engine, recorder) has been released above.
+    // Destroying the engine now would also run window_manager_plus 1.0.5's
+    // plugin teardown, which unregisters its channel after the engine has
+    // detached the messenger and dereferences a null engine in
+    // FlutterDesktopMessengerSetCallback (0xC0000005, flutter_windows.dll
+    // +0x1551f) on every close. That package has no newer release, so end the
+    // process here instead of destroying the engine.
+    RecordNeuraNativeBreadcrumb("primary_window_closed");
+    ::TerminateProcess(::GetCurrentProcess(), EXIT_SUCCESS);
+  }
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
