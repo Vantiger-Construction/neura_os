@@ -100,6 +100,7 @@ import '../support/guided_support_screen.dart';
 import '../../avatar/avatar_reactive_ring.dart';
 import 'neura_chat_visuals.dart';
 import 'neura_reply_text.dart';
+import 'neura_unanswered_question.dart';
 import 'neura_voice_destinations.dart';
 
 part 'neura_chat_screen_voice.dart';
@@ -416,7 +417,13 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
       _lines.first.text =
           ct('We can take this at your pace. What would help right now?');
     }
-    if (widget.initialDraft != null) _controller.text = widget.initialDraft!;
+    if (widget.initialDraft != null) {
+      _controller.text = widget.initialDraft!;
+    } else if (widget.initialCare == null &&
+        !widget.startWithVoice &&
+        !widget.listenNow) {
+      _offerUnansweredQuestion();
+    }
     if (widget.chatHistory.enabled) unawaited(_restoreSavedChats());
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
@@ -540,6 +547,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _routeVisible = current;
     _syncPresence();
     if (wasCurrent && !current) {
+      _noteUnanswered('chat_covered');
       _clearThread();
       unawaited(_endConversation().catchError((_) {}));
     }
@@ -747,6 +755,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         !SafeBoot.instance.restartRequired.value) {
       return;
     }
+    _leftUnanswered = null;
     _notes.pause();
     _clearThread();
     _notes.pause();
@@ -773,6 +782,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _foreground = state == AppLifecycleState.resumed;
     _syncPresence();
     if (state != AppLifecycleState.resumed) {
+      _noteUnanswered('app_inactive');
       _clearThread();
       _memoryPermission?.revoke();
       _memoryPermission = null;
@@ -880,6 +890,12 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     }
     _voiceSub?.cancel();
     _finalPhraseSub?.cancel();
+    _noteUnanswered('left_chat');
+    final left = _leftUnanswered;
+    if (left != null) {
+      NeuraUnansweredQuestion.instance
+          .keep(left.text, profileEpoch: left.profileEpoch);
+    }
     _replyUpdates?.dispose();
     _replySpeech?.cancel();
     _ai.cancelActiveGeneration();
@@ -892,6 +908,44 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _controller.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  /// The question whose reply stopped because the person went elsewhere, and
+  /// the profile state when they sent it. Kept for the next visit only if
+  /// this screen closes; until then it is still visible in the chat.
+  ({String text, int profileEpoch})? _leftUnanswered;
+  int _activeReplyProfileEpoch = 0;
+
+  /// Call before a departure stops the reply. Does nothing if any of it was
+  /// already shown.
+  void _noteUnanswered(String reason) {
+    final id = _activeReplyId;
+    if (id == null || (_activeBotLine?.text.trim().isNotEmpty ?? false)) return;
+    unawaited(AppLog.instance.info('chat_reply_abandoned', {
+      'utterance_id': id,
+      'reason': reason,
+    }));
+    for (final line in _lines.reversed) {
+      if (!line.isUser || line.utteranceId != id) continue;
+      if (line.retryable &&
+          line.imageBase64 == null &&
+          !CrisisTextScan.of(line.text).crisis) {
+        _leftUnanswered =
+            (text: line.text, profileEpoch: _activeReplyProfileEpoch);
+      }
+      return;
+    }
+  }
+
+  /// Puts a kept question back in the box. The person decides whether to send.
+  void _offerUnansweredQuestion() {
+    final question = NeuraUnansweredQuestion.instance.take();
+    if (question == null) return;
+    _controller.text = question;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _showVoiceNotice('You left before I could answer. '
+          'Your message is ready to send again.');
+    });
   }
 
   Future<void> _openOfflineControls() async {
@@ -1447,6 +1501,8 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
       _includeMemory = false;
       _busy = true;
       _activeReplyId = generationId;
+      _activeReplyProfileEpoch = LocalProfileService.instance.epoch;
+      _leftUnanswered = null;
     });
     _scrollToEnd();
     _reactToFeeling(text);
