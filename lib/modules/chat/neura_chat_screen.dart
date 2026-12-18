@@ -547,6 +547,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _routeVisible = current;
     _syncPresence();
     if (wasCurrent && !current) {
+      _noteUnanswered('chat_covered');
       _clearThread();
       unawaited(_endConversation().catchError((_) {}));
     }
@@ -754,6 +755,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         !SafeBoot.instance.restartRequired.value) {
       return;
     }
+    _leftUnanswered = null;
     _notes.pause();
     _clearThread();
     _notes.pause();
@@ -780,6 +782,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _foreground = state == AppLifecycleState.resumed;
     _syncPresence();
     if (state != AppLifecycleState.resumed) {
+      _noteUnanswered('app_inactive');
       _clearThread();
       _memoryPermission?.revoke();
       _memoryPermission = null;
@@ -887,7 +890,12 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     }
     _voiceSub?.cancel();
     _finalPhraseSub?.cancel();
-    _keepUnansweredQuestion();
+    _noteUnanswered('left_chat');
+    final left = _leftUnanswered;
+    if (left != null) {
+      NeuraUnansweredQuestion.instance
+          .keep(left.text, profileEpoch: left.profileEpoch);
+    }
     _replyUpdates?.dispose();
     _replySpeech?.cancel();
     _ai.cancelActiveGeneration();
@@ -902,21 +910,28 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     super.dispose();
   }
 
-  /// Leaving stops the reply. If none of it was shown yet, keep the question
-  /// for the next visit instead of losing it without a trace.
-  void _keepUnansweredQuestion() {
+  /// The question whose reply stopped because the person went elsewhere, and
+  /// the profile state when they sent it. Kept for the next visit only if
+  /// this screen closes; until then it is still visible in the chat.
+  ({String text, int profileEpoch})? _leftUnanswered;
+  int _activeReplyProfileEpoch = 0;
+
+  /// Call before a departure stops the reply. Does nothing if any of it was
+  /// already shown.
+  void _noteUnanswered(String reason) {
     final id = _activeReplyId;
     if (id == null || (_activeBotLine?.text.trim().isNotEmpty ?? false)) return;
     unawaited(AppLog.instance.info('chat_reply_abandoned', {
       'utterance_id': id,
-      'reason': 'left_chat',
+      'reason': reason,
     }));
     for (final line in _lines.reversed) {
       if (!line.isUser || line.utteranceId != id) continue;
       if (line.retryable &&
           line.imageBase64 == null &&
           !CrisisTextScan.of(line.text).crisis) {
-        NeuraUnansweredQuestion.instance.keep(line.text);
+        _leftUnanswered =
+            (text: line.text, profileEpoch: _activeReplyProfileEpoch);
       }
       return;
     }
@@ -1486,6 +1501,8 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
       _includeMemory = false;
       _busy = true;
       _activeReplyId = generationId;
+      _activeReplyProfileEpoch = LocalProfileService.instance.epoch;
+      _leftUnanswered = null;
     });
     _scrollToEnd();
     _reactToFeeling(text);

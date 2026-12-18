@@ -6,6 +6,7 @@ import 'package:neuro_companion/modules/chat/neura_chat_screen.dart';
 import 'package:neuro_companion/modules/chat/neura_unanswered_question.dart';
 import 'package:neuro_companion/modules/core/app_log.dart';
 import 'package:neuro_companion/neura_shell/neura_shell_state.dart';
+import 'package:neuro_companion/profiles/local_profile_service.dart';
 import 'package:neuro_companion/reliability/safe_boot.dart';
 import 'package:neuro_companion/services/neura_ai_service.dart';
 import 'package:neuro_companion/services/neura_generation_cancel.dart';
@@ -72,9 +73,29 @@ void main() {
     CompanionPrivacy.active.value = false;
   });
 
+  void keep(String text) =>
+      kept.keep(text, profileEpoch: LocalProfileService.instance.epoch);
+
   group('kept question', () {
+    test('is dropped once privacy or Safe Mode turns on, even briefly', () {
+      for (final flag in [
+        CompanionPrivacy.active,
+        SafeBoot.instance.safeMode
+      ]) {
+        keep(question);
+        flag.value = true;
+        flag.value = false;
+        expect(kept.take(), isNull);
+      }
+    });
+
+    test('from before a profile change is not kept', () {
+      kept.keep(question, profileEpoch: LocalProfileService.instance.epoch - 1);
+      expect(kept.take(), isNull);
+    });
+
     test('is handed over once', () {
-      kept.keep(question);
+      keep(question);
       expect(kept.take(), question);
       expect(kept.take(), isNull);
     });
@@ -86,7 +107,7 @@ void main() {
         start.subtract(const Duration(minutes: 1)),
       ]) {
         kept.now = () => start;
-        kept.keep(question);
+        keep(question);
         kept.now = () => later;
         expect(kept.take(), isNull, reason: '$later');
       }
@@ -98,11 +119,11 @@ void main() {
         SafeBoot.instance.safeMode
       ]) {
         flag.value = true;
-        kept.keep(question);
+        keep(question);
         flag.value = false;
         expect(kept.take(), isNull);
 
-        kept.keep(question);
+        keep(question);
         flag.value = true;
         expect(kept.take(), isNull);
         flag.value = false;
@@ -128,7 +149,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
 
-    Future<void> sendAndLeave(WidgetTester tester, String text) async {
+    Future<void> sendAndLeave(WidgetTester tester, String text,
+        {bool minimizeFirst = false}) async {
       await openChat(tester);
       await tester.enterText(find.byType(TextField).last, text);
       await tester.tap(find.byTooltip('Send'));
@@ -136,6 +158,17 @@ void main() {
         await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 5)));
         await tester.pump(const Duration(milliseconds: 50));
+      }
+      if (minimizeFirst) {
+        for (final state in [
+          AppLifecycleState.inactive,
+          AppLifecycleState.hidden,
+          AppLifecycleState.inactive,
+          AppLifecycleState.resumed,
+        ]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+          await tester.pump(const Duration(milliseconds: 100));
+        }
       }
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 1));
@@ -157,6 +190,13 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await openChat(tester);
       expect(draft(tester), isEmpty, reason: 'offered once');
+      await tester.pumpWidget(const SizedBox.shrink());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+    testWidgets('also after the window was minimized first', (tester) async {
+      await sendAndLeave(tester, question, minimizeFirst: true);
+      await openChat(tester);
+      expect(draft(tester), question);
       await tester.pumpWidget(const SizedBox.shrink());
     }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 

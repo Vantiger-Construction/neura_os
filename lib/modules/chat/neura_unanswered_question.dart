@@ -10,7 +10,12 @@ import '../../reliability/safe_boot.dart';
 /// memory, so it can wait in the message box when they come back. It is never
 /// saved, sent or spoken, and is handed over at most once.
 class NeuraUnansweredQuestion {
-  NeuraUnansweredQuestion._();
+  NeuraUnansweredQuestion._() {
+    // Turning either on drops the question, even if it is off again before
+    // the next visit.
+    CompanionPrivacy.active.addListener(_dropIfProtected);
+    SafeBoot.instance.safeMode.addListener(_dropIfProtected);
+  }
   static final NeuraUnansweredQuestion instance = NeuraUnansweredQuestion._();
 
   static const maxAge = Duration(minutes: 30);
@@ -27,12 +32,22 @@ class NeuraUnansweredQuestion {
       !CompanionPrivacy.active.value &&
       !SafeBoot.instance.safeMode.value;
 
-  void keep(String text) {
+  void _dropIfProtected() {
+    if (!_allowed) clear();
+  }
+
+  /// [profileEpoch] is the profile state when the question was sent. A
+  /// question from before a profile change is not kept.
+  void keep(String text, {required int profileEpoch}) {
     clear();
-    if (text.trim().isEmpty || !_allowed) return;
+    if (text.trim().isEmpty ||
+        !_allowed ||
+        profileEpoch != LocalProfileService.instance.epoch) {
+      return;
+    }
     _text = text;
     _keptAt = now();
-    _profileEpoch = LocalProfileService.instance.epoch;
+    _profileEpoch = profileEpoch;
   }
 
   /// Returns the question once, or null if there is none to offer any more.
