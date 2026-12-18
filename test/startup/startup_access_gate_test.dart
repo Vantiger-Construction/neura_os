@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neuro_companion/screens/local_owner_password_screen.dart';
@@ -9,6 +11,8 @@ import 'package:neuro_companion/startup/startup_access_gate.dart';
 class _ExistingOwner extends Fake implements LocalOwnerLogin {
   int reads = 0;
   bool failRead = false;
+  bool hasPassword = true;
+  Completer<void>? readGate;
   bool? savedPreference;
 
   @override
@@ -23,8 +27,9 @@ class _ExistingOwner extends Fake implements LocalOwnerLogin {
   @override
   Future<bool?> remembered() async {
     reads++;
+    await readGate?.future;
     if (failRead) throw StateError('synthetic storage failure');
-    return false;
+    return hasPassword ? false : null;
   }
 
   @override
@@ -33,8 +38,24 @@ class _ExistingOwner extends Fake implements LocalOwnerLogin {
 }
 
 void main() {
+  Widget gate(_ExistingOwner login) => StartupAccessGate(
+      login: login,
+      ownerBuilder: (hasPassword) =>
+          MaterialApp(home: Text('Owner unlocked: $hasPassword')));
+
+  // These two run first: opening the owner hides the guest choice for the
+  // rest of the process.
+  testWidgets('a saved password always stops at the welcome screen',
+      (tester) async {
+    await tester.pumpWidget(gate(_ExistingOwner()));
+    await tester.pumpAndSettle();
+    expect(find.text('Open my Neura'), findsOneWidget);
+    expect(find.text('Continue as guest'), findsOneWidget);
+    expect(find.textContaining('Owner unlocked'), findsNothing);
+  });
+
   testWidgets(
-      'guest can leave and return without reading or mounting the owner',
+      'guest can leave and return without unlocking or mounting the owner',
       (tester) async {
     final login = _ExistingOwner();
     var ownerBuilds = 0;
@@ -44,6 +65,7 @@ void main() {
           ownerBuilds++;
           return const SizedBox();
         }));
+    await tester.pumpAndSettle();
     for (var visit = 0; visit < 2; visit++) {
       await tester.tap(find.text('Continue as guest'));
       await tester.pumpAndSettle();
@@ -58,7 +80,44 @@ void main() {
       await tester.pumpAndSettle();
     }
     expect(ownerBuilds, 0);
-    expect(login.reads, 0);
+    // Only the launch check for whether a password exists.
+    expect(login.reads, 1);
+  });
+
+  testWidgets('without a password Neura opens with no welcome screen',
+      (tester) async {
+    final login = _ExistingOwner()
+      ..hasPassword = false
+      ..readGate = Completer<void>();
+    await tester.pumpWidget(gate(login));
+    // Nothing to choose and nothing opened while the lock is being checked.
+    expect(find.text('Open my Neura'), findsNothing);
+    expect(find.textContaining('Owner unlocked'), findsNothing);
+    login.readGate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Owner unlocked: false'), findsOneWidget);
+    expect(find.text('Welcome to Neura'), findsNothing);
+  });
+
+  testWidgets('a lock check that fails or hangs never opens Neura',
+      (tester) async {
+    await tester.pumpWidget(gate(_ExistingOwner()..failRead = true));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Could not check'), findsOneWidget);
+    expect(find.textContaining('Owner unlocked'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    final hung = _ExistingOwner()
+      ..hasPassword = false
+      ..readGate = Completer<void>();
+    await tester.pumpWidget(gate(hung));
+    await tester.pump(const Duration(seconds: 6));
+    expect(find.textContaining('Could not check'), findsOneWidget);
+    // A late answer does not open Neura behind the person's back.
+    hung.readGate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Owner unlocked'), findsNothing);
+    expect(find.text('Open my Neura'), findsOneWidget);
   });
 
   testWidgets('read failure and incorrect password keep the owner shell closed',
@@ -68,6 +127,7 @@ void main() {
         login: login,
         ownerBuilder: (hasPassword) =>
             MaterialApp(home: Text('Owner unlocked: $hasPassword'))));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Open my Neura'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Could not check'), findsOneWidget);

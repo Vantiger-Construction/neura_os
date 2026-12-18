@@ -1,13 +1,20 @@
-import '../core/memory/record_migration_revocation.dart';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../core/memory/record_migration_revocation.dart';
 import '../modules/support/wellbeing_session_screen.dart';
 import '../screens/local_owner_password_screen.dart';
 import '../services/local_owner_login.dart';
 import '../theme/app_theme.dart';
+import 'neura_startup_avatar.dart';
 
 /// The production shell, its Navigator, profiles and startup services are
-/// mounted only after the owner path is selected and any saved lock opens.
+/// mounted only after any saved lock opens.
+///
+/// Without a saved password there is nothing to unlock, so the owner path
+/// opens directly. With one, or if that cannot be confirmed, the person
+/// chooses between unlocking and an isolated guest session.
 class StartupAccessGate extends StatefulWidget {
   const StartupAccessGate({super.key, required this.ownerBuilder, this.login});
   final Widget Function(bool hasPassword) ownerBuilder;
@@ -27,10 +34,42 @@ class StartupAccessGate extends StatefulWidget {
 class _StartupAccessGateState extends State<StartupAccessGate> {
   bool? _ownerHasPassword;
   bool _loading = false;
+  bool _checking = true;
   String? _error;
+
+  static const _checkTimeout = Duration(seconds: 5);
+  static const _checkFailed = 'Could not check the owner login. Try again.';
   // Recovery can remount this widget after production services have run.
   // A new guest session must always start from a fresh process.
   static bool _ownerStarted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_openIfNoPassword());
+  }
+
+  Future<void> _openIfNoPassword() async {
+    String? error;
+    try {
+      final remembered = await (widget.login ?? LocalOwnerLogin.instance)
+          .remembered()
+          .timeout(_checkTimeout);
+      if (!mounted) return;
+      if (remembered == null) {
+        _openOwner(false);
+        return;
+      }
+    } catch (_) {
+      // Fail closed: an unreadable lock may still be a lock.
+      error = _checkFailed;
+    }
+    if (!mounted) return;
+    setState(() {
+      _checking = false;
+      _error = error;
+    });
+  }
 
   void _openOwner(bool hasPassword) => setState(() {
         RecordMigrationRevocation.revoke();
@@ -62,7 +101,7 @@ class _StartupAccessGateState extends State<StartupAccessGate> {
       if (mounted && ok == true) _openOwner(true);
     } catch (_) {
       if (mounted) {
-        setState(() => _error = 'Could not check the owner login. Try again.');
+        setState(() => _error = _checkFailed);
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -79,6 +118,16 @@ class _StartupAccessGateState extends State<StartupAccessGate> {
   Widget build(BuildContext context) {
     final hasPassword = _ownerHasPassword;
     if (hasPassword != null) return widget.ownerBuilder(hasPassword);
+    if (_checking) {
+      // Matches the first startup frame, so nothing flashes by.
+      return const MaterialApp(
+        debugShowCheckedModeBanner: false,
+        home: Scaffold(
+          backgroundColor: Color(0xFF0D0D1A),
+          body: Center(child: NeuraStartupAvatar(animate: false)),
+        ),
+      );
+    }
     return MaterialApp(
       title: 'Neura',
       theme: AppTheme.light(),
