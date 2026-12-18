@@ -100,6 +100,7 @@ import '../support/guided_support_screen.dart';
 import '../../avatar/avatar_reactive_ring.dart';
 import 'neura_chat_visuals.dart';
 import 'neura_reply_text.dart';
+import 'neura_unanswered_question.dart';
 import 'neura_voice_destinations.dart';
 
 part 'neura_chat_screen_voice.dart';
@@ -416,7 +417,13 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
       _lines.first.text =
           ct('We can take this at your pace. What would help right now?');
     }
-    if (widget.initialDraft != null) _controller.text = widget.initialDraft!;
+    if (widget.initialDraft != null) {
+      _controller.text = widget.initialDraft!;
+    } else if (widget.initialCare == null &&
+        !widget.startWithVoice &&
+        !widget.listenNow) {
+      _offerUnansweredQuestion();
+    }
     if (widget.chatHistory.enabled) unawaited(_restoreSavedChats());
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
@@ -880,6 +887,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     }
     _voiceSub?.cancel();
     _finalPhraseSub?.cancel();
+    _keepUnansweredQuestion();
     _replyUpdates?.dispose();
     _replySpeech?.cancel();
     _ai.cancelActiveGeneration();
@@ -892,6 +900,37 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _controller.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  /// Leaving stops the reply. If none of it was shown yet, keep the question
+  /// for the next visit instead of losing it without a trace.
+  void _keepUnansweredQuestion() {
+    final id = _activeReplyId;
+    if (id == null || (_activeBotLine?.text.trim().isNotEmpty ?? false)) return;
+    unawaited(AppLog.instance.info('chat_reply_abandoned', {
+      'utterance_id': id,
+      'reason': 'left_chat',
+    }));
+    for (final line in _lines.reversed) {
+      if (!line.isUser || line.utteranceId != id) continue;
+      if (line.retryable &&
+          line.imageBase64 == null &&
+          !CrisisTextScan.of(line.text).crisis) {
+        NeuraUnansweredQuestion.instance.keep(line.text);
+      }
+      return;
+    }
+  }
+
+  /// Puts a kept question back in the box. The person decides whether to send.
+  void _offerUnansweredQuestion() {
+    final question = NeuraUnansweredQuestion.instance.take();
+    if (question == null) return;
+    _controller.text = question;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _showVoiceNotice('You left before I could answer. '
+          'Your message is ready to send again.');
+    });
   }
 
   Future<void> _openOfflineControls() async {
