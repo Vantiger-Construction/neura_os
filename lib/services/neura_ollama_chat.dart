@@ -249,6 +249,8 @@ class NeuraOllamaChat with WidgetsBindingObserver {
             (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
     _foreground = WidgetsBinding.instance.lifecycleState == null ||
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    _open = _foreground ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.inactive;
     WidgetsBinding.instance.addObserver(this);
     _safeMode.addListener(_onSafetyChanged);
     CompanionPrivacy.active.addListener(_onPrivacyChanged);
@@ -267,15 +269,25 @@ class NeuraOllamaChat with WidgetsBindingObserver {
   _LatencyTurn? _latestLatency;
   Duration get _now => _monotonicNow?.call() ?? _latencyClock.elapsed;
   bool _foreground = true;
+
+  /// The window is open, with or without keyboard focus. Windows reports
+  /// `inactive` as soon as another window is clicked.
+  bool _open = true;
+  bool _activeIsReply = false;
   bool _blocked = false;
   bool _disposed = false;
   NeuraGenerationCancel? _active;
 
-  bool get _allowed =>
+  bool get _allowed => _replyAllowed && _foreground;
+
+  /// A reply the person asked for may finish while the window is open but
+  /// unfocused. Minimizing, hiding or closing it still stops the reply. The
+  /// chat screen decides whether a new turn may start.
+  bool get _replyAllowed =>
       _supported &&
       !_blocked &&
       !_disposed &&
-      _foreground &&
+      _open &&
       !CompanionPrivacy.active.value;
 
   /// User-triggered metadata only. Reuses the Rust model verifier and worker;
@@ -301,6 +313,7 @@ class NeuraOllamaChat with WidgetsBindingObserver {
     }
     cancel.throwIfCancelled();
     _active = cancel;
+    _activeIsReply = false;
     int? nativeId;
     var finished = false;
     try {
@@ -501,7 +514,9 @@ class NeuraOllamaChat with WidgetsBindingObserver {
     int? maxTokens,
     bool warm = false,
   }) async {
-    if (!_allowed) throw StateError('Offline chat is unavailable.');
+    // Warming is optional work, so it keeps the stricter focus rule.
+    bool allowed() => warm ? _allowed : _replyAllowed;
+    if (!allowed()) throw StateError('Offline chat is unavailable.');
     cancel.throwIfCancelled();
     final started = _now;
     final payload = jsonEncode({
@@ -516,6 +531,7 @@ class NeuraOllamaChat with WidgetsBindingObserver {
     }
     _active?.cancel();
     _active = cancel;
+    _activeIsReply = !warm;
     final timing = _LatencyTurn(started);
     // The latency readout describes the last conversational reply only.
     if (!warm) _latestLatency = timing;
@@ -548,11 +564,11 @@ class NeuraOllamaChat with WidgetsBindingObserver {
       // Slightly longer than the native 300 s reply deadline, so the native
       // owner reports the outcome. Replies stream throughout this time.
       while (clock.elapsed < const Duration(seconds: 305)) {
-        if (!_allowed) cancel.cancel();
+        if (!allowed()) cancel.cancel();
         cancel.throwIfCancelled();
         final text = await _channel.invokeMethod<String>('pollOllama', id);
         cancel.throwIfCancelled();
-        if (!_allowed) throw NeuraGenerationCancelled(cancel.generationId);
+        if (!allowed()) throw NeuraGenerationCancelled(cancel.generationId);
         if (text != null) {
           delivered = true;
           return text;
@@ -565,7 +581,7 @@ class NeuraOllamaChat with WidgetsBindingObserver {
             peeking = false; // Older runner: complete replies only.
           }
           cancel.throwIfCancelled();
-          if (!_allowed) throw NeuraGenerationCancelled(cancel.generationId);
+          if (!allowed()) throw NeuraGenerationCancelled(cancel.generationId);
           if (partial != null && partial.length > reported) {
             reported = partial.length;
             onPartial!(partial);
@@ -588,7 +604,7 @@ class NeuraOllamaChat with WidgetsBindingObserver {
       final now = _now;
       timing.total = now - timing.started;
       if (timing.cancelAt != null) timing.cancellation = now - timing.cancelAt!;
-      timing.outcome = cancel.isCancelled || !_allowed
+      timing.outcome = cancel.isCancelled || !allowed()
           ? NeuraOllamaLatencyOutcome.cancelled
           : delivered
               ? NeuraOllamaLatencyOutcome.delivered
@@ -598,7 +614,7 @@ class NeuraOllamaChat with WidgetsBindingObserver {
       // suppress a previously polled reply before returning it to the caller.
       if (delivered) {
         cancel.throwIfCancelled();
-        if (!_allowed) throw NeuraGenerationCancelled(cancel.generationId);
+        if (!allowed()) throw NeuraGenerationCancelled(cancel.generationId);
       }
     }
   }
@@ -632,10 +648,10 @@ class NeuraOllamaChat with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
-    if (!_foreground) {
-      _active?.cancel();
-      clearLatency();
-    }
+    _open = _foreground || state == AppLifecycleState.inactive;
+    if (_foreground) return;
+    if (!_open || !_activeIsReply) _active?.cancel();
+    clearLatency();
   }
 
   void dispose() {

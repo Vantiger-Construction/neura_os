@@ -138,16 +138,27 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               LPARAM const lparam) noexcept {
   // Enforce host lifecycle before plugins can consume the window message.
   // Returning to the foreground never restarts a synthetic session.
-  if ((message == WM_ACTIVATEAPP && !wparam) ||
-       (message == WM_ACTIVATE && LOWORD(wparam) == WA_INACTIVE) ||
-       (message == WM_SIZE && wparam == SIZE_MINIMIZED) ||
-       (message == WM_SHOWWINDOW && !wparam) ||
-       (message == WM_POWERBROADCAST && wparam == PBT_APMSUSPEND) ||
-       message == WM_CLOSE) {
+  // Losing focus stops voice and capture; only leaving the screen also stops a
+  // written reply.
+  const bool deactivated =
+      (message == WM_ACTIVATEAPP && !wparam) ||
+      (message == WM_ACTIVATE && LOWORD(wparam) == WA_INACTIVE);
+  const bool off_screen =
+      (message == WM_SIZE && wparam == SIZE_MINIMIZED) ||
+      (message == WM_SHOWWINDOW && !wparam) ||
+      (message == WM_POWERBROADCAST && wparam == PBT_APMSUSPEND) ||
+      message == WM_CLOSE;
+  if (deactivated || off_screen) {
     if (local_tts_) local_tts_->Background();
     if (local_speech_input_) local_speech_input_->Background();
     if (local_conversation_) local_conversation_->Background();
-    if (engine_session_) engine_session_->Background();
+    if (engine_session_) {
+      if (off_screen) {
+        engine_session_->Background();
+      } else {
+        engine_session_->Deactivate();
+      }
+    }
   }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {

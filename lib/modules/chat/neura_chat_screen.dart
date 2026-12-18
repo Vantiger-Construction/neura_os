@@ -782,12 +782,18 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _foreground = state == AppLifecycleState.resumed;
     _syncPresence();
     if (state != AppLifecycleState.resumed) {
-      _noteUnanswered('app_inactive');
+      // On a computer, `inactive` only means another window was clicked. The
+      // microphone and voice stop, but a written reply may finish.
+      final finishReply = state == AppLifecycleState.inactive &&
+          _desktopComposer &&
+          _activeReplyId != null;
+      if (!finishReply) _noteUnanswered('app_inactive');
       _clearThread();
       _memoryPermission?.revoke();
       _memoryPermission = null;
       _includeMemory = false;
-      unawaited(_endConversation().catchError((_) {}));
+      unawaited(
+          _endConversation(keepWrittenReply: finishReply).catchError((_) {}));
     }
   }
 

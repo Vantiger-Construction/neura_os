@@ -40,6 +40,9 @@ more specific instructions in a touched directory also apply.
 - Keep Safe Mode and recovery microphone-off. Stop, cancellation, background,
   disposal and revoked session ownership must suppress late callbacks and
   prevent automatic restart. Startup voice requires the app's explicit opt-in.
+  On desktop, clicking another window stops the microphone and speech, but a
+  written reply the person already asked for may finish. Minimizing, hiding,
+  closing or suspending stops it.
 - Keep local journal saves separate from companion-memory consent. Do not
   automatically copy chats, journals or reflections into companion memory.
   Preserve scoped, expiring, revocable permissions and OS-backed encryption.

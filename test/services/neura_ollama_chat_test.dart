@@ -350,6 +350,36 @@ void main() {
     await expected;
   });
 
+  testWidgets('losing focus lets a reply finish; hiding the window stops it',
+      (tester) async {
+    for (final hide in [false, true]) {
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final poll = Completer<String?>();
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method == 'beginOllama') return 9;
+        if (call.method == 'pollOllama') return poll.future;
+        return null;
+      });
+      final result = reply(NeuraGenerationCancel('focus-$hide'));
+      final expected = expectLater(
+          result,
+          hide
+              ? throwsA(isA<NeuraGenerationCancelled>())
+              : completion('Synthetic answer'));
+      await tester.pump();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      if (hide) {
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      }
+      poll.complete('Synthetic answer');
+      await tester.pump();
+      await expected;
+    }
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  });
+
   for (final reason in ['cancel', 'background', 'safe', 'dispose']) {
     testWidgets('$reason discards a late native start and cancels its id', (
       tester,
@@ -374,7 +404,7 @@ void main() {
           cancel.cancel();
           break;
         case 'background':
-          binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
           break;
         case 'safe':
           safe.value = true;
