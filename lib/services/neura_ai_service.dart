@@ -1220,8 +1220,10 @@ class NeuraAiService {
         ownText: true,
       );
 
-  /// Runs the outgoing user message through Guardrails before it reaches the
-  /// LLM. Returns a safe-alternative message to show instead if blocked.
+  /// Runs the newest turn of [history] through Guardrails: a person's message
+  /// before it reaches the model, or, with [ownText], text Neura generated
+  /// before it is shown (see [_checkOwnText]). Streamed cloud chat replies are
+  /// not screened here. Returns a safe alternative to show instead if blocked.
   Future<String?> _checkGuardrails(
     List<NeuraChatTurn> history, {
     bool ownText = false,
@@ -1256,9 +1258,11 @@ class NeuraAiService {
     if (LocalProfileService.instance.enabled) {
       throw StateError('Profile boundary changed.');
     }
-    final since = DateTime.now().subtract(_recentMoodWindow);
-    final currentEntries =
-        moodEntries.where((e) => e.timestamp.isAfter(since)).toList();
+    final now = DateTime.now();
+    final since = now.subtract(_recentMoodWindow);
+    final currentEntries = moodEntries
+        .where((e) => e.timestamp.isAfter(since) && !e.timestamp.isAfter(now))
+        .toList();
     final recentEntries = currentEntries.length > 10
         ? currentEntries.sublist(currentEntries.length - 10)
         : currentEntries;

@@ -108,6 +108,13 @@ void main() {
         'Synthetic offline reply.');
   });
 
+  test('check-ins dated in the future are not evidence', () async {
+    // E.g. saved before the computer's clock was corrected.
+    await lowCheckIns(age: const Duration(days: -2));
+    expect(await send([user('I am overwhelmed by this recipe')]),
+        'Synthetic offline reply.');
+  });
+
   group('crisis language keeps its fixed response', () {
     test('every time, even after support was already shown', () async {
       await lowCheckIns();
