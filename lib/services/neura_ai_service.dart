@@ -12,6 +12,7 @@ import '../encrypted_memory/companion_memory_service.dart';
 import '../after_storm/models/storm_event.dart';
 import '../weekly/services/weekly_snapshot_bridge.dart';
 import '../guardrails/guardrails.dart';
+import '../guardrails/guardrails_rules.dart';
 import '../guardrails/guardrails_types.dart';
 import '../guardrails/support_resources.dart';
 import '../modules/mood/mood_store.dart';
@@ -605,9 +606,7 @@ class NeuraAiService {
         // display text, including JSON-escaped source characters. No model
         // prose is released; quotation matching proves identity, not truth.
         final displayText = offlineReference.formatVerifiedReply(text);
-        final postBlocked = await _checkGuardrails([
-          NeuraChatTurn(isUser: true, text: displayText),
-        ]);
+        final postBlocked = await _checkOwnText(displayText);
         checkReference();
         cancel.throwIfCancelled();
         yield postBlocked ?? displayText;
@@ -977,9 +976,7 @@ class NeuraAiService {
       ))
           .trim();
       if (reply.isEmpty) return null;
-      final blocked = await _checkGuardrails([
-        NeuraChatTurn(isUser: true, text: reply),
-      ]);
+      final blocked = await _checkOwnText(reply);
       return blocked == null ? reply : null;
     } catch (_) {
       return null;
@@ -1046,9 +1043,7 @@ class NeuraAiService {
       requestApproval: requestCloudApproval ?? _denyCloudRequest,
     );
     cancel.throwIfCancelled();
-    final postBlocked = await _checkGuardrails([
-      NeuraChatTurn(isUser: true, text: response.text),
-    ]);
+    final postBlocked = await _checkOwnText(response.text);
     if (postBlocked != null) {
       return NeuraRehearsalTurn(postBlocked, blocked: true);
     }
@@ -1094,9 +1089,7 @@ class NeuraAiService {
       _diagnostics.recordFailure(error);
       rethrow;
     }
-    final postBlocked = await _checkGuardrails([
-      NeuraChatTurn(isUser: true, text: response.text),
-    ]);
+    final postBlocked = await _checkOwnText(response.text);
     if (postBlocked != null) throw NeuraGuardrailBlocked(postBlocked);
     return response.text;
   }
@@ -1168,9 +1161,7 @@ class NeuraAiService {
         final end = sentenceReleaseEnd(soFar, released.length);
         if (end <= released.length) continue;
         final candidate = soFar.substring(0, end);
-        blocked = await _checkGuardrails([
-          NeuraChatTurn(isUser: true, text: candidate),
-        ]);
+        blocked = await _checkOwnText(candidate);
         cancel.throwIfCancelled();
         if (blocked != null) break;
         yield candidate.substring(released.length);
@@ -1200,9 +1191,7 @@ class NeuraAiService {
       if (!text.startsWith(released) && !released.startsWith(text)) {
         throw StateError('Offline reply changed while streaming.');
       }
-      final postBlocked = await _checkGuardrails([
-        NeuraChatTurn(isUser: true, text: text),
-      ]);
+      final postBlocked = await _checkOwnText(text);
       cancel.throwIfCancelled();
       finished = true;
       if (postBlocked != null) {
@@ -1220,9 +1209,25 @@ class NeuraAiService {
     }
   }
 
-  /// Runs the outgoing user message through Guardrails before it reaches the
-  /// LLM. Returns a safe-alternative message to show instead if blocked.
-  Future<String?> _checkGuardrails(List<NeuraChatTurn> history) async {
+  /// How long a mood check-in counts as recent evidence of distress.
+  static const _recentMoodWindow = Duration(days: 7);
+
+  /// Screens text Neura wrote. Crisis language and the other rules still
+  /// block it, but the person's low check-ins say nothing about her words:
+  /// "it makes sense that you feel overwhelmed" must reach them.
+  Future<String?> _checkOwnText(String text) => _checkGuardrails(
+        [NeuraChatTurn(isUser: true, text: text)],
+        ownText: true,
+      );
+
+  /// Runs the newest turn of [history] through Guardrails: a person's message
+  /// before it reaches the model, or, with [ownText], text Neura generated
+  /// before it is shown (see [_checkOwnText]). Streamed cloud chat replies are
+  /// not screened here. Returns a safe alternative to show instead if blocked.
+  Future<String?> _checkGuardrails(
+    List<NeuraChatTurn> history, {
+    bool ownText = false,
+  }) async {
     if (history.isEmpty) return null;
     final lastMessage = history.last.text;
     final scan = CrisisTextScan.of(lastMessage);
@@ -1253,9 +1258,14 @@ class NeuraAiService {
     if (LocalProfileService.instance.enabled) {
       throw StateError('Profile boundary changed.');
     }
-    final recentEntries = moodEntries.length > 10
-        ? moodEntries.sublist(moodEntries.length - 10)
-        : moodEntries;
+    final now = DateTime.now();
+    final since = now.subtract(_recentMoodWindow);
+    final currentEntries = moodEntries
+        .where((e) => e.timestamp.isAfter(since) && !e.timestamp.isAfter(now))
+        .toList();
+    final recentEntries = currentEntries.length > 10
+        ? currentEntries.sublist(currentEntries.length - 10)
+        : currentEntries;
     final recentMoods = recentEntries
         .map((e) => ((e.mood0to10 - 5) / 2.5).round().clamp(-2, 2).toInt())
         .toList(growable: false);
@@ -1264,6 +1274,14 @@ class NeuraAiService {
       appOpensLastHour: 0,
       lotsOfNegativeWords: scan.distress,
     );
+    // Support comes first, once. After that the person gets a real answer
+    // instead of the same fixed text every time they say how they feel.
+    // Explicit crisis language is separate and always gets the fixed text.
+    final distressed = signal.active &&
+        !ownText &&
+        !history.any((turn) =>
+            !turn.isUser &&
+            turn.text.contains(GuardrailRules.supportModeMessage));
 
     await NeuraAudienceService.instance.load();
     final isMinor =
@@ -1276,7 +1294,7 @@ class NeuraAiService {
       // every reply into "I can save this for later."
       userInFocusMode: false,
       isMinor: isMinor,
-      distressScore: scan.crisis ? 0.95 : (signal.active ? 0.9 : 0.1),
+      distressScore: scan.crisis ? 0.95 : (distressed ? 0.9 : 0.1),
     );
 
     final proposal = NeuraProposal(
@@ -1292,7 +1310,7 @@ class NeuraAiService {
     );
     if (decision.allow) return null;
 
-    final supportMode = scan.crisis || signal.active;
+    final supportMode = scan.crisis || distressed;
     if (supportMode && !LocalProfileService.instance.enabled) {
       try {
         await WeeklySnapshotBridge.instance.logStormEvent(
