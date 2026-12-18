@@ -40,7 +40,6 @@ void main() {
         ownerBuilder: (_) => const MaterialApp(
             home:
                 OwnerRecordMigrationGate(child: Text('Synthetic dashboard')))));
-    await tester.tap(find.text('Open my Neura'));
     await tester.pumpAndSettle();
     expect(find.text('Authorize local migration'), findsNothing);
     expect(find.text('Synthetic dashboard'), findsOneWidget);

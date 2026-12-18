@@ -1,7 +1,9 @@
 # Local startup and Windows Hello
 
-After **Welcome to Neura**, choose **Open my Neura** for your local workspace
-or **Continue as guest** for the limited temporary guest activities. Backend
+Without an owner password, Neura opens your local workspace directly. With one,
+**Welcome to Neura** appears first: choose **Open my Neura** to unlock your
+workspace or **Continue as guest** for the limited temporary guest activities.
+To lend Neura to a guest, set an owner password under Privacy & Safety. Backend
 configuration does not require an email account before local use.
 
 An existing owner password still protects the owner path. First-time local
