@@ -92,6 +92,7 @@ Future<void> openOwnerMigration(WidgetTester tester) async {
       ownerBuilder: (_) => MaterialApp(
           navigatorObservers: [RecordMigrationRouteObserver()],
           home: const OwnerRecordMigrationGate(child: Text(_dashboard)))));
+  await waitForMigrationWidget(tester, find.text('Open my Neura'));
   await tester.tap(find.text('Open my Neura'));
   await waitForMigrationWidget(tester, find.text('Unlock'));
   await tester.enterText(

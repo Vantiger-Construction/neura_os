@@ -72,6 +72,7 @@ Future<DataWipeFixture> prepare(WidgetTester tester) async {
           navigatorObservers: [RecordMigrationRouteObserver()],
           home: const OwnerRecordMigrationGate(
               child: Text('Synthetic owner dashboard')))));
+  await tester.pumpAndSettle();
   await tester.tap(find.text('Open my Neura'));
   await tester.pumpAndSettle();
   await tester.enterText(find.byType(TextField).first, phrase);
