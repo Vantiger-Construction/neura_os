@@ -1,3 +1,4 @@
+import '../../modules/chat/neura_unanswered_question.dart';
 import '../../core/memory/record_migration_revocation.dart';
 import '../../companion_tools/companion_followup_notifications.dart';
 import '../../companion_tools/companion_locale.dart';
@@ -153,6 +154,7 @@ class NeuraDataWipeService {
     DreamService.instance.suspendForDataWipe();
     DreamThemeService.instance.suspendForDataWipe();
     NeuraNoteSession.instance.resetAfterDataWipe();
+    NeuraUnansweredQuestion.instance.clear();
     final profileDrain = LocalProfileService.suspendAllForDataWipe();
     NeuraTeachingService.suspendAllForDataWipe();
     CompanionToolsService.suspendAllForDataWipe();
