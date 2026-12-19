@@ -124,7 +124,7 @@ fn speak(dir: &Path, text: &str, speed: f32, state: &Arc<Mutex<State>>, generati
             drop(s);
             std::thread::sleep(Duration::from_millis(50));
         }
-        let Ok(run) = ort::session::RunOptions::new().map(Arc::new) else {
+        let Ok(run) = kokoro::run_options().map(Arc::new) else {
             return FAILED;
         };
         {
