@@ -202,9 +202,13 @@ class NeuraAiService {
     _activeCancel = cancel;
     final limit = Timer(const Duration(seconds: 5), cancel.cancel);
     try {
-      final report =
-          await (_ollama ??= NeuraOllamaChat()).checkReadiness(cancel: cancel);
-      return report.failureHint;
+      // A native call that never answers cannot observe cancellation, so the
+      // deadline and Stop must also end this wait.
+      final report = await Future.any<NeuraOllamaReadiness?>([
+        (_ollama ??= NeuraOllamaChat()).checkReadiness(cancel: cancel),
+        cancel.whenCancelled.then((_) => null),
+      ]);
+      return report?.failureHint;
     } catch (_) {
       return null;
     } finally {

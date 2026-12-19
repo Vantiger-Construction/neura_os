@@ -52,9 +52,11 @@ class NeuraOllamaReadiness {
       );
     }
     if (versionSupported != true) {
+      // The check reports old and unreadable versions alike.
       return (
-        code: 'ollama_outdated',
-        advice: 'This version of Ollama is too old. Update it, then try again.',
+        code: 'ollama_version_unconfirmed',
+        advice: "I couldn't confirm that this version of Ollama works with "
+            'me. If it is old, update it, then try again.',
       );
     }
     if (model == NeuraOllamaModelReadiness.notInstalled) {
@@ -70,7 +72,15 @@ class NeuraOllamaReadiness {
             'qwen3:4b-instruct.',
       );
     }
-    if (memory?.admitted == false) {
+    final memory = this.memory;
+    if (memory == null) {
+      return (
+        code: 'memory_unknown',
+        advice: "Ollama and my model look fine, but I couldn't check this "
+            "PC's memory. Please try again.",
+      );
+    }
+    if (!memory.admitted) {
       return (
         code: 'memory_low',
         advice: 'Ollama and my model are fine, but this PC may be low on '

@@ -1702,12 +1702,10 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         // Say what is actually wrong when it can be told. The reply stays
         // busy for this short check, so Try again cannot collide with it.
         final hint = await _ai.explainOfflineFailure();
-        if (hint != null) {
-          unawaited(AppLog.instance.info('offline_failure_checked', {
-            'utterance_id': generationId,
-            'reason': hint.code,
-          }));
-        }
+        unawaited(AppLog.instance.info('offline_failure_checked', {
+          'utterance_id': generationId,
+          'reason': hint?.code ?? 'check_unavailable',
+        }));
         if (!mounted || _activeReplyId != generationId) return;
         if (hint != null) {
           setState(() => botLine.text = 'Offline reply unavailable. '
