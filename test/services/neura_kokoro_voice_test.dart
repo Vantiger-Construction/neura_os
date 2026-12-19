@@ -231,6 +231,12 @@ void main() {
     await tts.setKokoroSelected(true);
     expect(tts.speechLimit(long, base), const Duration(minutes: 7));
     expect(tts.waitsForOfflineReply, isTrue);
+    // Other languages are spoken by the system voice.
+    tts.setReplyLanguage(NeuraLanguage.es);
+    expect(tts.speechLimit(long, base), base);
+    expect(tts.waitsForOfflineReply, isFalse);
+    tts.setReplyLanguage(NeuraLanguage.en);
+    expect(tts.waitsForOfflineReply, isTrue);
     NeuraTtsService.debugProcessorCount = 8;
     expect(tts.waitsForOfflineReply, isFalse);
   });

@@ -215,10 +215,19 @@ class NeuraTtsService with WidgetsBindingObserver {
   /// synthesize and 10 s to play, so a long reply outlasts any fixed limit.
   static const _kokoroTimePerCharacter = Duration(milliseconds: 300);
 
-  /// How long speaking [text] may take before it counts as stuck, given the
-  /// fixed [base] limit for the system voice.
+  /// Whether the current reply is spoken by the offline voice. It speaks only
+  /// English; other languages keep the system voice.
+  bool get _replyUsesKokoro =>
+      kokoroSelected &&
+      (_replyLanguage ?? NeuraLanguage.en) == NeuraLanguage.en;
+
+  /// How long speaking [text] in the current reply may take before it counts
+  /// as stuck, given the fixed [base] limit for the system voice.
   Duration speechLimit(String text, Duration base) =>
-      kokoroSelected ? base + _kokoroTimePerCharacter * text.length : base;
+      _replyUsesKokoro ? _kokoroLimit(text, base) : base;
+
+  static Duration _kokoroLimit(String text, Duration base) =>
+      base + _kokoroTimePerCharacter * text.length;
 
   @visibleForTesting
   static int? debugProcessorCount;
@@ -228,7 +237,7 @@ class NeuraTtsService with WidgetsBindingObserver {
   /// took 74 s to synthesize beside the model and 12 s alone.
   bool get waitsForOfflineReply =>
       !kIsWeb &&
-      kokoroSelected &&
+      _replyUsesKokoro &&
       (debugProcessorCount ?? Platform.numberOfProcessors) <= 4;
 
   Future<void> setKokoroSelected(bool value) async {
@@ -1058,7 +1067,7 @@ class NeuraTtsService with WidgetsBindingObserver {
       _kokoroPlayback = playback;
       // Like the system voice, a reply that never reports done is cut off,
       // so a stuck player cannot keep her speaking or holding audio focus.
-      playback.deadline = Timer(speechLimit(text, _speechTimeout), () {
+      playback.deadline = Timer(_kokoroLimit(text, _speechTimeout), () {
         if (!identical(_playing, playback)) return;
         ++_speechGeneration;
         unawaited(_beginStop().catchError((_) {}));
