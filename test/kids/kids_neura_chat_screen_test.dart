@@ -50,6 +50,7 @@ class _FakeAi extends NeuraAiService {
     bool newestSpoken = false,
     NeuraLanguage? replyLanguage,
     CompanionCareTurn? companionCare,
+    bool finishWhenUnfocused = false,
   }) {
     requests.add(List.of(history));
     if (fail) return Stream.error(StateError('synthetic failure'));

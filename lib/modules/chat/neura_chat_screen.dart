@@ -1617,6 +1617,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         threadContext: threadContext,
         companionCare: careTurn,
         generationId: generationId,
+        finishWhenUnfocused: _desktopComposer,
         selectedContext: selectedContext,
         includePermittedMemory: includeMemory,
         memoryPermission: memoryPermission,

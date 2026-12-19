@@ -350,7 +350,7 @@ void main() {
     await expected;
   });
 
-  testWidgets('losing focus lets a reply finish; hiding the window stops it',
+  testWidgets('a marked reply survives losing focus but not hiding the window',
       (tester) async {
     for (final hide in [false, true]) {
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -362,7 +362,8 @@ void main() {
         if (call.method == 'pollOllama') return poll.future;
         return null;
       });
-      final result = reply(NeuraGenerationCancel('focus-$hide'));
+      final result = reply(
+          NeuraGenerationCancel('focus-$hide', finishWhenUnfocused: true));
       final expected = expectLater(
           result,
           hide
@@ -404,7 +405,7 @@ void main() {
           cancel.cancel();
           break;
         case 'background':
-          binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
           break;
         case 'safe':
           safe.value = true;

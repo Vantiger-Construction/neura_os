@@ -273,17 +273,15 @@ class NeuraOllamaChat with WidgetsBindingObserver {
   /// The window is open, with or without keyboard focus. Windows reports
   /// `inactive` as soon as another window is clicked.
   bool _open = true;
-  bool _activeIsReply = false;
   bool _blocked = false;
   bool _disposed = false;
   NeuraGenerationCancel? _active;
 
-  bool get _allowed => _replyAllowed && _foreground;
+  bool get _allowed => _openAllowed && _foreground;
 
-  /// A reply the person asked for may finish while the window is open but
-  /// unfocused. Minimizing, hiding or closing it still stops the reply. The
-  /// chat screen decides whether a new turn may start.
-  bool get _replyAllowed =>
+  /// For requests marked [NeuraGenerationCancel.finishWhenUnfocused]: the
+  /// window must be open. Minimizing, hiding or closing it still stops them.
+  bool get _openAllowed =>
       _supported &&
       !_blocked &&
       !_disposed &&
@@ -313,7 +311,6 @@ class NeuraOllamaChat with WidgetsBindingObserver {
     }
     cancel.throwIfCancelled();
     _active = cancel;
-    _activeIsReply = false;
     int? nativeId;
     var finished = false;
     try {
@@ -514,8 +511,7 @@ class NeuraOllamaChat with WidgetsBindingObserver {
     int? maxTokens,
     bool warm = false,
   }) async {
-    // Warming is optional work, so it keeps the stricter focus rule.
-    bool allowed() => warm ? _allowed : _replyAllowed;
+    bool allowed() => cancel.finishWhenUnfocused ? _openAllowed : _allowed;
     if (!allowed()) throw StateError('Offline chat is unavailable.');
     cancel.throwIfCancelled();
     final started = _now;
@@ -531,7 +527,6 @@ class NeuraOllamaChat with WidgetsBindingObserver {
     }
     _active?.cancel();
     _active = cancel;
-    _activeIsReply = !warm;
     final timing = _LatencyTurn(started);
     // The latency readout describes the last conversational reply only.
     if (!warm) _latestLatency = timing;
@@ -650,7 +645,7 @@ class NeuraOllamaChat with WidgetsBindingObserver {
     _foreground = state == AppLifecycleState.resumed;
     _open = _foreground || state == AppLifecycleState.inactive;
     if (_foreground) return;
-    if (!_open || !_activeIsReply) _active?.cancel();
+    if (!_open || _active?.finishWhenUnfocused != true) _active?.cancel();
     clearLatency();
   }
 
