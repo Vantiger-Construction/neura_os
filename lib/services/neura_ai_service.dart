@@ -194,6 +194,25 @@ class NeuraAiService {
     }
   }
 
+  /// Checks why the offline reply that just failed may have failed. Reads
+  /// local metadata only; null when the check is blocked, stopped or slow.
+  Future<({String code, String advice})?> explainOfflineFailure() async {
+    if (_activeCancel != null) return null;
+    final cancel = NeuraGenerationCancel('offline-failure-check');
+    _activeCancel = cancel;
+    final limit = Timer(const Duration(seconds: 5), cancel.cancel);
+    try {
+      final report =
+          await (_ollama ??= NeuraOllamaChat()).checkReadiness(cancel: cancel);
+      return report.failureHint;
+    } catch (_) {
+      return null;
+    } finally {
+      limit.cancel();
+      if (identical(_activeCancel, cancel)) _activeCancel = null;
+    }
+  }
+
   static List<Map<String, dynamic>> _offlineTools(
     List<Map<String, dynamic>> advertised,
   ) =>

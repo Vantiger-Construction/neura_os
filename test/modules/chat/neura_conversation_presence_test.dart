@@ -72,6 +72,7 @@ void main() {
   Completer<Object?>? oldSpeechPoll;
   String? modelReply;
   bool failModel = false;
+  var readinessChange = <String, int>{};
   bool asrListening = false;
   int asrSession = 0;
   Map<String, Object>? asrPacket;
@@ -157,6 +158,7 @@ void main() {
     nativeCalls.clear();
     modelReply = null;
     failModel = false;
+    readinessChange = {};
     asrListening = false;
     asrPacket = null;
     asrStop = speechStop = null;
@@ -240,7 +242,8 @@ void main() {
           'model': 1,
           'memory': 1,
           'totalMiB': 8192,
-          'availableMiB': 4096
+          'availableMiB': 4096,
+          ...readinessChange,
         };
       }
       if (call.method == 'beginOllama') {
@@ -1430,6 +1433,32 @@ void main() {
     expect(find.text('Try again'), findsNothing);
     expect(find.text('Synthetic local answer.'), findsWidgets);
   });
+
+  for (final (name, change, expected) in [
+    (
+      'Ollama is closed',
+      {'daemon': 2, 'daemonVersion': 0, 'model': 0},
+      "Ollama isn't running."
+    ),
+    ('the model is missing', {'model': 2}, "isn't installed in Ollama."),
+    (
+      'memory is low',
+      {'memory': 2, 'availableMiB': 1024},
+      'may be low on memory.'
+    ),
+    ('everything looks fine', <String, int>{}, 'this reply did not finish.'),
+  ]) {
+    conversationTest('a failed offline reply says when $name', (tester) async {
+      await chat(tester);
+      failModel = true;
+      readinessChange = change;
+      await ask(tester);
+      await drain(tester);
+      expect(find.textContaining(expected), findsOneWidget);
+      expect(find.textContaining('No cloud request was made.'), findsOneWidget);
+      expect(find.text('Try again'), findsOneWidget);
+    });
+  }
 
   conversationTest('a failure notice left in chat is not history for the model',
       (tester) async {
