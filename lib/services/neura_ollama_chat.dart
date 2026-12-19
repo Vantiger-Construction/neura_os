@@ -41,6 +41,49 @@ class NeuraOllamaReadiness {
       model == NeuraOllamaModelReadiness.verified &&
       memory?.admitted == true;
 
+  /// Why a reply that just failed may have failed: a fixed code for the log
+  /// and a plain next step for the person. Low memory is only a possibility,
+  /// because a loaded model uses that memory itself.
+  ({String code, String advice}) get failureHint {
+    if (!daemonAvailable) {
+      return (
+        code: 'ollama_not_running',
+        advice: "Ollama isn't running. Open Ollama, then try again.",
+      );
+    }
+    if (versionSupported != true) {
+      return (
+        code: 'ollama_outdated',
+        advice: 'This version of Ollama is too old. Update it, then try again.',
+      );
+    }
+    if (model == NeuraOllamaModelReadiness.notInstalled) {
+      return (
+        code: 'model_not_installed',
+        advice: "The model qwen3:4b-instruct isn't installed in Ollama.",
+      );
+    }
+    if (model != NeuraOllamaModelReadiness.verified) {
+      return (
+        code: 'model_unverified',
+        advice: "I couldn't confirm that Ollama has the right copy of "
+            'qwen3:4b-instruct.',
+      );
+    }
+    if (memory?.admitted == false) {
+      return (
+        code: 'memory_low',
+        advice: 'Ollama and my model are fine, but this PC may be low on '
+            'memory. Close some apps, then try again.',
+      );
+    }
+    return (
+      code: 'prerequisites_ok',
+      advice: 'Ollama and my model are fine, but this reply did not finish. '
+          'Please try again.',
+    );
+  }
+
   static NeuraOllamaReadiness? fromNative(Map<String, dynamic> values) {
     const keys = {
       'version',

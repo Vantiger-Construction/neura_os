@@ -1699,6 +1699,20 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
           botLine.interrupted = true;
           botLine.failed = true;
         });
+        // Say what is actually wrong when it can be told. The reply stays
+        // busy for this short check, so Try again cannot collide with it.
+        final hint = await _ai.explainOfflineFailure();
+        if (hint != null) {
+          unawaited(AppLog.instance.info('offline_failure_checked', {
+            'utterance_id': generationId,
+            'reason': hint.code,
+          }));
+        }
+        if (!mounted || _activeReplyId != generationId) return;
+        if (hint != null) {
+          setState(() => botLine.text = 'Offline reply unavailable. '
+              '${hint.advice} No cloud request was made.');
+        }
         if (_continuousMode) await _endConversation();
         return;
       }
