@@ -28,11 +28,12 @@ class _CapturingOllama extends NeuraOllamaChat {
   final warmed = <({String system, List<Map<String, dynamic>> tools})>[];
 
   @override
-  Future<void> warm({
+  Future<bool> warm({
     required String system,
     List<Map<String, dynamic>> tools = const [],
   }) async {
     warmed.add((system: system, tools: tools));
+    return true;
   }
 
   @override

@@ -33,7 +33,7 @@ class _NoModel extends Fake implements NeuraAiService {
       requests++;
       return Stream<String>.value('FICTIONAL unexpected model reply');
     }
-    if (invocation.memberName == #warmOffline) return Future<void>.value();
+    if (invocation.memberName == #warmOffline) return Future<bool>.value(true);
     return super.noSuchMethod(invocation);
   }
 }

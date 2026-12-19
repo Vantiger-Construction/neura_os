@@ -752,6 +752,70 @@ void main() {
     expect(await chat.readLatency(), isNull);
   });
 
+  testWidgets('a readiness check stops a running warm-up instead of failing',
+      (tester) async {
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      calls.add(call);
+      return switch (call.method) {
+        'beginOllama' => 1,
+        'beginOllamaReadiness' => 2,
+        // The warm-up never finishes by itself.
+        _ => null,
+      };
+    });
+    await tester.runAsync(() async {
+      final warming = chat.warm(system: 'Neura charter');
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      final cancel = NeuraGenerationCancel('check');
+      // Offline controls use their own instance.
+      final controls = NeuraOllamaChat(
+        supported: true,
+        safeMode: safe,
+        restartRequired: restart,
+        recovery: recovery,
+      );
+      addTearDown(controls.dispose);
+      final check = controls
+          .checkReadiness(cancel: cancel)
+          .then<Object?>((_) => null, onError: (Object error) => error);
+      expect(await warming.timeout(const Duration(seconds: 2)), isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      cancel.cancel();
+      await check.timeout(const Duration(seconds: 2));
+    });
+    final methods = calls.map((c) => c.method).toList();
+    expect(methods, contains('beginOllamaReadiness'));
+    expect(methods.indexOf('cancelOllama'),
+        lessThan(methods.indexOf('beginOllamaReadiness')));
+  });
+
+  testWidgets('a warm-up for another room replaces the running one',
+      (tester) async {
+    var id = 0;
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      calls.add(call);
+      if (call.method == 'beginOllama') return ++id;
+      // Only the second warm-up ever finishes.
+      if (call.method == 'pollOllama' && call.arguments == 2) return 'Hi';
+      return null;
+    });
+    await tester.runAsync(() async {
+      final first = chat.warm(system: 'First room');
+      final same = chat.warm(system: 'First room');
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(id, 1);
+      final second = chat.warm(system: 'Second room');
+      expect(await first.timeout(const Duration(seconds: 2)), isFalse);
+      expect(await same.timeout(const Duration(seconds: 2)), isFalse);
+      expect(await second.timeout(const Duration(seconds: 2)), isTrue);
+    });
+    expect(id, 2);
+  });
+
   testWidgets('a failing warm-up is silent', (tester) async {
     binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
       call,
