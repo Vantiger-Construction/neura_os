@@ -499,6 +499,53 @@ async fn cancellable_inference(
     }
 }
 
+/// The charter and tools a request starts with, as a fingerprint.
+fn prefix_of(payload: &Value) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    payload["messages"][0].to_string().hash(&mut hasher);
+    payload["tools"].to_string().hash(&mut hasher);
+    hasher.finish()
+}
+
+/// What Ollama last read in full: the prefix and whether the larger model did.
+type ReadPrefix = (u64, bool);
+
+/// A request for another prefix replaces what Ollama read as soon as it
+/// starts, even if it is then stopped and never completes.
+fn still_read(read: Option<ReadPrefix>, starting: u64) -> Option<ReadPrefix> {
+    read.filter(|(prefix, _)| *prefix == starting)
+}
+
+/// Whether `payload` is a warm-up for a prefix Ollama has already read.
+/// Ollama keeps one conversation per model, so reading the charter alone again
+/// discards the conversation after it: the next reply then took 49 s, not 10 s.
+fn already_read(payload: &Value, read: Option<ReadPrefix>, try_large: bool) -> Option<bool> {
+    let warm = payload["messages"].as_array().is_some_and(|m| m.len() == 1);
+    let (prefix, large) = read?;
+    (warm && prefix == prefix_of(payload) && (try_large || !large)).then_some(large)
+}
+
+/// Extends the keep-alive of the model that is still loaded, without reading
+/// or writing anything. False when it was unloaded and must be warmed again.
+async fn stay_loaded(endpoint: &str, payload: &Value, large: bool) -> bool {
+    let Ok(client) = crate::local_model::LoopbackClient::new(endpoint, Duration::from_secs(5))
+    else {
+        return false;
+    };
+    let pin = if large { &LARGE_PIN } else { &STANDARD_PIN };
+    if crate::local_model::loaded_pin(&client).await != Some(pin) {
+        return false;
+    }
+    // Same options as a reply: different ones would make Ollama reload.
+    let mut body = json!({"messages": [], "stream": false, "options": payload["options"]});
+    address_to(&mut body, pin, memory_snapshot().map(|(total, _)| total));
+    let Ok(response) = client.post_json("/api/chat", &body).send().await else {
+        return false;
+    };
+    response.status().is_success()
+}
+
 /// Asks Ollama which reviewed model is already in memory. None if cancelled.
 async fn cancellable_loaded(
     endpoint: &str,
@@ -571,6 +618,8 @@ struct State {
     resident_until: Option<Instant>,
     /// Whether that resident model is the larger pin.
     resident_large: bool,
+    /// The prefix Ollama still has read from the last completed request.
+    read_prefix: Option<ReadPrefix>,
 }
 struct Active {
     cancel: watch::Sender<bool>,
@@ -690,6 +739,14 @@ impl Session {
                             .is_some_and(|until| Instant::now() < until)
                 };
                 let mut try_large = payload.is_some() && large_admitted(resident_large);
+                let prefix = payload.as_ref().map(prefix_of);
+                let read_prefix = {
+                    let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
+                    if let Some(prefix) = prefix {
+                        state.read_prefix = still_read(state.read_prefix, prefix);
+                    }
+                    state.read_prefix
+                };
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let runtime = tokio::runtime::Builder::new_current_thread()
                         .enable_all()
@@ -710,6 +767,17 @@ impl Session {
                                         return Err(());
                                     }
                                     try_large = large;
+                                }
+                                if let Some((payload, large)) = payload.as_ref().and_then(|p| {
+                                    Some((p, already_read(p, read_prefix, try_large)?))
+                                }) {
+                                    let stays = tokio::select! { biased;
+                                        _ = receiver.changed() => return Err(()),
+                                        stays = stay_loaded(ENDPOINT, payload, large) => stays,
+                                    };
+                                    if stays {
+                                        return Ok(Completion::Reply("ready".into(), large));
+                                    }
                                 }
                                 match payload {
                                     Some(payload) => cancellable_inference(
@@ -746,6 +814,7 @@ impl Session {
                         state.status = 1;
                         state.resident_until = Some(Instant::now() + RESIDENCY_TRUST);
                         state.resident_large = large;
+                        state.read_prefix = prefix.map(|prefix| (prefix, large));
                     }
                     Ok(Ok(Completion::Readiness(snapshot))) => {
                         state.readiness = Some(snapshot);
@@ -1624,6 +1693,74 @@ mod tests {
         let (endpoint, calls, task) = mock(info, answer).await;
         assert!(inference(&endpoint, payload()).await.is_err());
         assert_eq!(calls.load(Ordering::SeqCst), 0);
+        task.abort();
+    }
+
+    #[test]
+    fn only_a_warm_up_for_the_prefix_already_read_is_skipped() {
+        let request = |system: &str, turns: Value, warm: bool| {
+            prepare(
+                json!({"system": system, "messages": turns, "warm": warm})
+                    .to_string()
+                    .as_bytes(),
+            )
+            .unwrap()
+        };
+        let reply = request("charter", json!([{"role":"user","content":"Hi"}]), false);
+        let warm = request("charter", json!([]), true);
+        let read = Some((prefix_of(&reply), false));
+        assert_eq!(already_read(&warm, read, false), Some(false));
+        assert_eq!(already_read(&warm, read, true), Some(false));
+        // A reply always runs, and another room's charter is read in full.
+        assert_eq!(already_read(&reply, read, false), None);
+        let other = request("another room", json!([]), true);
+        assert_eq!(already_read(&other, read, false), None);
+        assert_eq!(already_read(&warm, None, false), None);
+        // Starting another room's request forgets this one, even if stopped.
+        assert_eq!(still_read(read, prefix_of(&warm)), read);
+        assert_eq!(still_read(read, prefix_of(&other)), None);
+        // The larger model read it, but no longer fits: warm the standard one.
+        let large = Some((prefix_of(&reply), true));
+        assert_eq!(already_read(&warm, large, false), None);
+        assert_eq!(already_read(&warm, large, true), Some(true));
+    }
+
+    #[tokio::test]
+    async fn staying_loaded_sends_no_text_and_needs_the_loaded_model() {
+        use axum::{routing::get, routing::post, Json, Router};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let router = Router::new()
+            .route(
+                "/api/ps",
+                get(|| async {
+                    Json(json!({"models":[{"name": STANDARD_PIN.tag,
+                        "digest": &STANDARD_PIN.manifest_digest[7..]}]}))
+                }),
+            )
+            .route(
+                "/api/chat",
+                post(move |Json(request): Json<Value>| async move {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    let total = memory_snapshot().map(|(total, _)| total);
+                    assert_eq!(request["model"], LOCAL_MODEL);
+                    assert_eq!(request["messages"], json!([]));
+                    assert_eq!(request["keep_alive"], keep_alive_for(total, false));
+                    assert_eq!(request["options"], payload()["options"]);
+                    Json(json!({"done": true, "done_reason": "load"}))
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        assert!(stay_loaded(&endpoint, &payload(), false).await);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        // The larger model is not the one in memory: nothing is sent.
+        assert!(!stay_loaded(&endpoint, &payload(), true).await);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
         task.abort();
     }
 
