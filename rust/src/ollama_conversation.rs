@@ -478,15 +478,15 @@ async fn cancellable_inference(
     }
 }
 
-/// Asks Ollama whether the model is already in memory. False if cancelled.
-async fn cancellable_loaded(endpoint: &str, receiver: &mut watch::Receiver<bool>) -> bool {
-    let Ok(client) = crate::local_model::LoopbackClient::new(endpoint, Duration::from_secs(5))
-    else {
-        return false;
-    };
+/// Asks Ollama which reviewed model is already in memory. None if cancelled.
+async fn cancellable_loaded(
+    endpoint: &str,
+    receiver: &mut watch::Receiver<bool>,
+) -> Option<&'static ModelPin> {
+    let client = crate::local_model::LoopbackClient::new(endpoint, Duration::from_secs(5)).ok()?;
     tokio::select! { biased;
-        _ = receiver.changed() => false,
-        loaded = crate::local_model::standard_model_loaded(&client) => loaded,
+        _ = receiver.changed() => None,
+        loaded = crate::local_model::loaded_pin(&client) => loaded,
     }
 }
 
@@ -668,7 +668,7 @@ impl Session {
                             .resident_until
                             .is_some_and(|until| Instant::now() < until)
                 };
-                let try_large = payload.is_some() && large_admitted(resident_large);
+                let mut try_large = payload.is_some() && large_admitted(resident_large);
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let runtime = tokio::runtime::Builder::new_current_thread()
                         .enable_all()
@@ -678,10 +678,17 @@ impl Session {
                         tracing::subscriber::NoSubscriber::default(),
                         || {
                             runtime.block_on(async {
-                                if confirm_loaded
-                                    && !cancellable_loaded(ENDPOINT, &mut receiver).await
-                                {
-                                    return Err(());
+                                if confirm_loaded {
+                                    let loaded = cancellable_loaded(ENDPOINT, &mut receiver)
+                                        .await
+                                        .ok_or(())?;
+                                    // Keep using the resident model. Loading the
+                                    // other one needs memory this host lacks now.
+                                    let large = loaded == &LARGE_PIN;
+                                    if large && !large_admitted(true) {
+                                        return Err(());
+                                    }
+                                    try_large = large;
                                 }
                                 match payload {
                                     Some(payload) => cancellable_inference(
