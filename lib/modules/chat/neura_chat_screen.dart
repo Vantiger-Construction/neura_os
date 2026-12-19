@@ -548,6 +548,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _routeVisible = current;
     _syncPresence();
     if (wasCurrent && !current) {
+      _stopWarmUp();
       _noteUnanswered('chat_covered');
       _clearThread();
       unawaited(_endConversation().catchError((_) {}));
@@ -782,11 +783,10 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
     _syncPresence();
-    if (state == AppLifecycleState.resumed) {
-      _warmOnOpen();
-    } else {
-      // Leaving the window cancels a running warm-up, so it must not count.
-      _warmedPrompt = null;
+    if (state != AppLifecycleState.resumed) {
+      // This also cancels a running warm-up. It restarts only when the person
+      // types or speaks again, never by itself.
+      _stopWarmUp();
       // On a computer, `inactive` only means another window was clicked. The
       // microphone and voice stop, but a written reply may finish.
       final finishReply = state == AppLifecycleState.inactive &&
@@ -832,6 +832,13 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
 
   String? _warmedPrompt;
   DateTime? _warmedAt;
+  bool _warming = false;
+
+  void _stopWarmUp() {
+    _warmedPrompt = null;
+    if (_warming) NeuraOllamaChat.cancelWarmUp();
+    _warming = false;
+  }
 
   /// Loads the on-device model and pre-reads this room's offline prompt when
   /// chat opens, or when the user starts typing or speaking, so the work
@@ -853,11 +860,23 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     }
     _warmedPrompt = prompt;
     _warmedAt = now;
-    unawaited(_ai.warmOffline(
+    _warming = true;
+    unawaited(_ai
+        .warmOffline(
       agentId: _activeAgent.id,
       roomId: room,
       conversationMode: _conversationMode,
-    ));
+    )
+        .then((ready) {
+      if (_warmedAt != now || _warmedPrompt != prompt) return;
+      _warming = false;
+      // A warm-up that did not finish may be tried again, but not on every
+      // keystroke while Ollama is closed.
+      if (!ready) {
+        _warmedAt =
+            DateTime.now().subtract(const Duration(minutes: 3, seconds: 50));
+      }
+    }));
   }
 
   void _onDraftChanged() {
@@ -928,6 +947,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     }
     _replyUpdates?.dispose();
     _replySpeech?.cancel();
+    _stopWarmUp();
     _ai.cancelActiveGeneration();
     unawaited(_tts.stop().catchError((_) {}));
     if (_listening || _startingListening || _voiceInput.isListening) {

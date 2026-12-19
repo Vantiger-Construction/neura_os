@@ -64,6 +64,7 @@ void main() {
   final events = <Object>[];
   final payloads = <Map<String, dynamic>>[];
   final warmups = <Map<String, dynamic>>[];
+  var holdWarmup = false;
   final warmIds = <int>{};
   final nativeCalls = <String>[];
   Completer<void>? asrStop;
@@ -155,6 +156,7 @@ void main() {
     events.clear();
     payloads.clear();
     warmups.clear();
+    holdWarmup = false;
     warmIds.clear();
     nativeCalls.clear();
     modelReply = null;
@@ -256,6 +258,7 @@ void main() {
         // text, so it is tracked apart from conversational payloads.
         if (payload['warm'] == true) {
           warmups.add(payload);
+          if (holdWarmup) return ++modelId;
           warmIds.add(++modelId);
           return modelId;
         }
@@ -1897,7 +1900,8 @@ void main() {
     expect(payloads.single.containsKey('max_tokens'), isFalse);
   });
 
-  conversationTest('coming back to the window warms the model again',
+  conversationTest(
+      'coming back to the window warms again only when the person types',
       (tester) async {
     await chat(tester);
     for (var i = 0; i < 20 && warmups.isEmpty; i++) {
@@ -1908,12 +1912,31 @@ void main() {
     await drain(tester);
     expect(warmups, hasLength(1));
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await drain(tester);
+    await drain(tester);
+    expect(warmups, hasLength(1));
+    await tester.enterText(find.byType(TextField), 'Synth');
     for (var i = 0; i < 20 && warmups.length < 2; i++) {
       await drain(tester);
     }
     expect(warmups, hasLength(2));
     expect(payloads, isEmpty);
     expect(nativeCalls, isNot(contains('asr:start')));
+  });
+
+  conversationTest('leaving chat stops its warm-up', (tester) async {
+    holdWarmup = true;
+    modelReply = null;
+    await chat(tester);
+    for (var i = 0; i < 20 && warmups.isEmpty; i++) {
+      await drain(tester);
+    }
+    expect(warmups, hasLength(1));
+    expect(nativeCalls, isNot(contains('engine:cancelOllama')));
+    await tester.pumpWidget(const SizedBox());
+    await drain(tester);
+    expect(nativeCalls, contains('engine:cancelOllama'));
+    expect(warmups, hasLength(1));
   });
 
   conversationTest(
