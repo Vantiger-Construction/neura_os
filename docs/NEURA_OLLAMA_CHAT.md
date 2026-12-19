@@ -188,7 +188,10 @@ the synthetic metadata, lifecycle and UI regressions.
   Cancellation closes Neura's HTTP request; Neura does not kill the separately
   managed Ollama process or guarantee instantaneous backend compute cessation.
   `keep_alive: "5m"` keeps the model loaded for five idle minutes so follow-up
-  turns skip the cold load; Ollama then unloads it. For four minutes after a
+  turns skip the cold load; Ollama then unloads it. With at least 14 GiB
+  installed, the standard model uses `"30m"` instead, because a cold start can
+  take over four minutes; it then holds about 3 GB for up to 30 idle minutes,
+  even after Neura closes. `ollama stop qwen3:4b-instruct` frees it. For four minutes after a
   delivered reply the 3.5 GiB available-RAM floor is not applied (the resident
   model already occupies that RAM); the 7 GiB installed floor always applies,
   and Safe Mode or shutdown end that window.
@@ -223,7 +226,7 @@ running the complete portable package.
 | --- | --- |
 | Installation and selection | Windows version/CPU, exact preview SHA and hash, Ollama version, `ollama list`, loopback-only listener, cloud-disabled configuration, and the Offline Ollama menu visible in this preview. |
 | First and repeated reply | Disconnect internet after manual setup. Record submit-to-complete-visible milliseconds for five short turns; also record submit-to-first-sentence and submit-to-first-speech milliseconds. Confirm Neura's identity, tone, room and audience framing. |
-| Memory and unload | Record total/available RAM before admission and during replies; combined Neura/Ollama/runner peak working set, paging and responsiveness; use `ollama ps` to confirm the model unloads about five minutes after the last reply. |
+| Memory and unload | Record total/available RAM before admission and during replies; combined Neura/Ollama/runner peak working set, paging and responsiveness; use `ollama ps` to confirm the model unloads about five minutes after the last reply (30 with at least 14 GiB installed). |
 | Negative cases | Ollama closed, model missing/wrong/remote, incompatible daemon and insufficient available RAM: fixed local failure, offline remains selected, no cloud request or automatic download. |
 | Cancellation | During a slow reply test Stop/barge-in, focus loss, minimize, suspend, chat closure/navigation, Safe Mode, recovery and app exit. No stale reply or automatic restart; Safe Mode keeps microphone off and latches until restart. Separately observe how quickly the user-owned daemon stops computing. |
 | Privacy and support | No model access to selected sources/images/remembered personal context or automatic long-term chat-content writes. Existing local guardrails may read stored mood and save fixed support-event metadata; inspect those stores separately. Check offline bounds on ASCII/multibyte input and long sessions, and review uncertainty, unsupported beliefs, dependency pressure and crisis language with synthetic examples. |
