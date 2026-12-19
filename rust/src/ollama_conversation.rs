@@ -91,6 +91,13 @@ const KEEP_ALIVE: &str = "5m";
 const ROOMY_KEEP_ALIVE: &str = "30m";
 const ROOMY_MIN_TOTAL_MIB: u64 = 14_336;
 
+/// Addresses a prepared request to the verified model. The only place that
+/// sets `keep_alive`, so a request that skips it is caught on every host.
+fn address_to(payload: &mut Value, pin: &ModelPin, total_mib: Option<u64>) {
+    payload["model"] = json!(pin.local_tag);
+    payload["keep_alive"] = json!(keep_alive_for(total_mib, pin == &LARGE_PIN));
+}
+
 /// The larger model and smaller hosts always use the short window.
 fn keep_alive_for(total_mib: Option<u64>, large: bool) -> &'static str {
     if !large && total_mib.is_some_and(|total| total >= ROOMY_MIN_TOTAL_MIB) {
@@ -321,7 +328,7 @@ fn prepare(raw: &[u8]) -> Result<Value, ()> {
 /// `num_predict`, so a warm-up primes exactly the prefix the reply will reuse.
 fn payload_for(messages: Vec<Value>, num_predict: u32, tools: &[Tool]) -> Value {
     let mut payload = json!({"model": LOCAL_MODEL, "messages": messages, "stream": true,
-        "think": false, "keep_alive": KEEP_ALIVE, "options": {"num_ctx":NUM_CTX,
+        "think": false, "options": {"num_ctx":NUM_CTX,
         "num_predict":num_predict, "num_thread":inference_threads(),"temperature":0.6}});
     if !tools.is_empty() {
         payload["tools"] = tools
@@ -378,14 +385,12 @@ async fn timed_inference(
     // Fail before submitting conversation text if this tag is a remote model
     // or has been replaced with a different family/size/quantization.
     let pin = select_pin(&client, try_large).await?;
-    payload["model"] = json!(pin.local_tag);
+    address_to(&mut payload, pin, memory_snapshot().map(|(total, _)| total));
     timing
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .preflight_done();
     let large = std::ptr::eq(pin, &LARGE_PIN);
-    let total = memory_snapshot().map(|(total, _)| total);
-    payload["keep_alive"] = json!(keep_alive_for(total, large));
     let tools = payload.get("tools").is_some();
     // Rejects remote models, unadvertised tool calls, error lines, oversize
     // output and a body that ends without the final `done` line.
@@ -1018,7 +1023,7 @@ mod tests {
         assert_eq!(payload["messages"][0]["content"], "Neura charter");
         assert_eq!(payload["options"]["num_ctx"], 4096);
         assert_eq!(payload["options"]["num_predict"], 512);
-        assert_eq!(payload["keep_alive"], KEEP_ALIVE);
+        assert!(payload.get("keep_alive").is_none());
         assert_eq!(payload["stream"], true);
         assert_eq!(payload["think"], false);
         let threads = payload["options"]["num_thread"].as_u64().unwrap();
@@ -1037,6 +1042,15 @@ mod tests {
             (Some(65_536), true),
         ] {
             assert_eq!(keep_alive_for(total, large), "5m", "{total:?} {large}");
+        }
+        for (pin, expected) in [
+            (&crate::local_model::STANDARD_PIN, "30m"),
+            (&LARGE_PIN, "5m"),
+        ] {
+            let mut payload = payload_for(Vec::new(), 1, &[]);
+            address_to(&mut payload, pin, Some(16_384));
+            assert_eq!(payload["model"], pin.local_tag);
+            assert_eq!(payload["keep_alive"], expected);
         }
     }
 
@@ -1069,7 +1083,7 @@ mod tests {
             warm["options"]["num_thread"],
             reply["options"]["num_thread"]
         );
-        assert_eq!(warm["keep_alive"], KEEP_ALIVE);
+        assert_eq!(warm.get("keep_alive"), reply.get("keep_alive"));
         // A warm-up never carries conversation text, a cue or a reply cap.
         for extra in [
             json!({"messages": [{"role":"user","content":"Hello"}]}),
