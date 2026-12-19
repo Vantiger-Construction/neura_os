@@ -782,7 +782,11 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
     _syncPresence();
-    if (state != AppLifecycleState.resumed) {
+    if (state == AppLifecycleState.resumed) {
+      _warmOnOpen();
+    } else {
+      // Leaving the window cancels a running warm-up, so it must not count.
+      _warmedPrompt = null;
       // On a computer, `inactive` only means another window was clicked. The
       // microphone and voice stop, but a written reply may finish.
       final finishReply = state == AppLifecycleState.inactive &&
@@ -805,14 +809,33 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     setState(() {
       _activeAgent = AgentSelectionService.instance.resolveAgent(room);
     });
+    _opened = true;
+    _warmOnOpen();
+  }
+
+  bool _opened = false;
+
+  /// A chat opened to talk starts loading at once: a cold first reply takes
+  /// minutes, far longer than typing a message. Reviewed drafts, companion
+  /// notes and voice openings still wait until the person types or speaks.
+  void _warmOnOpen() {
+    if (!_opened ||
+        !_routeVisible ||
+        widget.initialDraft != null ||
+        widget.initialCare != null ||
+        widget.startWithVoice ||
+        widget.listenNow) {
+      return;
+    }
+    _warmOffline();
   }
 
   String? _warmedPrompt;
   DateTime? _warmedAt;
 
-  /// Loads the on-device model and pre-reads this room's offline prompt as
-  /// soon as the user starts typing or speaking, so the work overlaps with
-  /// composing the message. Opening chat alone stays silent. Only for the
+  /// Loads the on-device model and pre-reads this room's offline prompt when
+  /// chat opens, or when the user starts typing or speaking, so the work
+  /// overlaps with composing the message. Nothing is shown or spoken. Only for the
   /// selected offline route; Safe Mode, background and native admission
   /// checks still apply. Repeats only when the prompt changes or Ollama's
   /// keep-alive may have unloaded the model.

@@ -357,6 +357,14 @@ class NeuraOllamaChat with WidgetsBindingObserver {
         'Safe Mode and recovery require an app restart.',
       );
     }
+    final warming = _warming;
+    if (warming != null) {
+      // The person asked for this check; a silent warm-up must not block it.
+      _warmCancel?.cancel();
+      await Future.any<Object?>([warming, cancel.whenCancelled]);
+      cancel.throwIfCancelled();
+      if (!_allowed) throw NeuraGenerationCancelled(cancel.generationId);
+    }
     if (_active != null) {
       throw StateError(
         'Stop the current offline request before checking readiness.',
@@ -526,6 +534,7 @@ class NeuraOllamaChat with WidgetsBindingObserver {
   static const spokenMaxTokens = 200;
 
   Future<void>? _warming;
+  NeuraGenerationCancel? _warmCancel;
 
   /// Loads the local model and pre-evaluates [system] and [tools] without any
   /// conversation text (one output token, discarded). The next [reply] with
@@ -549,6 +558,7 @@ class NeuraOllamaChat with WidgetsBindingObserver {
       warm: true,
     ).then<void>((_) {}, onError: (Object _) {});
     _warming = future;
+    _warmCancel = cancel;
     return future.whenComplete(() {
       if (identical(_warming, future)) _warming = null;
     });

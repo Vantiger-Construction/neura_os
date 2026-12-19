@@ -752,6 +752,37 @@ void main() {
     expect(await chat.readLatency(), isNull);
   });
 
+  testWidgets('a readiness check stops a running warm-up instead of failing',
+      (tester) async {
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      calls.add(call);
+      return switch (call.method) {
+        'beginOllama' => 1,
+        'beginOllamaReadiness' => 2,
+        // The warm-up never finishes by itself.
+        _ => null,
+      };
+    });
+    await tester.runAsync(() async {
+      final warming = chat.warm(system: 'Neura charter');
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      final cancel = NeuraGenerationCancel('check');
+      final check = chat
+          .checkReadiness(cancel: cancel)
+          .then<Object?>((_) => null, onError: (Object error) => error);
+      await warming.timeout(const Duration(seconds: 2));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      cancel.cancel();
+      await check.timeout(const Duration(seconds: 2));
+    });
+    final methods = calls.map((c) => c.method).toList();
+    expect(methods, contains('beginOllamaReadiness'));
+    expect(methods.indexOf('cancelOllama'),
+        lessThan(methods.indexOf('beginOllamaReadiness')));
+  });
+
   testWidgets('a failing warm-up is silent', (tester) async {
     binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
       call,

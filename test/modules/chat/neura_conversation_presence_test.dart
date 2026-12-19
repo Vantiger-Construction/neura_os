@@ -1874,15 +1874,17 @@ void main() {
   });
 
   conversationTest(
-      'typing starts one silent warm-up with the reply prompt; opening does not',
+      'opening starts one silent warm-up with the reply prompt; typing adds none',
       (tester) async {
     await chat(tester);
-    expect(warmups, isEmpty);
-    await tester.enterText(find.byType(TextField), 'Synth');
     // The warm-up builds the room prompt first; give it bounded time.
     for (var i = 0; i < 20 && warmups.isEmpty; i++) {
       await drain(tester);
     }
+    expect(warmups, hasLength(1));
+    expect(nativeCalls, isNot(contains('asr:start')));
+    await tester.enterText(find.byType(TextField), 'Synth');
+    await drain(tester);
     expect(warmups, hasLength(1));
     expect(payloads, isEmpty);
     await ask(tester);
@@ -1893,6 +1895,25 @@ void main() {
     expect(warmups.single['tools'], payloads.single['tools']);
     // Replies shown before they are spoken keep the full token budget.
     expect(payloads.single.containsKey('max_tokens'), isFalse);
+  });
+
+  conversationTest('coming back to the window warms the model again',
+      (tester) async {
+    await chat(tester);
+    for (var i = 0; i < 20 && warmups.isEmpty; i++) {
+      await drain(tester);
+    }
+    expect(warmups, hasLength(1));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await drain(tester);
+    expect(warmups, hasLength(1));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    for (var i = 0; i < 20 && warmups.length < 2; i++) {
+      await drain(tester);
+    }
+    expect(warmups, hasLength(2));
+    expect(payloads, isEmpty);
+    expect(nativeCalls, isNot(contains('asr:start')));
   });
 
   conversationTest(
