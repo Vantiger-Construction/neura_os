@@ -85,6 +85,20 @@ const STREAM_LIMITS: StreamLimits = StreamLimits {
 /// in a conversation skip the multi-second cold load. Ollama unloads it after
 /// this idle window; Neura never pins it indefinitely.
 const KEEP_ALIVE: &str = "5m";
+/// With room to spare, the standard model stays loaded through a longer break.
+/// A cold start took 4.5 minutes on a 4-core laptop CPU, against 13 s for a
+/// follow-up, and the model holds about 3 GB.
+const ROOMY_KEEP_ALIVE: &str = "30m";
+const ROOMY_MIN_TOTAL_MIB: u64 = 14_336;
+
+/// The larger model and smaller hosts always use the short window.
+fn keep_alive_for(total_mib: Option<u64>, large: bool) -> &'static str {
+    if !large && total_mib.is_some_and(|total| total >= ROOMY_MIN_TOTAL_MIB) {
+        ROOMY_KEEP_ALIVE
+    } else {
+        KEEP_ALIVE
+    }
+}
 /// Trust that the model is still resident for slightly less than KEEP_ALIVE.
 /// A resident model already occupies RAM, so the available-memory floor would
 /// otherwise reject the very follow-up turn residency is meant to speed up.
@@ -370,6 +384,8 @@ async fn timed_inference(
         .unwrap_or_else(|p| p.into_inner())
         .preflight_done();
     let large = std::ptr::eq(pin, &LARGE_PIN);
+    let total = memory_snapshot().map(|(total, _)| total);
+    payload["keep_alive"] = json!(keep_alive_for(total, large));
     let tools = payload.get("tools").is_some();
     // Rejects remote models, unadvertised tool calls, error lines, oversize
     // output and a body that ends without the final `done` line.
@@ -1011,6 +1027,20 @@ mod tests {
     }
 
     #[test]
+    fn only_roomy_hosts_keep_the_standard_model_loaded_longer() {
+        assert_eq!(keep_alive_for(Some(15_757), false), "30m");
+        assert_eq!(keep_alive_for(Some(14_336), false), "30m");
+        for (total, large) in [
+            (Some(14_335), false),
+            (Some(8_192), false),
+            (None, false),
+            (Some(65_536), true),
+        ] {
+            assert_eq!(keep_alive_for(total, large), "5m", "{total:?} {large}");
+        }
+    }
+
+    #[test]
     fn warm_up_primes_exactly_the_reply_prefix_and_carries_no_turns() {
         let tools = json!([{"name": "log_mood_entry", "description": "Save a mood check-in.",
             "parameters": {"type":"object"}}]);
@@ -1530,7 +1560,8 @@ mod tests {
                 post(move |Json(request): Json<Value>| async move {
                     counter.fetch_add(1, Ordering::SeqCst);
                     assert_eq!(request["model"], LOCAL_MODEL);
-                    assert_eq!(request["keep_alive"], KEEP_ALIVE);
+                    let total = memory_snapshot().map(|(total, _)| total);
+                    assert_eq!(request["keep_alive"], keep_alive_for(total, false));
                     assert_eq!(request["stream"], true);
                     assert_eq!(request["think"], false);
                     assert!(request.get("tools").is_none());
