@@ -548,6 +548,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _routeVisible = current;
     _syncPresence();
     if (wasCurrent && !current) {
+      _stopWarmUp();
       _noteUnanswered('chat_covered');
       _clearThread();
       unawaited(_endConversation().catchError((_) {}));
@@ -783,6 +784,9 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _foreground = state == AppLifecycleState.resumed;
     _syncPresence();
     if (state != AppLifecycleState.resumed) {
+      // This also cancels a running warm-up. It restarts only when the person
+      // types or speaks again, never by itself.
+      _stopWarmUp();
       // On a computer, `inactive` only means another window was clicked. The
       // microphone and voice stop, but a written reply may finish.
       final finishReply = state == AppLifecycleState.inactive &&
@@ -805,14 +809,40 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     setState(() {
       _activeAgent = AgentSelectionService.instance.resolveAgent(room);
     });
+    _opened = true;
+    _warmOnOpen();
+  }
+
+  bool _opened = false;
+
+  /// A chat opened to talk starts loading at once: a cold first reply takes
+  /// minutes, far longer than typing a message. Reviewed drafts, companion
+  /// notes and voice openings still wait until the person types or speaks.
+  void _warmOnOpen() {
+    if (!_opened ||
+        !_routeVisible ||
+        widget.initialDraft != null ||
+        widget.initialCare != null ||
+        widget.startWithVoice ||
+        widget.listenNow) {
+      return;
+    }
+    _warmOffline();
   }
 
   String? _warmedPrompt;
   DateTime? _warmedAt;
+  bool _warming = false;
 
-  /// Loads the on-device model and pre-reads this room's offline prompt as
-  /// soon as the user starts typing or speaking, so the work overlaps with
-  /// composing the message. Opening chat alone stays silent. Only for the
+  void _stopWarmUp() {
+    _warmedPrompt = null;
+    if (_warming) NeuraOllamaChat.cancelWarmUp();
+    _warming = false;
+  }
+
+  /// Loads the on-device model and pre-reads this room's offline prompt when
+  /// chat opens, or when the user starts typing or speaking, so the work
+  /// overlaps with composing the message. Nothing is shown or spoken. Only for the
   /// selected offline route; Safe Mode, background and native admission
   /// checks still apply. Repeats only when the prompt changes or Ollama's
   /// keep-alive may have unloaded the model.
@@ -830,11 +860,23 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     }
     _warmedPrompt = prompt;
     _warmedAt = now;
-    unawaited(_ai.warmOffline(
+    _warming = true;
+    unawaited(_ai
+        .warmOffline(
       agentId: _activeAgent.id,
       roomId: room,
       conversationMode: _conversationMode,
-    ));
+    )
+        .then((ready) {
+      if (_warmedAt != now || _warmedPrompt != prompt) return;
+      _warming = false;
+      // A warm-up that did not finish may be tried again, but not on every
+      // keystroke while Ollama is closed.
+      if (!ready) {
+        _warmedAt =
+            DateTime.now().subtract(const Duration(minutes: 3, seconds: 50));
+      }
+    }));
   }
 
   void _onDraftChanged() {
@@ -905,6 +947,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     }
     _replyUpdates?.dispose();
     _replySpeech?.cancel();
+    _stopWarmUp();
     _ai.cancelActiveGeneration();
     unawaited(_tts.stop().catchError((_) {}));
     if (_listening || _startingListening || _voiceInput.isListening) {

@@ -151,7 +151,8 @@ class NeuraAiService {
   /// opens offline chat, so the work overlaps with them typing or speaking.
   /// [withTools] must match whether that reply will pass an `onToolCommand`.
   /// Best effort and silent: a warm-up that cannot run changes nothing.
-  Future<void> warmOffline({
+  /// True once the model has read that prompt.
+  Future<bool> warmOffline({
     String agentId = AgentPersonaCatalog.generalId,
     String roomId = 'penthouse',
     NeuraConversationMode conversationMode = NeuraConversationMode.balanced,
@@ -160,7 +161,7 @@ class NeuraAiService {
     try {
       final profiles = LocalProfileService.instance;
       final profileSession = profiles.enabled;
-      if (profileSession && !profiles.canUseSession) return;
+      if (profileSession && !profiles.canUseSession) return false;
       final audience = profileSession
           ? profiles.active!.audience
           : NeuraAudienceService.instance.currentAudience;
@@ -182,7 +183,7 @@ class NeuraAiService {
               NeuraChatPolicy.advertisedTools(NeuraChatPolicy.forRoom(roomId)),
             )
           : const <Map<String, dynamic>>[];
-      await (_ollama ??= NeuraOllamaChat()).warm(
+      return await (_ollama ??= NeuraOllamaChat()).warm(
         system: _offlineSystemWithTools(
           '$systemPrompt$kNeuraOfflineSystemSuffix',
           tools,
@@ -191,6 +192,7 @@ class NeuraAiService {
       );
     } catch (_) {
       // Warm-up is an optimization only.
+      return false;
     }
   }
 

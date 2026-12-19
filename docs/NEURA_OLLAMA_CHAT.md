@@ -109,7 +109,8 @@ performs its own model verification and memory admission.
 **Cancel check**, closing the dialog, backgrounding, window deactivation, Safe
 Mode or recovery cancel ownership and suppress late results. Safe Mode and
 recovery remain latched until restart. Readiness shares chat's native worker,
-so a busy worker is rejected rather than replaced. Metadata requests have a
+so an active reply is never replaced: the check is rejected. A silent warm-up
+is different: the check stops it and continues. Metadata requests have a
 three-second per-request deadline and a ten-second overall native deadline;
 Dart polling also has a twelve-second budget. No automatic retries occur.
 
