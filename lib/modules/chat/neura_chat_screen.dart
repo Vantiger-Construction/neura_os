@@ -111,7 +111,8 @@ part 'neura_chat_screen_view.dart';
 /// Shown in Neura's bubble while an on-device (Ollama) reply is being
 /// generated. Those replies are not streamed and can take a minute or more.
 const String kOfflineThinkingText =
-    'Thinking on this device… offline replies can take a minute or two.';
+    'Thinking on this device… the first reply after opening me can take '
+    'several minutes. Later ones are much faster.';
 
 class NeuraChatScreen extends StatefulWidget {
   const NeuraChatScreen({

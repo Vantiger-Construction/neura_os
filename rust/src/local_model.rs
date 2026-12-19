@@ -244,6 +244,24 @@ pub async fn verify_pinned_model(client: &LoopbackClient) -> Result<(), ModelUna
     verify_pin(client, &STANDARD_PIN).await
 }
 
+/// Whether the daemon already holds the standard model in memory. Loading it
+/// takes about 3 GB, so free memory is naturally low while it is resident.
+pub async fn standard_model_loaded(client: &LoopbackClient) -> bool {
+    let Ok(response) = client.get("/api/ps").send().await else {
+        return false;
+    };
+    let Ok(body) = bounded_json(response, 16_384).await else {
+        return false;
+    };
+    body["models"].as_array().is_some_and(|models| {
+        models.iter().any(|model| {
+            model["name"] == STANDARD_PIN.local_tag
+                && model.get("remote_host").is_none()
+                && model.get("remote_model").is_none()
+        })
+    })
+}
+
 /// Same verification for an explicit pin, e.g. the optional larger model.
 pub async fn verify_pin(client: &LoopbackClient, pin: &ModelPin) -> Result<(), ModelUnavailable> {
     verify_model_pin(client, pin, &mut ModelReadiness::default()).await
@@ -370,6 +388,10 @@ pub struct StreamLimits {
     /// Largest total response body accepted, checked before each chunk is
     /// buffered so one oversized chunk cannot force a large allocation.
     pub max_response: usize,
+    /// Longest silence once the reply has started. The wait for the first
+    /// bytes covers a cold model load and reading the whole prompt, so only
+    /// the client's own read timeout bounds it.
+    pub idle: Option<Duration>,
 }
 
 /// Why a stream ended without a verified completion.
@@ -511,7 +533,14 @@ where
     let mut tool_calls: Vec<Value> = Vec::new();
     let mut received = 0usize;
     loop {
-        let Some(chunk) = response.chunk().await.map_err(|_| StreamError::Transport)? else {
+        let next = response.chunk();
+        let chunk = match limits.idle {
+            Some(idle) if received > 0 => tokio::time::timeout(idle, next)
+                .await
+                .map_err(|_| StreamError::Transport)?,
+            _ => next.await,
+        };
+        let Some(chunk) = chunk.map_err(|_| StreamError::Transport)? else {
             // The body ended without a final `done` line.
             return Err(StreamError::Protocol);
         };
@@ -889,7 +918,73 @@ pub(crate) mod tests {
         max_line: 1024,
         max_output: 64,
         max_response: 4096,
+        idle: None,
     };
+
+    /// Sends `first` after `quiet`, then waits `gap` before the final line.
+    async fn paced(quiet: Duration, gap: Duration) -> (String, tokio::task::JoinHandle<()>) {
+        serve(Router::new().route(
+            "/api/chat",
+            post(move || async move {
+                tokio::time::sleep(quiet).await;
+                let lines = futures_util::stream::unfold(0, move |step| async move {
+                    let line = match step {
+                        0 => r#"{"message":{"role":"assistant","content":"Hi."},"done":false}"#,
+                        1 => {
+                            tokio::time::sleep(gap).await;
+                            r#"{"message":{"role":"assistant","content":""},"done":true}"#
+                        }
+                        _ => return None,
+                    };
+                    Some((Ok::<_, std::io::Error>(format!("{line}\n")), step + 1))
+                });
+                Body::from_stream(lines).into_response()
+            }),
+        ))
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_slow_first_word_is_not_a_stall_but_silence_midway_is() {
+        let limits = StreamLimits {
+            idle: Some(Duration::from_millis(300)),
+            ..LIMITS
+        };
+        for (quiet, gap, answers) in [(900, 20, true), (0, 900, false)] {
+            let (endpoint, server) =
+                paced(Duration::from_millis(quiet), Duration::from_millis(gap)).await;
+            let reply =
+                stream_chat_reply(&http(&endpoint), &json!({}), limits, |_| true, false).await;
+            assert_eq!(reply.is_ok(), answers, "quiet {quiet} ms, gap {gap} ms");
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_local_standard_model_counts_as_loaded() {
+        let tag = STANDARD_PIN.local_tag;
+        for (models, loaded) in [
+            (json!([{"name": tag, "size": 3186108660u64}]), true),
+            (json!([]), false),
+            (json!([{"name": "another:model"}]), false),
+            (
+                json!([{"name": tag, "remote_host": "https://example.invalid"}]),
+                false,
+            ),
+        ] {
+            let body = json!({ "models": models });
+            let shown = body.clone();
+            let (endpoint, server) =
+                serve(Router::new().route("/api/ps", get(move || async move { Json(body) }))).await;
+            assert_eq!(
+                standard_model_loaded(&http(&endpoint)).await,
+                loaded,
+                "{shown}"
+            );
+            server.abort();
+        }
+        assert!(!standard_model_loaded(&http("http://127.0.0.1:9")).await);
+    }
 
     #[tokio::test]
     async fn streams_deltas_until_the_final_done_line() {
