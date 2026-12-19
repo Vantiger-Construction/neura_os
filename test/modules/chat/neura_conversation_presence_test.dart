@@ -71,6 +71,7 @@ void main() {
   var rejectNextStop = false;
   Completer<Object?>? oldSpeechPoll;
   String? modelReply;
+  String? modelPartial322;
   bool failModel = false;
   bool asrListening = false;
   int asrSession = 0;
@@ -156,6 +157,7 @@ void main() {
     warmIds.clear();
     nativeCalls.clear();
     modelReply = null;
+    modelPartial322 = null;
     failModel = false;
     asrListening = false;
     asrPacket = null;
@@ -255,6 +257,9 @@ void main() {
         }
         payloads.add(payload);
         return ++modelId;
+      }
+      if (call.method == 'peekOllama' && !warmIds.contains(call.arguments)) {
+        return modelPartial322;
       }
       if (call.method == 'pollOllama' && warmIds.contains(call.arguments)) {
         return 'Hi';
@@ -1701,6 +1706,104 @@ void main() {
       expect(find.byTooltip('End hands-free conversation'), findsNothing);
       expect(nativeCalls.where((c) => c == 'asr:start'), hasLength(1));
       expect(nativeCalls, isNot(contains('sapi:speak')));
+      await close(tester);
+    },
+  );
+
+  conversationTest(
+    '322 focus loss while speech stop is pending preserves only text',
+    (tester) async {
+      await chat(tester);
+      await ask(tester);
+      speechStop = Completer<void>();
+      asrStop = Completer<void>();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      modelReply = 'Synthetic focus answer.';
+      await tester.pump(const Duration(milliseconds: 120));
+      await drain(tester);
+      expect(find.text('Synthetic focus answer.'), findsOneWidget);
+      expect(nativeCalls, isNot(contains('sapi:speak')));
+      expect(payloads, hasLength(1));
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      speechStop!.complete();
+      asrStop!.complete();
+      await drain(tester);
+      expect(nativeCalls, isNot(contains('sapi:speak')));
+      expect(nativeCalls, isNot(contains('asr:start')));
+      await close(tester);
+    },
+  );
+
+  conversationTest(
+    '322 privacy revoke while inactive discards pending answer',
+    (tester) async {
+      await chat(tester);
+      await ask(tester);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      CompanionPrivacy.hide();
+      modelReply = 'Synthetic stale private answer.';
+      await tester.pump(const Duration(milliseconds: 120));
+      await drain(tester);
+      CompanionPrivacy.reveal();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await drain(tester);
+      expect(find.text('Synthetic stale private answer.'), findsNothing);
+      expect(nativeCalls, isNot(contains('sapi:speak')));
+      await close(tester);
+    },
+  );
+
+  conversationTest(
+    '322 profile boundary changes while inactive discard reply',
+    (tester) async {
+      await chat(tester);
+      await ask(tester);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      // Synthetic preference boundary, not a real profile activation.
+      final prefs = NeuraPrefsCache.prefs;
+      final previous = prefs.getBool(LocalProfileService.modeKey);
+      try {
+        await prefs.setBool(LocalProfileService.modeKey, true);
+        modelReply = 'Synthetic previous profile answer.';
+        await tester.pump(const Duration(milliseconds: 120));
+        await drain(tester);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await drain(tester);
+        expect(find.text('Synthetic previous profile answer.'), findsNothing);
+        expect(nativeCalls, isNot(contains('sapi:speak')));
+        await close(tester);
+      } finally {
+        if (previous == null) {
+          await prefs.remove(LocalProfileService.modeKey);
+        } else {
+          await prefs.setBool(LocalProfileService.modeKey, previous);
+        }
+      }
+    },
+  );
+
+  conversationTest(
+    '322 streamed speech interrupted by inactive stays text only',
+    (tester) async {
+      await tts.setReplySpeechMode(NeuraReplySpeechMode.streamed);
+      await chat(tester);
+      await ask(tester);
+      modelPartial322 =
+          'This is a fictional first sentence. Another fictional sentence. ';
+      await tester.pump(const Duration(milliseconds: 120));
+      await drain(tester);
+      final spoken = nativeCalls.where((c) => c == 'sapi:speak').length;
+      expect(spoken, greaterThan(0),
+          reason: 'Prove speech actually started before focus loss');
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await drain(tester);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      modelReply = '${modelPartial322!}The final fictional sentence.';
+      await tester.pump(const Duration(milliseconds: 120));
+      await drain(tester);
+      expect(find.text(modelReply!), findsOneWidget);
+      expect(nativeCalls.where((c) => c == 'sapi:speak'), hasLength(spoken));
+      expect(nativeCalls, isNot(contains('asr:start')));
       await close(tester);
     },
   );

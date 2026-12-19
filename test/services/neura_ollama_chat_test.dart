@@ -381,6 +381,77 @@ void main() {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   });
 
+  // PR #322 supplemental cases. All native calls use the mocked channel.
+  for (final terminal in ['hidden', 'paused', 'detached', 'safe', 'revoke']) {
+    testWidgets('322 marked reply rejects late start after $terminal',
+        (tester) async {
+      final lateStart322 = Completer<int>();
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(channel,
+          (call) async {
+        calls.add(call);
+        if (call.method == 'beginOllama') return lateStart322.future;
+        return null;
+      });
+      final token =
+          NeuraGenerationCancel('322-$terminal', finishWhenUnfocused: true);
+      final expected =
+          expectLater(reply(token), throwsA(isA<NeuraGenerationCancelled>()));
+      await tester.pump();
+      expect(calls.where((c) => c.method == 'beginOllama'), hasLength(1));
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      switch (terminal) {
+        case 'hidden':
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+          break;
+        case 'paused':
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+          break;
+        case 'detached':
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.detached);
+          break;
+        case 'safe':
+          safe.value = true;
+          break;
+        case 'revoke':
+          // Token-level stand-in; not an actual permission-service test.
+          token.cancel();
+          break;
+      }
+      lateStart322.complete(42);
+      await tester.pump();
+      await expected;
+      expect(calls.where((c) => c.method == 'pollOllama'), isEmpty);
+      expect(
+          calls.where((c) => c.method == 'cancelOllama' && c.arguments == 42),
+          isNotEmpty);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    });
+  }
+
+  testWidgets('322 opted-in late start survives inactive and returns once',
+      (tester) async {
+    final lateStart322 = Completer<int>();
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel,
+        (call) async {
+      calls.add(call);
+      if (call.method == 'beginOllama') return lateStart322.future;
+      if (call.method == 'pollOllama') return 'Synthetic focus answer.';
+      return null;
+    });
+    final token =
+        NeuraGenerationCancel('322-allowed', finishWhenUnfocused: true);
+    final expected =
+        expectLater(reply(token), completion('Synthetic focus answer.'));
+    await tester.pump();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    lateStart322.complete(42);
+    await tester.pump();
+    await expected;
+    expect(calls.where((c) => c.method == 'beginOllama'), hasLength(1));
+    expect(calls.where((c) => c.method == 'pollOllama'), hasLength(1));
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  });
+
   for (final reason in ['cancel', 'background', 'safe', 'dispose']) {
     testWidgets('$reason discards a late native start and cancels its id', (
       tester,
