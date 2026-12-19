@@ -556,9 +556,10 @@ class NeuraOllamaChat with WidgetsBindingObserver {
       final clock = Stopwatch()..start();
       var peeking = onPartial != null;
       var reported = 0;
-      // Slightly longer than the native 300 s reply deadline, so the native
-      // owner reports the outcome. Replies stream throughout this time.
-      while (clock.elapsed < const Duration(seconds: 305)) {
+      // Slightly longer than the native 900 s deadline, so the native owner
+      // reports the outcome. It also bounds the wait for the first word and
+      // any later silence separately.
+      while (clock.elapsed < const Duration(seconds: 905)) {
         if (!allowed()) cancel.cancel();
         cancel.throwIfCancelled();
         final text = await _channel.invokeMethod<String>('pollOllama', id);
