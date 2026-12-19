@@ -1640,17 +1640,85 @@ void main() {
   });
 
   conversationTest(
-    'background clears thinking before native speech stop acknowledges',
+    'a written reply finishes in silence after a click on another window',
+    (tester) async {
+      await chat(tester);
+      await ask(tester);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await drain(tester);
+      expect(nativeCalls, isNot(contains('engine:cancelOllama')));
+      modelReply = 'Synthetic patient answer.';
+      await tester.pump(const Duration(milliseconds: 120));
+      await drain(tester);
+      expect(find.text('Synthetic patient answer.'), findsOneWidget);
+      expect(nativeCalls, isNot(contains('sapi:speak')));
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await drain(tester);
+      expect(nativeCalls, isNot(contains('sapi:speak')));
+      expect(nativeCalls, isNot(contains('asr:start')));
+      expect(payloads, hasLength(1));
+      await close(tester);
+    },
+  );
+
+  conversationTest(
+    'back before the reply is ready, it is spoken as usual',
+    (tester) async {
+      await chat(tester);
+      await ask(tester);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await drain(tester);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await drain(tester);
+      events.clear();
+      modelReply = 'Synthetic local answer.';
+      await tester.pump(const Duration(milliseconds: 120));
+      await drain(tester);
+      expect(nativeCalls, contains('sapi:speak'));
+      await close(tester);
+    },
+  );
+
+  conversationTest(
+    'clicking away ends hands-free listening but not the reply',
+    (tester) async {
+      await chat(tester);
+      await tester.tap(find.byTooltip('Talk freely (hands-free)'));
+      await tester.runAsync(() async {});
+      await tester.pumpAndSettle();
+      await native(tester, 'onFinal', 'Synthetic spoken question.');
+      await drain(tester);
+      await tester.pump(NeuraTurnPatience.settled);
+      await drain(tester);
+      expect(payloads, hasLength(1));
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      modelReply = 'Synthetic patient answer.';
+      await tester.pump(const Duration(milliseconds: 120));
+      await drain(tester);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await drain(tester);
+      expect(find.text('Synthetic patient answer.'), findsOneWidget);
+      expect(find.byTooltip('End hands-free conversation'), findsNothing);
+      expect(nativeCalls.where((c) => c == 'asr:start'), hasLength(1));
+      expect(nativeCalls, isNot(contains('sapi:speak')));
+      await close(tester);
+    },
+  );
+
+  conversationTest(
+    'minimizing clears thinking before native speech stop acknowledges',
     (tester) async {
       await chat(tester);
       await ask(tester);
       asrStop = Completer<void>();
       speechStop = Completer<void>();
       binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       expect(phases().last, 'think:false');
       modelReply = 'Synthetic stale answer';
       await drain(tester);
       expect(nativeCalls, isNot(contains('sapi:speak')));
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
       expect(phases().last, 'think:false');

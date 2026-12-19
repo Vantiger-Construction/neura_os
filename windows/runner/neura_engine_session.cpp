@@ -256,8 +256,10 @@ NeuraEngineSession::NeuraEngineSession(flutter::BinaryMessenger* messenger,
         result->Error("local_unavailable", "Offline chat is unavailable.");
         return;
       }
-      const bool visible = IsWindowVisible(window_) && !IsIconic(window_) &&
-                           GetForegroundWindow() == window_;
+      // Focus is not required: a reply that used a tool continues with another
+      // request, possibly after the person clicked a different window. The
+      // chat screen requires focus to start a turn.
+      const bool visible = IsWindowVisible(window_) && !IsIconic(window_);
       ollama_foreground_(visible ? 1 : 0);
       const auto id = ollama_begin_(
           reinterpret_cast<const unsigned char*>(input->data()), input->size());
@@ -501,8 +503,12 @@ bool NeuraEngineSession::Load() {
 }
 
 void NeuraEngineSession::Background() {
-  if (foreground_) foreground_(0);
+  Deactivate();
   if (ollama_foreground_) ollama_foreground_(0);
+}
+
+void NeuraEngineSession::Deactivate() {
+  if (foreground_) foreground_(0);
   kokoro_player_.Stop();
   if (kokoro_foreground_) kokoro_foreground_(0);
 }

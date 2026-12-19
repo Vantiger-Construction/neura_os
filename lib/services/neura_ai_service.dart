@@ -223,6 +223,8 @@ class NeuraAiService {
   /// Starting a new generation automatically cancels the previous one. Tool
   /// definitions are selected from [roomId], and every model-requested tool
   /// is checked against the same policy again immediately before execution.
+  /// With [finishWhenUnfocused], an offline reply survives a click on another
+  /// window; minimizing or hiding Neura still stops it.
   /// [historyIncludesPrivateContext] retains the privacy restriction on
   /// answers derived from files, memory or private actions in earlier turns.
   Stream<String> streamReply(
@@ -245,6 +247,7 @@ class NeuraAiService {
     bool newestSpoken = false,
     NeuraLanguage? replyLanguage,
     CompanionCareTurn? companionCare,
+    bool finishWhenUnfocused = false,
   }) async* {
     _throwIfCloudBlocked();
     if (companionCare != null &&
@@ -299,7 +302,8 @@ class NeuraAiService {
     }
 
     final id = generationId ?? const Uuid().v4();
-    final cancel = NeuraGenerationCancel(id);
+    final cancel =
+        NeuraGenerationCancel(id, finishWhenUnfocused: finishWhenUnfocused);
 
     // Barge-in: a newer user turn always supersedes the previous generation.
     cancelActiveGeneration();
@@ -1138,7 +1142,8 @@ class NeuraAiService {
   }) async* {
     // A child token lets a guardrail block stop native generation without
     // reporting the turn as a user cancellation.
-    final generation = NeuraGenerationCancel(cancel.generationId);
+    final generation = NeuraGenerationCancel(cancel.generationId,
+        finishWhenUnfocused: cancel.finishWhenUnfocused);
     unawaited(cancel.whenCancelled.then((_) => generation.cancel()));
     final partials = StreamController<String>();
     final reply = (_ollama ??= NeuraOllamaChat())
