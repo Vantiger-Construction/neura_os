@@ -2,6 +2,7 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 
@@ -63,6 +64,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
 
+  // Measurement only: compare Flutter's two renderers in one build.
+  if (std::find(command_line_arguments.begin(), command_line_arguments.end(),
+                "--classic-renderer") != command_line_arguments.end()) {
+    project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);
+  }
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
   FlutterWindow window(project, /*window_id=*/0, /*is_mascot=*/false);
