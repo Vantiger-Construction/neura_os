@@ -1566,9 +1566,12 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     final useStreamSpeech =
         _speechEnabled && _tts.replySpeechMode == NeuraReplySpeechMode.streamed;
     _tts.setReplyLanguage(replyLanguage);
+    final holdSpeech = localOllama && _tts.waitsForOfflineReply;
     final speech = ReplySpeechQueue(
+      holdUntilFinished: holdSpeech,
       speak: (text) => _tts.speak(text).timeout(
-        const Duration(seconds: 45),
+        // A held reply is spoken whole, so it gets the whole-reply limit.
+        _tts.speechLimit(text, Duration(seconds: holdSpeech ? 120 : 45)),
         onTimeout: () async {
           // Only this reply's playback may be stopped, and a stop failure is
           // published by the service rather than thrown into the queue.
