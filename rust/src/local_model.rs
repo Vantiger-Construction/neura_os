@@ -64,6 +64,7 @@ pub const LARGE_PIN: ModelPin = ModelPin {
 pub const MIN_OLLAMA_VERSION: &str = "0.18.0";
 const MAX_SHOW_RESPONSE: usize = 131_072;
 const MAX_TAGS_RESPONSE: usize = 1_048_576;
+const MAX_PS_RESPONSE: usize = 65_536;
 const MAX_VERSION_RESPONSE: usize = 1_024;
 
 /// Content-free reason a pinned local model cannot be used right now.
@@ -244,6 +245,30 @@ pub async fn verify_pinned_model(client: &LoopbackClient) -> Result<(), ModelUna
     verify_pin(client, &STANDARD_PIN).await
 }
 
+/// Which reviewed model the daemon already holds in memory, if any. Free
+/// memory is naturally low while one is resident. Matched by manifest digest:
+/// `/api/ps` reports `qwen3:4b-instruct` even when `:local` was requested.
+pub async fn loaded_pin(client: &LoopbackClient) -> Option<&'static ModelPin> {
+    let response = client.get("/api/ps").send().await.ok()?;
+    let body = bounded_json(response, MAX_PS_RESPONSE).await.ok()?;
+    let models = body["models"].as_array()?;
+    [&STANDARD_PIN, &LARGE_PIN].into_iter().find(|pin| {
+        models.iter().any(|model| {
+            digest_matches(model, pin)
+                && model.get("remote_host").is_none()
+                && model.get("remote_model").is_none()
+        })
+    })
+}
+
+/// Ollama normally returns bare hex; registry identities use sha256:<hex>.
+/// Accept only those two representations of the reviewed hash.
+fn digest_matches(model: &Value, pin: &ModelPin) -> bool {
+    model["digest"].as_str().is_some_and(|digest| {
+        digest == pin.manifest_digest || digest == &pin.manifest_digest["sha256:".len()..]
+    })
+}
+
 /// Same verification for an explicit pin, e.g. the optional larger model.
 pub async fn verify_pin(client: &LoopbackClient, pin: &ModelPin) -> Result<(), ModelUnavailable> {
     verify_model_pin(client, pin, &mut ModelReadiness::default()).await
@@ -325,11 +350,7 @@ async fn verify_model_pin(
     if installed.get("remote_host").is_some() || installed.get("remote_model").is_some() {
         return Err(ModelUnavailable::Remote);
     }
-    // Ollama /api/tags normally returns bare hex; registry identities use
-    // sha256:<hex>. Accept only those two representations of the reviewed hash.
-    if !installed["digest"].as_str().is_some_and(|digest| {
-        digest == pin.manifest_digest || digest == &pin.manifest_digest["sha256:".len()..]
-    }) {
+    if !digest_matches(installed, pin) {
         return Err(ModelUnavailable::Mismatch);
     }
     let response = client
@@ -370,6 +391,10 @@ pub struct StreamLimits {
     /// Largest total response body accepted, checked before each chunk is
     /// buffered so one oversized chunk cannot force a large allocation.
     pub max_response: usize,
+    /// Longest silence once the reply has started. The wait for the first
+    /// bytes covers a cold model load and reading the whole prompt, so only
+    /// the client's own read timeout bounds it.
+    pub idle: Option<Duration>,
 }
 
 /// Why a stream ended without a verified completion.
@@ -511,7 +536,14 @@ where
     let mut tool_calls: Vec<Value> = Vec::new();
     let mut received = 0usize;
     loop {
-        let Some(chunk) = response.chunk().await.map_err(|_| StreamError::Transport)? else {
+        let next = response.chunk();
+        let chunk = match limits.idle {
+            Some(idle) if received > 0 => tokio::time::timeout(idle, next)
+                .await
+                .map_err(|_| StreamError::Transport)?,
+            _ => next.await,
+        };
+        let Some(chunk) = chunk.map_err(|_| StreamError::Transport)? else {
             // The body ended without a final `done` line.
             return Err(StreamError::Protocol);
         };
@@ -889,7 +921,80 @@ pub(crate) mod tests {
         max_line: 1024,
         max_output: 64,
         max_response: 4096,
+        idle: None,
     };
+
+    /// Sends `first` after `quiet`, then waits `gap` before the final line.
+    async fn paced(quiet: Duration, gap: Duration) -> (String, tokio::task::JoinHandle<()>) {
+        serve(Router::new().route(
+            "/api/chat",
+            post(move || async move {
+                tokio::time::sleep(quiet).await;
+                let lines = futures_util::stream::unfold(0, move |step| async move {
+                    let line = match step {
+                        0 => r#"{"message":{"role":"assistant","content":"Hi."},"done":false}"#,
+                        1 => {
+                            tokio::time::sleep(gap).await;
+                            r#"{"message":{"role":"assistant","content":""},"done":true}"#
+                        }
+                        _ => return None,
+                    };
+                    Some((Ok::<_, std::io::Error>(format!("{line}\n")), step + 1))
+                });
+                Body::from_stream(lines).into_response()
+            }),
+        ))
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_slow_first_word_is_not_a_stall_but_silence_midway_is() {
+        let limits = StreamLimits {
+            idle: Some(Duration::from_millis(300)),
+            ..LIMITS
+        };
+        for (quiet, gap, answers) in [(900, 20, true), (0, 900, false)] {
+            let (endpoint, server) =
+                paced(Duration::from_millis(quiet), Duration::from_millis(gap)).await;
+            let reply =
+                stream_chat_reply(&http(&endpoint), &json!({}), limits, |_| true, false).await;
+            assert_eq!(reply.is_ok(), answers, "quiet {quiet} ms, gap {gap} ms");
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_loaded_reviewed_model_is_recognized_as_ollama_reports_it() {
+        // Shape captured from Ollama after requesting `qwen3:4b-instruct:local`.
+        let resident = |name: &str, digest: &str| {
+            json!({"name": name, "model": name, "size": 3_186_108_660_u64,
+                "digest": digest, "size_vram": 0, "context_length": 4096})
+        };
+        let bare = |pin: &ModelPin| pin.manifest_digest["sha256:".len()..].to_owned();
+        let mut remote = resident(MODEL, &bare(&STANDARD_PIN));
+        remote["remote_host"] = json!("https://example.invalid");
+        for (models, expected) in [
+            (
+                json!([resident(MODEL, &bare(&STANDARD_PIN))]),
+                Some(&STANDARD_PIN),
+            ),
+            (
+                json!([resident(LARGE_PIN.tag, &bare(&LARGE_PIN))]),
+                Some(&LARGE_PIN),
+            ),
+            (json!([]), None),
+            (json!([resident(MODEL, &"f".repeat(64))]), None),
+            (json!([remote]), None),
+        ] {
+            let body = json!({ "models": models });
+            let shown = body.clone();
+            let (endpoint, server) =
+                serve(Router::new().route("/api/ps", get(move || async move { Json(body) }))).await;
+            assert_eq!(loaded_pin(&http(&endpoint)).await, expected, "{shown}");
+            server.abort();
+        }
+        assert_eq!(loaded_pin(&http("http://127.0.0.1:9")).await, None);
+    }
 
     #[tokio::test]
     async fn streams_deltas_until_the_final_done_line() {

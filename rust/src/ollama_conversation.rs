@@ -38,12 +38,16 @@ const MAX_SYSTEM_BYTES: usize = 8_192;
 /// and earlier turns stay byte-identical between turns and Ollama reuses their
 /// cached prompt evaluation. On a 4-core laptop CPU that cache saves minutes.
 const MAX_CUE_BYTES: usize = 512;
-/// Whole-reply deadline. A 512-token reply on a 4-core laptop CPU takes about
-/// 100 s on the 4B model and about 200 s on the 8B, streaming throughout.
-const REPLY_DEADLINE: Duration = Duration::from_secs(300);
-/// Longest silence from the daemon, including a cold model load, before the
-/// request fails as stalled.
+/// Longest wait for the first bytes: a cold model load plus reading the whole
+/// prompt. On a 4-core AMD A12 with software graphics competing for the CPU,
+/// the load took 59 s and only the first 512 of 1,762 prompt tokens were done
+/// 62 s later, when a 120 s limit stopped a request that was still working.
+const FIRST_WORD_LIMIT: Duration = Duration::from_secs(600);
+/// Longest silence once the reply has started.
 const STREAM_IDLE: Duration = Duration::from_secs(120);
+/// Whole-request deadline: the first-word wait plus a 512-token reply, about
+/// 100 s on the 4B model and about 200 s on the 8B.
+const REPLY_DEADLINE: Duration = Duration::from_secs(900);
 /// The larger model needs ~6 GB for weights plus its 4,096-token cache.
 const LARGE_MIN_TOTAL_MIB: u64 = 14_336;
 const LARGE_MIN_AVAILABLE_MIB: u64 = 6_656;
@@ -75,6 +79,7 @@ const STREAM_LIMITS: StreamLimits = StreamLimits {
     max_line: 4_096,
     max_output: MAX_REPLY,
     max_response: 262_144,
+    idle: Some(STREAM_IDLE),
 };
 /// Ollama keeps the model loaded this long after a reply, so follow-up turns
 /// in a conversation skip the multi-second cold load. Ollama unloads it after
@@ -355,7 +360,7 @@ async fn timed_inference(
     try_large: bool,
 ) -> Result<(String, bool), ()> {
     let client =
-        crate::local_model::LoopbackClient::streaming(endpoint, REPLY_DEADLINE, STREAM_IDLE)?;
+        crate::local_model::LoopbackClient::streaming(endpoint, REPLY_DEADLINE, FIRST_WORD_LIMIT)?;
     // Fail before submitting conversation text if this tag is a remote model
     // or has been replaced with a different family/size/quantization.
     let pin = select_pin(&client, try_large).await?;
@@ -473,6 +478,18 @@ async fn cancellable_inference(
     }
 }
 
+/// Asks Ollama which reviewed model is already in memory. None if cancelled.
+async fn cancellable_loaded(
+    endpoint: &str,
+    receiver: &mut watch::Receiver<bool>,
+) -> Option<&'static ModelPin> {
+    let client = crate::local_model::LoopbackClient::new(endpoint, Duration::from_secs(5)).ok()?;
+    tokio::select! { biased;
+        _ = receiver.changed() => None,
+        loaded = crate::local_model::loaded_pin(&client) => loaded,
+    }
+}
+
 fn readiness_snapshot(
     model: crate::local_model::ModelReadiness,
     memory: Option<(u64, u64)>,
@@ -559,10 +576,11 @@ impl Session {
         }
     }
     fn begin(&mut self, payload: Value) -> i64 {
-        let resident = self.resident_now();
-        self.begin_checked(payload, || {
-            memory_admitted() || (resident && total_memory_admitted())
-        })
+        // Low free memory is expected while Ollama holds this very model, for
+        // example after a warm-up or a reply that was stopped. The worker asks
+        // Ollama before refusing, because this call must not block the UI.
+        let confirm_loaded = !memory_admitted() && !self.resident_now();
+        self.begin_work(Some(payload), total_memory_admitted, confirm_loaded)
     }
     /// A recently delivered reply means Ollama is still holding the model, so
     /// the RAM it occupies must not count against the next turn's admission.
@@ -574,14 +592,20 @@ impl Session {
             .resident_until
             .is_some_and(|until| Instant::now() < until)
     }
+    #[cfg(test)]
     fn begin_checked(&mut self, payload: Value, admit_memory: impl FnOnce() -> bool) -> i64 {
-        self.begin_work(Some(payload), admit_memory)
+        self.begin_work(Some(payload), admit_memory, false)
     }
     fn begin_readiness(&mut self) -> i64 {
         // Metadata inspection never loads weights, even when memory is low.
-        self.begin_work(None, || true)
+        self.begin_work(None, || true, false)
     }
-    fn begin_work(&mut self, payload: Option<Value>, admit_memory: impl FnOnce() -> bool) -> i64 {
+    fn begin_work(
+        &mut self,
+        payload: Option<Value>,
+        admit_memory: impl FnOnce() -> bool,
+        confirm_loaded: bool,
+    ) -> i64 {
         {
             let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
             if state.blocked || !state.foreground {
@@ -644,7 +668,7 @@ impl Session {
                             .resident_until
                             .is_some_and(|until| Instant::now() < until)
                 };
-                let try_large = payload.is_some() && large_admitted(resident_large);
+                let mut try_large = payload.is_some() && large_admitted(resident_large);
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let runtime = tokio::runtime::Builder::new_current_thread()
                         .enable_all()
@@ -654,6 +678,18 @@ impl Session {
                         tracing::subscriber::NoSubscriber::default(),
                         || {
                             runtime.block_on(async {
+                                if confirm_loaded {
+                                    let loaded = cancellable_loaded(ENDPOINT, &mut receiver)
+                                        .await
+                                        .ok_or(())?;
+                                    // Keep using the resident model. Loading the
+                                    // other one needs memory this host lacks now.
+                                    let large = loaded == &LARGE_PIN;
+                                    if large && !large_admitted(true) {
+                                        return Err(());
+                                    }
+                                    try_large = large;
+                                }
                                 match payload {
                                     Some(payload) => cancellable_inference(
                                         ENDPOINT,

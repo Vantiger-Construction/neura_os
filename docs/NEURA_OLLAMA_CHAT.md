@@ -175,8 +175,10 @@ the synthetic metadata, lifecycle and UI regressions.
   This display budget lets a bounded reply remain readable; it is separate from
   the smaller model-context budget. Selecting offline clears the current draft.
 - Inference uses physical CPU cores minus one (at least 2, at most 8) threads,
-  4,096 context tokens, 512 output tokens, a 300-second whole-reply deadline and
-  a 120-second stall timeout. System instructions (charter plus notes) are capped
+  4,096 context tokens, 512 output tokens, up to 600 seconds for the first
+  word (a cold load plus reading the prompt), a 120-second stall timeout after it
+  and a 900-second whole-request deadline. When free memory is low, a request is
+  admitted only if Ollama already holds a reviewed model. System instructions (charter plus notes) are capped
   at 8 KiB. Ollama tokenizes and may truncate to its context limit;
   byte limits are not exact token budgeting. Long/multilingual conversation
   quality and system-prompt retention require device validation.
