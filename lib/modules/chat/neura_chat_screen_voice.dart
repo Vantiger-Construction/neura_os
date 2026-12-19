@@ -233,6 +233,7 @@ extension _ChatVoice on _NeuraChatScreenState {
   Future<void> _endConversation({
     bool revokePendingMemory = true,
     bool stopNativeSpeech = false,
+    bool keepWrittenReply = false,
   }) async {
     // Leaving the conversation pauses note-taking; the words stay on screen
     // until the person saves or discards them.
@@ -265,9 +266,16 @@ extension _ChatVoice on _NeuraChatScreenState {
     }
     // Revoke the model/reply identity before either native shutdown can wait.
     // A late model delta or start acknowledgement cannot survive this turn.
-    final speechStop = _interruptActiveReply(
-      flush: _foreground && _routeVisible && !SafeBoot.instance.safeMode.value,
-    );
+    final Future<void> speechStop;
+    if (keepWrittenReply) {
+      _replySpeech?.cancel();
+      speechStop = _stopNativeReply();
+    } else {
+      speechStop = _interruptActiveReply(
+        flush:
+            _foreground && _routeVisible && !SafeBoot.instance.safeMode.value,
+      );
+    }
     await Future.wait<void>([
       _voiceInput.stopRecording().then<void>((_) {}),
       speechStop,
@@ -280,6 +288,11 @@ extension _ChatVoice on _NeuraChatScreenState {
   }
 
   Future<void> _settleRoomMove(String generationId) async {
+    if (!_foreground) {
+      // The person is in another window and would miss the Undo.
+      _roomMover.drop(generationId);
+      return;
+    }
     NeuraSelfMove? settled;
     try {
       settled = await _roomMover.settle(generationId);

@@ -18,7 +18,10 @@ class NeuraEngineSession {
   ~NeuraEngineSession();
   NeuraEngineSession(const NeuraEngineSession&) = delete;
   NeuraEngineSession& operator=(const NeuraEngineSession&) = delete;
+  // The window was minimized, hidden or closed, or the computer is suspending.
   void Background();
+  // Another window has focus. Voice stops; a requested written reply may finish.
+  void Deactivate();
 
  private:
   using StateFunction = int (*)();
