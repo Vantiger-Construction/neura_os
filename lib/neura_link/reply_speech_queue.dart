@@ -2,15 +2,24 @@ import 'speech_stream_chunker.dart';
 
 /// Serial local playback. Cancelling invalidates queued chunks before they speak.
 class ReplySpeechQueue {
-  ReplySpeechQueue({required this.speak, required this.allowed});
+  ReplySpeechQueue({
+    required this.speak,
+    required this.allowed,
+    this.holdUntilFinished = false,
+  });
+
+  /// Speaks nothing until [finish], then the whole reply at once.
+  final bool holdUntilFinished;
   final Future<void> Function(String) speak;
   final bool Function() allowed;
   final _chunker = SpeechStreamChunker();
   Future<void> _tail = Future<void>.value();
   bool _cancelled = false;
 
-  void add(String fullText) =>
-      _enqueue(_chunker.extractReadyChunk('reply', fullText));
+  void add(String fullText) {
+    if (holdUntilFinished) return;
+    _enqueue(_chunker.extractReadyChunk('reply', fullText));
+  }
 
   Future<void> finish(String fullText) {
     _enqueue(_chunker.finish('reply', fullText));

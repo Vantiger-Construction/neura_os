@@ -217,6 +217,24 @@ void main() {
     });
   }
 
+  testWidgets('only the offline voice gets longer limits and waits its turn', (
+    tester,
+  ) async {
+    final tts = service(_SystemTts(), _FakeKokoro());
+    addTearDown(tts.dispose);
+    addTearDown(() => NeuraTtsService.debugProcessorCount = null);
+    const base = Duration(minutes: 2);
+    final long = 'a' * 1000;
+    NeuraTtsService.debugProcessorCount = 4;
+    expect(tts.speechLimit(long, base), base);
+    expect(tts.waitsForOfflineReply, isFalse);
+    await tts.setKokoroSelected(true);
+    expect(tts.speechLimit(long, base), const Duration(minutes: 7));
+    expect(tts.waitsForOfflineReply, isTrue);
+    NeuraTtsService.debugProcessorCount = 8;
+    expect(tts.waitsForOfflineReply, isFalse);
+  });
+
   testWidgets('a Kokoro reply that never ends is cut off by the timeout', (
     tester,
   ) async {
@@ -232,13 +250,16 @@ void main() {
     await tts.setKokoroSelected(true);
 
     var finished = false;
-    final done = tts.speak('A reply that hangs.').whenComplete(() {
+    const text = 'A reply that hangs.';
+    final done = tts.speak(text).whenComplete(() {
       finished = true;
     });
     await tester.pump(const Duration(milliseconds: 50));
     expect(kokoro.spoken, hasLength(1));
-    expect(finished, isFalse);
+    // The limit grows with the text: synthesis alone can take minutes.
     await tester.pump(const Duration(milliseconds: 400));
+    expect(finished, isFalse);
+    await tester.pump(const Duration(milliseconds: 300) * text.length);
     await done;
     expect(finished, isTrue);
     expect(kokoro.stops, greaterThanOrEqualTo(1));
