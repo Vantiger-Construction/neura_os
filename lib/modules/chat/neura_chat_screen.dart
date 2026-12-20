@@ -17,6 +17,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:file_picker/file_picker.dart';
 
 import '../../avatar/conversation_presence_signal.dart';
+import '../../core/neura_mic_level.dart';
 import '../../avatar/avatar_globals.dart';
 import '../../avatar/avatar_registry.dart';
 import '../../avatar/avatar_view.dart';
@@ -342,7 +343,63 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   Timer? _patienceTimer;
   bool _waitingForMore = false;
 
+  /// Nothing heard for this long after the microphone opens earns one hint.
+  static const _hearingHintAfter = Duration(seconds: 12);
+
+  /// A recognizer level at or below this is an empty input, not quiet speech.
+  static const _silentLevel = 0.02;
+
+  Timer? _hearingTimer;
+  double _loudest = 0;
+
+  /// The microphone worked once, or the hint was given: do not nag about it.
+  bool _hearingSettled = false;
+
+  void _noteMicLevel() {
+    if (NeuraMicLevel.I.value > _loudest) _loudest = NeuraMicLevel.I.value;
+  }
+
+  void _stopHearingWatch() {
+    _hearingTimer?.cancel();
+    _hearingTimer = null;
+    NeuraMicLevel.I.removeListener(_noteMicLevel);
+  }
+
+  /// The Windows recognizer waits forever when it hears nothing, so a muted
+  /// microphone looked the same as being ignored. Listening continues.
+  void _watchHearing(int session) {
+    _stopHearingWatch();
+    if (_hearingSettled || _notes.active.value) return;
+    _loudest = 0;
+    NeuraMicLevel.I.addListener(_noteMicLevel);
+    _hearingTimer = Timer(_hearingHintAfter, () {
+      _stopHearingWatch();
+      if (!_voiceSessionActive(session) || !_listening) return;
+      _hearingSettled = true;
+      final router = _voiceInput;
+      // The streaming engine reports no level, so its silence proves nothing.
+      final input =
+          router is NeuraVoiceInputRouter && router.activeEngine == 'sherpa'
+              ? 'unknown'
+              : _loudest <= _silentLevel
+                  ? 'silent'
+                  : 'sound';
+      _showVoiceNotice(switch (input) {
+        'silent' =>
+          "I'm not picking up any sound yet. If you're talking, check that "
+              "your microphone isn't muted or unplugged.",
+        'sound' =>
+          "I can hear sound, but I can't make out words yet. Try speaking "
+              'closer to the microphone, or type instead.',
+        _ => "I haven't made out any words yet. If you're talking, check your "
+            'microphone, or type instead.',
+      });
+      unawaited(AppLog.instance.info('voice_nothing_heard', {'input': input}));
+    });
+  }
+
   void _clearPatience() {
+    _stopHearingWatch();
     _patienceTimer?.cancel();
     _patienceTimer = null;
     _heard = '';
@@ -916,6 +973,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _disposed = true;
     _observedShell?.removeListener(_onShellChanged);
     _patienceTimer?.cancel();
+    _stopHearingWatch();
     // The banner lives on the app-wide messenger; it belongs to this screen.
     _reflectionBanner?.hideCurrentMaterialBanner();
     _presence.reset();
