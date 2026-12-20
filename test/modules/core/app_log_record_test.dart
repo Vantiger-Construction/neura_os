@@ -35,6 +35,12 @@ void main() {
   });
 
   group('AppLogSanitizer', () {
+    test('keeps the microphone diagnosis readable', () {
+      // voice_nothing_heard; a key such as "input" would be redacted.
+      expect(AppLogSanitizer.map(<String, Object?>{'mic': 'silent'}),
+          {'mic': 'silent'});
+    });
+
     test('removes credentials and user-authored content recursively', () {
       final sanitized = AppLogSanitizer.map(<String, Object?>{
         'apiKey': 'sk-ant-abcdefghijklmnop',
