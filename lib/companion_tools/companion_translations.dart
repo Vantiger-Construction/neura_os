@@ -2243,6 +2243,27 @@ const companionTranslations = <String, List<String>>{
     "Geräteerinnerung ausschalten",
     "Désactiver le rappel"
   ],
+  "I'm not picking up any sound yet. If you're talking, check that your microphone isn't muted or unplugged.":
+      [
+    "Todavía no me llega ningún sonido. Si estás hablando, comprueba que el micrófono no esté silenciado ni desconectado.",
+    "Non sento ancora alcun suono. Se stai parlando, controlla che il microfono non sia disattivato o scollegato.",
+    "Ich höre noch keinen Ton. Falls du sprichst, prüfe, ob dein Mikrofon stummgeschaltet oder nicht angeschlossen ist.",
+    "Je ne capte encore aucun son. Si vous parlez, vérifiez que votre micro n’est pas coupé ou débranché."
+  ],
+  "I can hear sound, but I can't make out words yet. Try speaking closer to the microphone, or type instead.":
+      [
+    "Oigo sonido, pero todavía no distingo palabras. Prueba a hablar más cerca del micrófono o escribe.",
+    "Sento dei suoni, ma non distinguo ancora le parole. Prova a parlare più vicino al microfono oppure scrivi.",
+    "Ich höre Geräusche, kann aber noch keine Wörter verstehen. Sprich näher am Mikrofon oder schreib mir.",
+    "J’entends du son, mais je ne distingue pas encore de mots. Parlez plus près du micro ou écrivez."
+  ],
+  "I haven't made out any words yet. If you're talking, check your microphone, or type instead.":
+      [
+    "Todavía no he distinguido ninguna palabra. Si estás hablando, revisa el micrófono o escribe.",
+    "Non ho ancora distinto nessuna parola. Se stai parlando, controlla il microfono oppure scrivi.",
+    "Ich habe noch keine Wörter verstanden. Falls du sprichst, prüfe dein Mikrofon oder schreib mir.",
+    "Je n’ai pas encore distingué de mots. Si vous parlez, vérifiez votre micro ou écrivez."
+  ],
   "We can take this at your pace. What would help right now?": [
     "Podemos ir a tu ritmo. ¿Qué te ayudaría ahora?",
     "Possiamo seguire il tuo ritmo. Cosa ti aiuterebbe adesso?",
