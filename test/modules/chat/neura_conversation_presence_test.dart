@@ -432,6 +432,61 @@ void main() {
     });
   }
 
+  for (final (name, level, notice) in [
+    ('a silent microphone', 0.0, "I'm not picking up any sound yet"),
+    ('unclear sound', 0.4, "I can hear sound, but I can't make out words"),
+  ]) {
+    conversationTest('$name is explained once and listening continues',
+        (tester) async {
+      await chat(tester);
+      await tester.tap(find.byTooltip('Talk freely (hands-free)'));
+      await tester.runAsync(() async {});
+      await tester.pumpAndSettle();
+      asrPacket = {'session': asrSession, 'listening': true, 'level': level};
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(seconds: 10));
+      expect(find.textContaining(notice), findsNothing);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.textContaining(notice), findsOneWidget);
+      expect(asrListening, isTrue);
+      expect(payloads, isEmpty);
+      // It is a hint, not a nag.
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 15));
+      expect(find.textContaining(notice), findsNothing);
+      expect(nativeCalls.where((c) => c == 'asr:start'), hasLength(1));
+    });
+  }
+
+  conversationTest('hearing someone means no microphone hint later',
+      (tester) async {
+    await chat(tester);
+    await tester.tap(find.byTooltip('Talk freely (hands-free)'));
+    await tester.runAsync(() async {});
+    await tester.pumpAndSettle();
+    await native(tester, 'onFinal', 'I chose the blue notebook.');
+    await drain(tester);
+    await tester.pump(NeuraTurnPatience.settled);
+    await drain(tester);
+    expect(payloads, hasLength(1));
+    await tester.pump(const Duration(seconds: 15));
+    expect(find.textContaining('picking up any sound'), findsNothing);
+    expect(find.textContaining("can't make out words"), findsNothing);
+  });
+
+  conversationTest('ending voice cancels the microphone hint', (tester) async {
+    await chat(tester);
+    await tester.tap(find.byTooltip('Talk freely (hands-free)'));
+    await tester.runAsync(() async {});
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('End hands-free conversation'));
+    await drain(tester);
+    await tester.pump(const Duration(seconds: 15));
+    expect(find.textContaining('picking up any sound'), findsNothing);
+  });
+
   conversationTest(
       'spoken repair stops a pending reply and restores an editable sentence without resending',
       (tester) async {
