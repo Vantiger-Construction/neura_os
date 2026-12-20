@@ -313,6 +313,127 @@ class EmotionAnalysisService {
     r"|\b(put|putting) (my|our|the) (dog|cat|pet|puppy|kitten|horse) down\b",
   );
 
+  // The sentence stops here: "she left me", not "she left me a voicemail".
+  static const _stop = r'(?! ?\w)';
+
+  /// Everyday sentences that say something hard (or good) without naming a
+  /// feeling. Each needs the speaker in it, so facts and tasks stay neutral.
+  /// Body symptoms such as a tight chest are left out on purpose: they may be
+  /// medical, and must not be answered as a mood.
+  static final _situations = <(String, RegExp, double)>[
+    (
+      'shame',
+      RegExp(r"\b(feel(ing)? like|i'?m|i am|i'?m just|i am just) "
+          r'(such )?(a|an|the) (really )?'
+          r'(terrible|horrible|awful|bad|worst|lousy|rubbish) '
+          r'(mom|mum|mother|dad|father|parent|friend|daughter|son|wife|'
+          r'husband|partner|person|sister|brother|girlfriend|boyfriend)\b'),
+      3,
+    ),
+    (
+      'shame',
+      RegExp(
+          r"\bi should(?:'?ve| have) been there( for (him|her|them|you)| when)\b"),
+      2
+    ),
+    (
+      'grief',
+      RegExp(r"\b(i|we|i'?ve|we'?ve)( \w+){0,3} miscarriages?\b"
+          r'|\b(i|we) lost the baby\b'),
+      3,
+    ),
+    (
+      'sadness',
+      RegExp(r'\b(we|and i) (just )?(broke|split) up'
+          r'( (on|last|yesterday|today|this)\b|'
+          '$_stop'
+          r')'
+          r'|\b(broke|split|broken) up with me\b'
+          r'|\b(he|she|they|wife|husband|partner|girlfriend|boyfriend) '
+          r'(just )?left me'
+          '$_stop'),
+      2.5,
+    ),
+    (
+      'sadness',
+      RegExp(r"\bi (didn'?t|did not) get (the|that) (job|part|role|promotion|"
+          r'house|flat|apartment|place|scholarship)'
+          '$_stop'
+          r"|\bi( just)? (got|was|'?ve been) (just )?"
+          r'(fired|laid off|made redundant)'
+          r'( (today|yesterday|this|last|from|after)\b|'
+          '$_stop'
+          r')'),
+      2.5,
+    ),
+    (
+      'sadness',
+      RegExp(r'\bnothing (is|feels|seems) (fun|enjoyable|good|worth it) '
+          r'(anymore|any more)\b'),
+      3,
+    ),
+    (
+      'loneliness',
+      RegExp(r'\b(everyone|everybody|they|friends)( all)? '
+          r'(went|met|hung|got|go|meet|hang)( \w+){0,3} without me( again)?'
+          '$_stop'
+          r'|\bi (always )?(eat|ate)( \w+)? alone\b'
+          r'|^eating (breakfast|lunch|dinner) alone\b'
+          r'|\b(another|every) (night|evening|weekend|birthday|christmas|'
+          r'holiday) (alone|by myself)\b'
+          r"|\b(we|and i) (barely|hardly|don'?t|never)( \w+)? (talk|speak)"
+          r'( \w+){0,2} (anymore|any more|these days)\b'),
+      2.5,
+    ),
+    (
+      'anger',
+      RegExp(r'\blied to (me|my face)( again)?'
+          '$_stop'
+          r'|\bwent behind my back\b'
+          r'|\b(talk|talks|talking|talked) over me\b'
+          r'|\b(take|takes|taking|took) me for granted\b'
+          r'|\b(treat|treats|treating|treated) me like '
+          r'(dirt|garbage|trash|rubbish|crap|nothing|a child)'
+          '$_stop'),
+      2,
+    ),
+    (
+      'exhaustion',
+      RegExp(r"\bi('?ve| have)? (haven'?t|have not|barely|hardly)"
+          r'( \w+)? (slept|sleep)'
+          r'( (properly|well|much|at all|all week|in (days|weeks)|for days|'
+          r'lately|since)\b|'
+          '$_stop'
+          r')'
+          r'|\bnothing left (to give|in the tank)\b'),
+      2.5,
+    ),
+    (
+      'overwhelm',
+      RegExp(r"\bi( just)? (can'?t|cannot)( \w+)? keep up"
+          r'( with (everything|it all|all of it|life|work)\b|( anymore)?'
+          '$_stop'
+          r')'
+          r"|\b(everything|it'?s all|it is all)('?s| is| keeps)? piling up\b"),
+      2.5,
+    ),
+    (
+      'joy',
+      RegExp(r'\b(he|she|they) said yes'
+          '$_stop'
+          r'|\b(scan|scans|biopsy|results|mri) came back (all )?clear\b'
+          r'|\bi finally (finished|passed|graduated)\b'),
+      2.5,
+    ),
+  ];
+
+  /// Asking about a feeling word, or for a story with one, is not feeling it.
+  static final _aboutWordsPattern = RegExp(
+      r'^(what (does|is the meaning of)|define|how do you (spell|say))\b'
+      r'|^(please |can you |could you )?(write|tell|make up|give) (me )?'
+      r'(a|an|another) (\w+ )?(story|poem|joke|song|tale|haiku|limerick)\b');
+  static final _speakerPattern = RegExp(r"\b(i|i'?m|i'?ve|my|we|our)\b");
+
   static const _negators = {
     'not',
     'no',
@@ -422,6 +543,10 @@ class EmotionAnalysisService {
     final raw = text.trim();
     if (raw.isEmpty) return EmotionRead.none;
     final lower = raw.toLowerCase().replaceAll('’', "'");
+    if (_aboutWordsPattern.hasMatch(lower) &&
+        !_speakerPattern.hasMatch(lower)) {
+      return EmotionRead.none;
+    }
     final tokens = _tokenPattern
         .allMatches(lower)
         .map((m) => m.group(0)!.replaceAll("'", ''))
@@ -449,6 +574,9 @@ class EmotionAnalysisService {
       }
     }
     if (_griefPattern.hasMatch(lower)) add('grief', 3);
+    for (final (emotion, pattern, weight) in _situations) {
+      if (pattern.hasMatch(lower)) add(emotion, weight);
+    }
 
     // Each distinct feeling emoji counts once; repeats ("😭😭😭") raise
     // intensity instead of piling up score.
