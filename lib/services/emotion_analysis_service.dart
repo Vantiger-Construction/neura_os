@@ -207,6 +207,8 @@ class EmotionAnalysisService {
     'sadness': {
       'feel low': 2,
       'feeling low': 2,
+      'everything is hopeless': 3,
+      'everything feels hopeless': 3,
       'let down': 1.5,
       'miss her': 2,
       'miss him': 2,
@@ -316,6 +318,16 @@ class EmotionAnalysisService {
   // The sentence stops here: "she left me", not "she left me a voicemail".
   static const _stop = r'(?! ?\w)';
 
+  // ... or only says when: "she left me last week".
+  static const _done = '(?:$_stop| $_when)';
+  static const _when = r'(?:yesterday|today|tonight|recently|last|after|'
+      r'on (?:mon|tues|wednes|thurs|fri|satur|sun)day|'
+      r'this (?:morning|afternoon|evening|week|weekend|month|year)|'
+      r'\w+ (?:few |couple of )?(?:day|week|month|year)s? ago)\b';
+
+  static const _people = 'mom|mum|mother|dad|father|parent|friend|daughter|'
+      'son|wife|husband|partner|person|sister|brother|girlfriend|boyfriend';
+
   /// Everyday sentences that say something hard (or good) without naming a
   /// feeling. Each needs the speaker in it, so facts and tasks stay neutral.
   /// Body symptoms such as a tight chest are left out on purpose: they may be
@@ -323,116 +335,137 @@ class EmotionAnalysisService {
   static final _situations = <(String, RegExp, double)>[
     (
       'shame',
-      RegExp(r"\b(feel(ing)? like|i'?m|i am|i'?m just|i am just) "
-          r'(such )?(a|an|the) (really )?'
-          r'(terrible|horrible|awful|bad|worst|lousy|rubbish) '
-          r'(mom|mum|mother|dad|father|parent|friend|daughter|son|wife|'
-          r'husband|partner|person|sister|brother|girlfriend|boyfriend)\b'),
+      RegExp(r"\b(?:feel(?:ing)? like|i'?m|i am|i'?m just|i am just) "
+          r'(?:such )?(?:a|an|the) (?:really )?'
+          r'(?:terrible|horrible|awful|bad|worst|lousy|rubbish) '
+          '(?:$_people)'
+          r'\b'),
       3,
     ),
     (
       'shame',
-      RegExp(
-          r"\bi should(?:'?ve| have) been there( for (him|her|them|you)| when)\b"),
-      2
+      RegExp(r"\bi should(?:'?ve| have) been there"
+          r'(?: for (?:him|her|them|you)| when)\b'),
+      2,
     ),
     (
       'grief',
-      RegExp(r"\b(i|we|i'?ve|we'?ve)( \w+){0,3} miscarriages?\b"
-          r'|\b(i|we) lost the baby\b'),
+      RegExp(r"\b(?:i|we|i'?ve|we'?ve)(?: just| recently)? (?:had|suffered)"
+          r'(?: (?:a|another|one|two|three|several|multiple|early|late|second|'
+          r'third))* miscarriages?\b'
+          r'|\b(?:i|we) lost the baby\b'),
       3,
     ),
     (
       'sadness',
-      RegExp(r'\b(we|and i) (just )?(broke|split) up'
-          r'( (on|last|yesterday|today|this)\b|'
-          '$_stop'
-          r')'
-          r'|\b(broke|split|broken) up with me\b'
-          r'|\b(he|she|they|wife|husband|partner|girlfriend|boyfriend) '
-          r'(just )?left me'
-          '$_stop'),
+      RegExp(r"\b(?:we|and i|we'?ve)(?: just)? (?:broke|broken|split) up"
+          '$_done'
+          r'|\b(?:broke|split|broken) up with me\b'
+          r"|\bi(?:'?ve)?(?: just)? (?:broke|broken|split) up with "
+          r'(?:him|her|them|my \w+)\b'
+          r'|\b(?:he|she|they|wife|husband|partner|girlfriend|boyfriend) '
+          r'(?:just )?left me'
+          '$_done'),
       2.5,
     ),
     (
       'sadness',
-      RegExp(r"\bi (didn'?t|did not) get (the|that) (job|part|role|promotion|"
-          r'house|flat|apartment|place|scholarship)'
+      RegExp(r"\bi (?:didn'?t|did not) get (?:the|that) (?:job|part|role|"
+          r'promotion|house|flat|apartment|place|scholarship)'
           '$_stop'
-          r"|\bi( just)? (got|was|'?ve been) (just )?"
-          r'(fired|laid off|made redundant)'
-          r'( (today|yesterday|this|last|from|after)\b|'
-          '$_stop'
-          r')'),
+          r"|\bi(?:'?ve(?: just)? been| have(?: just)? been|(?: just)? got|"
+          r'(?: just)? was) (?:just )?(?:fired|laid off|made redundant)'
+          '$_done'),
       2.5,
     ),
     (
       'sadness',
-      RegExp(r'\bnothing (is|feels|seems) (fun|enjoyable|good|worth it) '
-          r'(anymore|any more)\b'),
+      RegExp(r'\bnothing (?:is|feels|seems) (?:fun|enjoyable|good|worth it) '
+          r'(?:anymore|any more)\b'),
       3,
     ),
     (
       'loneliness',
-      RegExp(r'\b(everyone|everybody|they|friends)( all)? '
-          r'(went|met|hung|got|go|meet|hang)( \w+){0,3} without me( again)?'
-          '$_stop'
-          r'|\bi (always )?(eat|ate)( \w+)? alone\b'
-          r'|^eating (breakfast|lunch|dinner) alone\b'
-          r'|\b(another|every) (night|evening|weekend|birthday|christmas|'
-          r'holiday) (alone|by myself)\b'
-          r"|\b(we|and i) (barely|hardly|don'?t|never)( \w+)? (talk|speak)"
-          r'( \w+){0,2} (anymore|any more|these days)\b'),
+      RegExp(r'\b(?:everyone|everybody|they|friends)(?: all)? '
+          r'(?:went|met|hung|got|go|meet|hang)(?: \w+){0,3} without me'
+          r'(?: again)?'
+          '$_done'
+          r'|\bi (?:always )?(?:eat|ate)(?: \w+)? alone\b'
+          r'|^eating (?:breakfast|lunch|dinner) alone\b'
+          r'|\b(?:another|every) (?:night|evening|weekend|birthday|christmas|'
+          r'holiday) (?:alone|by myself)\b'
+          r"|\b(?:we|and i) (?:barely|hardly|don'?t|never)(?: \w+)? "
+          r'(?:talk|speak)(?: \w+){0,2} (?:anymore|any more|these days)\b'),
       2.5,
     ),
     (
       'anger',
-      RegExp(r'\blied to (me|my face)( again)?'
-          '$_stop'
+      RegExp(r'\blied to (?:me|my face)(?: again)?'
+          '$_done'
           r'|\bwent behind my back\b'
-          r'|\b(talk|talks|talking|talked) over me\b'
-          r'|\b(take|takes|taking|took) me for granted\b'
-          r'|\b(treat|treats|treating|treated) me like '
-          r'(dirt|garbage|trash|rubbish|crap|nothing|a child)'
-          '$_stop'),
+          r'|\b(?:talk|talks|talking|talked) over me\b'
+          r'|\b(?:take|takes|taking|took) me for granted'
+          '$_done'
+          r'|\b(?:treat|treats|treating|treated) me like '
+          r'(?:dirt|garbage|trash|rubbish|crap|nothing|a child)'
+          '$_done'),
       2,
     ),
     (
       'exhaustion',
-      RegExp(r"\bi('?ve| have)? (haven'?t|have not|barely|hardly)"
-          r'( \w+)? (slept|sleep)'
-          r'( (properly|well|much|at all|all week|in (days|weeks)|for days|'
-          r'lately|since)\b|'
-          '$_stop'
-          r')'
-          r'|\bnothing left (to give|in the tank)\b'),
+      RegExp(r"\bi(?:'?ve| have)? (?:haven'?t|have not|barely|hardly)"
+          r'(?: \w+)? (?:slept|sleep)'
+          r'(?: (?:properly|well|much|at all|all week|in (?:days|weeks)|'
+          r'for days|lately|since)\b|'
+          '$_stop)'
+          r'|\bnothing left (?:to give|in the tank)\b'),
       2.5,
     ),
     (
       'overwhelm',
-      RegExp(r"\bi( just)? (can'?t|cannot)( \w+)? keep up"
-          r'( with (everything|it all|all of it|life|work)\b|( anymore)?'
-          '$_stop'
-          r')'
-          r"|\b(everything|it'?s all|it is all)('?s| is| keeps)? piling up\b"),
+      RegExp(r"\bi(?: just)? (?:can'?t|cannot)(?: \w+)? keep up"
+          r'(?: with (?:everything|it all|all of it|life|work)\b|'
+          r'(?: anymore)?'
+          '$_stop)'
+          r"|\b(?:everything|it'?s all|it is all)(?:'s| is| keeps)? "
+          r'piling up\b'),
       2.5,
     ),
     (
       'joy',
-      RegExp(r'\b(he|she|they) said yes'
+      RegExp(r'\b(?:he|she|they) said yes'
           '$_stop'
-          r'|\b(scan|scans|biopsy|results|mri) came back (all )?clear\b'
-          r'|\bi finally (finished|passed|graduated)\b'),
+          r'|\b(?:scan|scans|biopsy|results|mri) came back (?:all )?clear\b'
+          r"|\bi(?:'?ve| have)? finally (?:graduated|(?:finished|passed) "
+          r'(?:my |the )?(?:\w+ )?(?:degrees?|exams?|tests?|course|thesis|'
+          r'dissertation|training|treatment|chemo|finals?|novel|book))\b'),
       2.5,
     ),
   ];
 
-  /// Asking about a feeling word, or for a story with one, is not feeling it.
-  static final _aboutWordsPattern = RegExp(
-      r'^(what (does|is the meaning of)|define|how do you (spell|say))\b'
-      r'|^(please |can you |could you )?(write|tell|make up|give) (me )?'
-      r'(a|an|another) (\w+ )?(story|poem|joke|song|tale|haiku|limerick)\b');
-  static final _speakerPattern = RegExp(r"\b(i|i'?m|i'?ve|my|we|our)\b");
+  /// Asking whether something happened is not celebrating it.
+  static final _askingPattern =
+      RegExp(r'^(?:and |so |but )?(?:did|does|do|has|have|is|was|if)\b');
+
+  /// Asking about a feeling word is not feeling it.
+  static final _aboutWordsPattern =
+      RegExp(r'^(?:what does|define|how do you (?:spell|say))\b'
+          r"|^(?:what is|what'?s|what are|what causes)(?: \w+){1,3}\??$");
+  static final _speakerPattern = RegExp(r"\b(?:i|i'?m|i'?ve|me|my|we|our)\b");
+
+  /// Neither is asking for a story or poem, even one about "my" something,
+  /// unless they also say how they feel.
+  static final _creativePattern = RegExp(
+      r"^(?:please |(?:can|could|would|will) you |i (?:want|need) (?:you )?to |"
+      r"i'?d like you to )*(?:write|tell|make up|give)(?: me)? "
+      r'(?:a|an|another|some)(?: \w+)? '
+      r'(?:story|poem|poetry|joke|song|tale|haiku|limerick)\b');
+  static final _selfReportPattern =
+      RegExp(r"\b(?:i'?m|i am|i feel|i'?ve been|i have been|i was)\b");
+
+  static bool _isAboutWords(String lower) =>
+      _aboutWordsPattern.hasMatch(lower) && !_speakerPattern.hasMatch(lower) ||
+      _creativePattern.hasMatch(lower) && !_selfReportPattern.hasMatch(lower);
 
   static const _negators = {
     'not',
@@ -543,8 +576,7 @@ class EmotionAnalysisService {
     final raw = text.trim();
     if (raw.isEmpty) return EmotionRead.none;
     final lower = raw.toLowerCase().replaceAll('’', "'");
-    if (_aboutWordsPattern.hasMatch(lower) &&
-        !_speakerPattern.hasMatch(lower)) {
+    if (_isAboutWords(lower)) {
       return EmotionRead.none;
     }
     final tokens = _tokenPattern
@@ -575,7 +607,17 @@ class EmotionAnalysisService {
     }
     if (_griefPattern.hasMatch(lower)) add('grief', 3);
     for (final (emotion, pattern, weight) in _situations) {
-      if (pattern.hasMatch(lower)) add(emotion, weight);
+      final match = pattern.firstMatch(lower);
+      if (match == null) continue;
+      if (emotion == 'joy' && _askingPattern.hasMatch(lower)) continue;
+      final before = [
+        for (final m
+            in _tokenPattern.allMatches(lower.substring(0, match.start)))
+          m.group(0)!.replaceAll("'", ''),
+      ];
+      // "She never lied to me", "I don't feel like a bad mom".
+      if (_isNegated(before, before.length)) continue;
+      add(emotion, weight);
     }
 
     // Each distinct feeling emoji counts once; repeats ("😭😭😭") raise
