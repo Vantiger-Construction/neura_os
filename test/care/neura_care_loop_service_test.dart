@@ -43,6 +43,8 @@ void main() {
 
     final general = service.buildPlan(unsafe).primaryAction.guidance;
     expect(general, contains('local emergency services'));
+    // Without a known region, no single country's line is guessed.
+    expect(general, isNot(contains('988')));
     expect(
         service.buildPlan(unsafe, localeName: 'de-DE').primaryAction.guidance,
         general);
