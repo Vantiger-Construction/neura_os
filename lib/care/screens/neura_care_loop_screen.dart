@@ -8,6 +8,7 @@ import '../../reliability/safe_boot.dart';
 import '../models/neura_care_plan.dart';
 import '../services/neura_care_loop_service.dart';
 import '../../wearables/wearable_wellness_screen.dart';
+import 'care_mode_home_screen.dart';
 import 'clinic_contact_screen.dart';
 
 class NeuraCareLoopScreen extends StatefulWidget {
@@ -129,6 +130,15 @@ class _NeuraCareLoopScreenState extends State<NeuraCareLoopScreen> {
             ),
             icon: const Icon(Icons.spa_outlined),
             label: const Text('Help me through this'),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute<void>(
+                  builder: (_) => const CareModeHomeScreen()),
+            ),
+            icon: const Icon(Icons.menu_book_outlined),
+            label: const Text('Care Mode: playbooks and trusted contacts'),
           ),
           const SizedBox(height: 12),
           ValueListenableBuilder<bool>(
