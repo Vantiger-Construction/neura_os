@@ -158,6 +158,9 @@ extension _ChatOffers on _NeuraChatScreenState {
   /// Companion tools in one place, so the chat menu stays short.
   Future<void> _showCompanionTools() async {
     final onThisDay = ValueNotifier<bool>(NeuraOnThisDay.instance.enabled);
+    final dailyQuestion =
+        ValueNotifier<bool>(NeuraDailyQuestion.instance.enabled);
+    final breakBuddy = ValueNotifier<bool>(NeuraBreakBuddy.instance.enabled);
     final chosen = await showModalBottomSheet<Widget>(
       context: context,
       showDragHandle: true,
@@ -215,6 +218,30 @@ extension _ChatOffers on _NeuraChatScreenState {
                 ),
               ),
               tool(
+                Icons.auto_awesome,
+                'What lifts you',
+                'Patterns in your check-ins: sleep, days, words.',
+                const NeuraWhatLiftsYouScreen(),
+              ),
+              tool(
+                Icons.mail_outline,
+                'Unsent letter',
+                "Write what you'd never send, then let it go.",
+                const NeuraUnsentLetterScreen(),
+              ),
+              tool(
+                Icons.favorite_border,
+                'Compliment jar',
+                'Kind things people said, for harder days.',
+                const NeuraComplimentJarScreen(),
+              ),
+              tool(
+                Icons.lock_clock_outlined,
+                'Time capsule',
+                'Seal a message to open on a day you choose.',
+                const NeuraTimeCapsuleScreen(),
+              ),
+              tool(
                 Icons.palette_outlined,
                 'Mood gallery',
                 'Each week of check-ins becomes a painting.',
@@ -236,12 +263,46 @@ extension _ChatOffers on _NeuraChatScreenState {
                   },
                 ),
               ),
+              ValueListenableBuilder<bool>(
+                valueListenable: dailyQuestion,
+                builder: (context, value, _) => SwitchListTile(
+                  secondary: const Icon(Icons.help_outline),
+                  title: const Text('A question each day'),
+                  subtitle: const Text(
+                    'One thoughtful question; answers become journal '
+                    'entries. Skip any day.',
+                  ),
+                  value: value,
+                  onChanged: (next) async {
+                    dailyQuestion.value = next;
+                    await NeuraDailyQuestion.instance.setEnabled(next);
+                  },
+                ),
+              ),
+              ValueListenableBuilder<bool>(
+                valueListenable: breakBuddy,
+                builder: (context, value, _) => SwitchListTile(
+                  secondary: const Icon(Icons.self_improvement),
+                  title: const Text('Desk break buddy'),
+                  subtitle: const Text(
+                    'After 50 minutes with me open, a one-minute stretch '
+                    'break. Easy to snooze.',
+                  ),
+                  value: value,
+                  onChanged: (next) async {
+                    breakBuddy.value = next;
+                    await NeuraBreakBuddy.instance.setEnabled(next);
+                  },
+                ),
+              ),
             ]),
           ),
         );
       },
     );
     onThisDay.dispose();
+    dailyQuestion.dispose();
+    breakBuddy.dispose();
     if (chosen != null && mounted) await _openCompanionTool(chosen);
   }
 

@@ -266,6 +266,164 @@ extension _ChatNotes on _NeuraChatScreenState {
     );
   }
 
+  Future<void> _keepKindWords(String words) async {
+    final messenger = ScaffoldMessenger.of(context);
+    if (!_futureNotesAllowed) return;
+    String message;
+    try {
+      await NeuraFutureNotes.instance.add(
+        words,
+        kind: FutureNoteKind.compliment,
+      );
+      message = "Into the compliment jar. I'll keep it for a day you need it.";
+      if (mounted) setState(_controller.clear);
+    } on ArgumentError catch (error) {
+      message = '${error.message}';
+    } catch (_) {
+      message = 'That could not be saved on this device.';
+    }
+    if (!mounted) return;
+    messenger.showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// Gentle things that may be waiting when chat opens: a time capsule whose
+  /// day has come, a reach-out nudge after a heavy week, today's question.
+  Future<void> _offerOnOpen() async {
+    if (!_futureNotesAllowed || !mounted) return;
+    final prefs = NeuraPrefsCache.prefsOrNull;
+    if (prefs == null) return;
+    if (prefs.containsKey('neura.time_capsules.v1')) {
+      try {
+        final capsule = await NeuraTimeCapsules.instance.ready();
+        if (capsule != null && mounted) {
+          final sealed = MaterialLocalizations.of(context)
+              .formatMediumDate(capsule.sealedAt);
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            duration: const Duration(seconds: 20),
+            content: Text('A time capsule you sealed on $sealed is ready.'),
+            action: SnackBarAction(
+              label: 'Open it',
+              onPressed: () async {
+                final text = await NeuraTimeCapsules.instance.open(capsule.id);
+                if (text != null && mounted) {
+                  await showNeuraTimeCapsule(context, capsule, text);
+                }
+              },
+            ),
+          ));
+        }
+      } catch (_) {}
+    }
+    await _offerReachOut();
+    await _offerDailyQuestion();
+  }
+
+  Future<void> _offerReachOut() async {
+    try {
+      final contacts = TrustedContactsService.instance;
+      await contacts.load();
+      if (contacts.contacts.isEmpty) return;
+      await NeuraMoodWeatherService.instance.refresh();
+      final now = DateTime.now();
+      final person = NeuraReachOut.suggest(
+        contacts: contacts.contacts,
+        weather: NeuraMoodWeatherService.instance.weather.value,
+        now: now,
+        lastNudge: NeuraReachOut.lastNudge,
+      );
+      if (person == null || !mounted) return;
+      await NeuraReachOut.markNudged(now);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        duration: const Duration(seconds: 15),
+        content: Text(
+          'It has been a heavy week. Would a message to ${person.name} help?',
+        ),
+        action: SnackBarAction(
+          label: 'Ideas',
+          onPressed: () => unawaited(_showStarters(person.name)),
+        ),
+      ));
+    } catch (_) {}
+  }
+
+  Future<void> _showStarters(String name) => showDialog<void>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text('A few ways to start with $name'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final line in NeuraReachOut.starters(name))
+                ListTile(
+                  title: Text(line),
+                  trailing: IconButton(
+                    tooltip: 'Copy',
+                    icon: const Icon(Icons.copy),
+                    onPressed: () async {
+                      await Clipboard.setData(ClipboardData(text: line));
+                      if (dialog.mounted) Navigator.pop(dialog);
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Copied. Send it in your own way.'),
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('Not now'),
+            ),
+          ],
+        ),
+      );
+
+  Future<void> _offerDailyQuestion() async {
+    String? question;
+    try {
+      question = await NeuraDailyQuestion.instance.offer();
+    } catch (_) {
+      return;
+    }
+    if (question == null || !mounted) return;
+    final asked = question;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      duration: const Duration(seconds: 15),
+      content: Text("Today's question: $asked"),
+      action: SnackBarAction(
+        label: 'Answer',
+        onPressed: () => unawaited(_answerDailyQuestion(asked)),
+      ),
+    ));
+  }
+
+  Future<void> _answerDailyQuestion(String question) async {
+    final answer = await showDialog<String>(
+      context: context,
+      builder: (_) => _DailyQuestionDialog(question: question),
+    );
+    if (answer == null || answer.trim().isEmpty) return;
+    var saved = true;
+    try {
+      await NeuraDailyQuestion.instance.answer(answer);
+    } catch (_) {
+      // For example, journals still waiting to move to encrypted storage.
+      saved = false;
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(saved
+          ? 'Saved to your journal.'
+          : 'Your journal is not available right now, so that was not saved.'),
+    ));
+  }
+
   bool get _futureNotesAllowed =>
       !LocalProfileService.instance.enabled &&
       !SafeBoot.instance.safeMode.value;
@@ -315,11 +473,14 @@ extension _ChatNotes on _NeuraChatScreenState {
     final offered = note;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       duration: const Duration(seconds: 12),
-      content: Text(
-        offered.kind == FutureNoteKind.brightSpot
-            ? 'You once kept a bright spot for a day like this.'
-            : 'You once left yourself a note for a day like this.',
-      ),
+      content: Text(switch (offered.kind) {
+        FutureNoteKind.brightSpot =>
+          'You once kept a bright spot for a day like this.',
+        FutureNoteKind.compliment =>
+          'Someone once said something kind about you. Want to read it?',
+        FutureNoteKind.note =>
+          'You once left yourself a note for a day like this.',
+      }),
       action: SnackBarAction(
         label: 'Read it',
         onPressed: () => _showFutureNote(offered),
@@ -424,9 +585,11 @@ extension _ChatNotes on _NeuraChatScreenState {
     final delete = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(note.kind == FutureNoteKind.brightSpot
-            ? 'A bright spot you kept'
-            : 'From you, to you'),
+        title: Text(switch (note.kind) {
+          FutureNoteKind.brightSpot => 'A bright spot you kept',
+          FutureNoteKind.compliment => 'Kind words',
+          FutureNoteKind.note => 'From you, to you',
+        }),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -464,5 +627,49 @@ extension _ChatNotes on _NeuraChatScreenState {
         }
       }
     }
+  }
+}
+
+/// Owns its text controller, so closing the dialog cannot use a disposed one.
+class _DailyQuestionDialog extends StatefulWidget {
+  const _DailyQuestionDialog({required this.question});
+
+  final String question;
+
+  @override
+  State<_DailyQuestionDialog> createState() => _DailyQuestionDialogState();
+}
+
+class _DailyQuestionDialogState extends State<_DailyQuestionDialog> {
+  final _answer = TextEditingController();
+
+  @override
+  void dispose() {
+    _answer.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.question),
+      content: TextField(
+        controller: _answer,
+        autofocus: true,
+        minLines: 2,
+        maxLines: 6,
+        maxLength: NeuraDailyQuestion.maxAnswer,
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Skip today'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _answer.text),
+          child: const Text('Save to journal'),
+        ),
+      ],
+    );
   }
 }
