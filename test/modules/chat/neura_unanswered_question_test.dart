@@ -23,10 +23,11 @@ class _SlowOllama extends NeuraOllamaChat {
   int calls = 0;
 
   @override
-  Future<void> warm({
+  Future<bool> warm({
     required String system,
     List<Map<String, dynamic>> tools = const [],
-  }) async {}
+  }) async =>
+      true;
 
   @override
   Future<String> reply({

@@ -14,6 +14,9 @@ enum FutureNoteKind {
 
   /// A happy moment the user chose to keep when Neura offered.
   brightSpot,
+
+  /// Something kind someone said to the user ("kind words: ...").
+  compliment,
 }
 
 /// One note the user wrote to their future self, or a bright spot they kept.
@@ -214,8 +217,13 @@ class NeuraFutureNotes {
           final bt = b.lastOfferedAt ?? DateTime(0);
           final byOffer = at.compareTo(bt);
           if (byOffer != 0) return byOffer;
-          // A note written on purpose comes before a saved bright spot.
-          final byKind = a.kind.index.compareTo(b.kind.index);
+          // On a self-critical day, kind words from others come first;
+          // otherwise a note written on purpose, then a bright spot.
+          int rank(FutureNote note) =>
+              read.primary == 'shame' && note.kind == FutureNoteKind.compliment
+                  ? -1
+                  : note.kind.index;
+          final byKind = rank(a).compareTo(rank(b));
           return byKind != 0 ? byKind : a.createdAt.compareTo(b.createdAt);
         });
       if (ready.isEmpty) return null;
@@ -226,6 +234,25 @@ class NeuraFutureNotes {
       return chosen;
     });
   }
+
+  /// "kind words: ...", "compliment: ...", "someone said: ...". Returns the
+  /// words, or null when the message is not one.
+  static String? complimentFrom(String message) {
+    final match = RegExp(
+      r'^\s*(?:kind\s+words|compliment|someone\s+said)\s*[:\-–—]\s*',
+      caseSensitive: false,
+    ).firstMatch(message);
+    if (match == null) return null;
+    final text = message.substring(match.end).trim();
+    return text.isEmpty ? null : text;
+  }
+
+  /// Saved notes of one [kind], newest first.
+  Future<List<FutureNote>> ofKind(FutureNoteKind kind) async => (await list())
+      .where((note) => note.kind == kind)
+      .toList()
+      .reversed
+      .toList();
 
   /// Bright spots saved on [day], for the morning note.
   Future<List<String>> brightSpotsOn(DateTime day) async {

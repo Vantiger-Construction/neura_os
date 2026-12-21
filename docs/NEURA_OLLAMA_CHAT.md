@@ -109,7 +109,8 @@ performs its own model verification and memory admission.
 **Cancel check**, closing the dialog, backgrounding, window deactivation, Safe
 Mode or recovery cancel ownership and suppress late results. Safe Mode and
 recovery remain latched until restart. Readiness shares chat's native worker,
-so a busy worker is rejected rather than replaced. Metadata requests have a
+so an active reply is never replaced: the check is rejected. A silent warm-up
+is different: the check stops it and continues. Metadata requests have a
 three-second per-request deadline and a ten-second overall native deadline;
 Dart polling also has a twelve-second budget. No automatic retries occur.
 
@@ -175,8 +176,10 @@ the synthetic metadata, lifecycle and UI regressions.
   This display budget lets a bounded reply remain readable; it is separate from
   the smaller model-context budget. Selecting offline clears the current draft.
 - Inference uses physical CPU cores minus one (at least 2, at most 8) threads,
-  4,096 context tokens, 512 output tokens, a 300-second whole-reply deadline and
-  a 120-second stall timeout. System instructions (charter plus notes) are capped
+  4,096 context tokens, 512 output tokens, up to 600 seconds for the first
+  word (a cold load plus reading the prompt), a 120-second stall timeout after it
+  and a 900-second whole-request deadline. When free memory is low, a request is
+  admitted only if Ollama already holds a reviewed model. System instructions (charter plus notes) are capped
   at 8 KiB. Ollama tokenizes and may truncate to its context limit;
   byte limits are not exact token budgeting. Long/multilingual conversation
   quality and system-prompt retention require device validation.
@@ -186,7 +189,10 @@ the synthetic metadata, lifecycle and UI regressions.
   Cancellation closes Neura's HTTP request; Neura does not kill the separately
   managed Ollama process or guarantee instantaneous backend compute cessation.
   `keep_alive: "5m"` keeps the model loaded for five idle minutes so follow-up
-  turns skip the cold load; Ollama then unloads it. For four minutes after a
+  turns skip the cold load; Ollama then unloads it. With at least 14 GiB
+  installed, the standard model uses `"30m"` instead, because a cold start can
+  take over four minutes; it then holds about 3 GB for up to 30 idle minutes,
+  even after Neura closes. `ollama stop qwen3:4b-instruct` frees it. For four minutes after a
   delivered reply the 3.5 GiB available-RAM floor is not applied (the resident
   model already occupies that RAM); the 7 GiB installed floor always applies,
   and Safe Mode or shutdown end that window.
@@ -221,7 +227,7 @@ running the complete portable package.
 | --- | --- |
 | Installation and selection | Windows version/CPU, exact preview SHA and hash, Ollama version, `ollama list`, loopback-only listener, cloud-disabled configuration, and the Offline Ollama menu visible in this preview. |
 | First and repeated reply | Disconnect internet after manual setup. Record submit-to-complete-visible milliseconds for five short turns; also record submit-to-first-sentence and submit-to-first-speech milliseconds. Confirm Neura's identity, tone, room and audience framing. |
-| Memory and unload | Record total/available RAM before admission and during replies; combined Neura/Ollama/runner peak working set, paging and responsiveness; use `ollama ps` to confirm the model unloads about five minutes after the last reply. |
+| Memory and unload | Record total/available RAM before admission and during replies; combined Neura/Ollama/runner peak working set, paging and responsiveness; use `ollama ps` to confirm the model unloads about five minutes after the last reply (30 for the standard model with at least 14 GiB installed). |
 | Negative cases | Ollama closed, model missing/wrong/remote, incompatible daemon and insufficient available RAM: fixed local failure, offline remains selected, no cloud request or automatic download. |
 | Cancellation | During a slow reply test Stop/barge-in, focus loss, minimize, suspend, chat closure/navigation, Safe Mode, recovery and app exit. No stale reply or automatic restart; Safe Mode keeps microphone off and latches until restart. Separately observe how quickly the user-owned daemon stops computing. |
 | Privacy and support | No model access to selected sources/images/remembered personal context or automatic long-term chat-content writes. Existing local guardrails may read stored mood and save fixed support-event metadata; inspect those stores separately. Check offline bounds on ASCII/multibyte input and long sessions, and review uncertainty, unsupported beliefs, dependency pressure and crisis language with synthetic examples. |

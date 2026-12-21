@@ -17,6 +17,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:file_picker/file_picker.dart';
 
 import '../../avatar/conversation_presence_signal.dart';
+import '../../core/neura_mic_level.dart';
 import '../../avatar/avatar_globals.dart';
 import '../../avatar/avatar_registry.dart';
 import '../../avatar/avatar_view.dart';
@@ -38,6 +39,15 @@ import 'neura_bedtime_story_screen.dart';
 import 'neura_focus_together_screen.dart';
 import '../../mood/screens/neura_mood_gallery_screen.dart';
 import '../../services/neura_on_this_day.dart';
+import '../../services/neura_daily_question.dart';
+import '../../services/neura_time_capsules.dart';
+import '../../services/neura_reach_out.dart';
+import '../../services/neura_break_buddy.dart';
+import '../../care/services/trusted_contacts_service.dart';
+import '../../mood/services/neura_mood_weather.dart';
+import '../../mood/screens/neura_what_lifts_you_screen.dart';
+import 'neura_unsent_letter_screen.dart';
+import 'neura_keepsakes_screens.dart';
 import '../../services/neura_style_memory.dart';
 import '../../services/neura_morning_reflection.dart';
 import '../../startup/neura_prefs_cache.dart';
@@ -111,7 +121,8 @@ part 'neura_chat_screen_view.dart';
 /// Shown in Neura's bubble while an on-device (Ollama) reply is being
 /// generated. Those replies are not streamed and can take a minute or more.
 const String kOfflineThinkingText =
-    'Thinking on this device… offline replies can take a minute or two.';
+    'Thinking on this device… the first reply after opening me can take '
+    'several minutes. Later ones are much faster.';
 
 class NeuraChatScreen extends StatefulWidget {
   const NeuraChatScreen({
@@ -341,7 +352,69 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   Timer? _patienceTimer;
   bool _waitingForMore = false;
 
+  /// Nothing heard for this long after the microphone opens earns one hint.
+  static const _hearingHintAfter = Duration(seconds: 12);
+
+  /// A recognizer level at or below this is an empty input, not quiet speech.
+  static const _silentLevel = 0.02;
+
+  Timer? _hearingTimer;
+  double _loudest = 0;
+
+  /// The microphone worked once, or the hint was given: do not nag about it.
+  bool _hearingSettled = false;
+
+  void _noteMicLevel() {
+    if (NeuraMicLevel.I.value > _loudest) _loudest = NeuraMicLevel.I.value;
+  }
+
+  void _stopHearingWatch() {
+    _hearingTimer?.cancel();
+    _hearingTimer = null;
+    NeuraMicLevel.I.removeListener(_noteMicLevel);
+  }
+
+  /// The Windows recognizer waits forever when it hears nothing, so a muted
+  /// microphone looked the same as being ignored. Listening continues.
+  void _watchHearing(int session) {
+    _stopHearingWatch();
+    if (_hearingSettled || _notes.active.value) return;
+    _loudest = 0;
+    NeuraMicLevel.I.addListener(_noteMicLevel);
+    _hearingTimer = Timer(_hearingHintAfter, () {
+      _stopHearingWatch();
+      if (!_voiceSessionActive(session) ||
+          !_listening ||
+          _turnEnding ||
+          _notes.active.value) {
+        return;
+      }
+      _hearingSettled = true;
+      final source = _voiceInput;
+      // Only the system recognizer reports a level. For any other, silence
+      // proves nothing about the microphone.
+      final hasLevel = source is NeuraLocalSpeechInput ||
+          source is NeuraVoiceInputRouter && source.activeEngine == 'sapi';
+      final mic = !hasLevel
+          ? 'unknown'
+          : _loudest <= _silentLevel
+              ? 'silent'
+              : 'sound';
+      _showVoiceNotice(switch (mic) {
+        'silent' => ct("I'm not picking up any sound yet. If you're talking, "
+            "check that your microphone isn't muted or unplugged."),
+        'sound' => ct("I can hear sound, but I can't make out words yet. Try "
+            'speaking closer to the microphone, or type instead.'),
+        _ => ct("I haven't made out any words yet. If you're talking, check "
+            'your microphone, or type instead.'),
+      });
+      // Not "input": the log redacts keys that may hold content.
+      unawaited(AppLog.instance.info('voice_nothing_heard', {'mic': mic}));
+    });
+  }
+
   void _clearPatience() {
+    _stopHearingWatch();
     _patienceTimer?.cancel();
     _patienceTimer = null;
     _heard = '';
@@ -439,6 +512,9 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         (_) => unawaited(_offerOnThisDay()),
       );
     }
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => unawaited(_offerOnOpen()),
+    );
     if (NeuraPrefsCache.prefsOrNull?.containsKey(
           NeuraWorryParking.storageKey,
         ) ??
@@ -547,6 +623,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _routeVisible = current;
     _syncPresence();
     if (wasCurrent && !current) {
+      _stopWarmUp();
       _noteUnanswered('chat_covered');
       _clearThread();
       unawaited(_endConversation().catchError((_) {}));
@@ -782,6 +859,9 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _foreground = state == AppLifecycleState.resumed;
     _syncPresence();
     if (state != AppLifecycleState.resumed) {
+      // This also cancels a running warm-up. It restarts only when the person
+      // types or speaks again, never by itself.
+      _stopWarmUp();
       // On a computer, `inactive` only means another window was clicked. The
       // microphone and voice stop, but a written reply may finish.
       final finishReply = state == AppLifecycleState.inactive &&
@@ -804,14 +884,40 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     setState(() {
       _activeAgent = AgentSelectionService.instance.resolveAgent(room);
     });
+    _opened = true;
+    _warmOnOpen();
+  }
+
+  bool _opened = false;
+
+  /// A chat opened to talk starts loading at once: a cold first reply takes
+  /// minutes, far longer than typing a message. Reviewed drafts, companion
+  /// notes and voice openings still wait until the person types or speaks.
+  void _warmOnOpen() {
+    if (!_opened ||
+        !_routeVisible ||
+        widget.initialDraft != null ||
+        widget.initialCare != null ||
+        widget.startWithVoice ||
+        widget.listenNow) {
+      return;
+    }
+    _warmOffline();
   }
 
   String? _warmedPrompt;
   DateTime? _warmedAt;
+  bool _warming = false;
 
-  /// Loads the on-device model and pre-reads this room's offline prompt as
-  /// soon as the user starts typing or speaking, so the work overlaps with
-  /// composing the message. Opening chat alone stays silent. Only for the
+  void _stopWarmUp() {
+    _warmedPrompt = null;
+    if (_warming) NeuraOllamaChat.cancelWarmUp();
+    _warming = false;
+  }
+
+  /// Loads the on-device model and pre-reads this room's offline prompt when
+  /// chat opens, or when the user starts typing or speaking, so the work
+  /// overlaps with composing the message. Nothing is shown or spoken. Only for the
   /// selected offline route; Safe Mode, background and native admission
   /// checks still apply. Repeats only when the prompt changes or Ollama's
   /// keep-alive may have unloaded the model.
@@ -829,11 +935,23 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     }
     _warmedPrompt = prompt;
     _warmedAt = now;
-    unawaited(_ai.warmOffline(
+    _warming = true;
+    unawaited(_ai
+        .warmOffline(
       agentId: _activeAgent.id,
       roomId: room,
       conversationMode: _conversationMode,
-    ));
+    )
+        .then((ready) {
+      if (_warmedAt != now || _warmedPrompt != prompt) return;
+      _warming = false;
+      // A warm-up that did not finish may be tried again, but not on every
+      // keystroke while Ollama is closed.
+      if (!ready) {
+        _warmedAt =
+            DateTime.now().subtract(const Duration(minutes: 3, seconds: 50));
+      }
+    }));
   }
 
   void _onDraftChanged() {
@@ -873,6 +991,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     _disposed = true;
     _observedShell?.removeListener(_onShellChanged);
     _patienceTimer?.cancel();
+    _stopHearingWatch();
     // The banner lives on the app-wide messenger; it belongs to this screen.
     _reflectionBanner?.hideCurrentMaterialBanner();
     _presence.reset();
@@ -904,6 +1023,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     }
     _replyUpdates?.dispose();
     _replySpeech?.cancel();
+    _stopWarmUp();
     _ai.cancelActiveGeneration();
     unawaited(_tts.stop().catchError((_) {}));
     if (_listening || _startingListening || _voiceInput.isListening) {
@@ -1429,6 +1549,11 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
       await _parkWorry(worry);
       return;
     }
+    final kindWords = private ? NeuraFutureNotes.complimentFrom(text) : null;
+    if (kindWords != null) {
+      await _keepKindWords(kindWords);
+      return;
+    }
 
     final room = NeuraShell.of(context).room;
     if (_localOllama &&
@@ -1565,9 +1690,12 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     final useStreamSpeech =
         _speechEnabled && _tts.replySpeechMode == NeuraReplySpeechMode.streamed;
     _tts.setReplyLanguage(replyLanguage);
+    final holdSpeech = localOllama && _tts.waitsForOfflineReply;
     final speech = ReplySpeechQueue(
+      holdUntilFinished: holdSpeech,
       speak: (text) => _tts.speak(text).timeout(
-        const Duration(seconds: 45),
+        // A held reply is spoken whole, so it gets the whole-reply limit.
+        _tts.speechLimit(text, Duration(seconds: holdSpeech ? 120 : 45)),
         onTimeout: () async {
           // Only this reply's playback may be stopped, and a stop failure is
           // published by the service rather than thrown into the queue.
@@ -1695,6 +1823,18 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
           botLine.interrupted = true;
           botLine.failed = true;
         });
+        // Say what is actually wrong when it can be told. The reply stays
+        // busy for this short check, so Try again cannot collide with it.
+        final hint = await _ai.explainOfflineFailure();
+        unawaited(AppLog.instance.info('offline_failure_checked', {
+          'utterance_id': generationId,
+          'reason': hint?.code ?? 'check_unavailable',
+        }));
+        if (!mounted || _activeReplyId != generationId) return;
+        if (hint != null) {
+          setState(() => botLine.text = 'Offline reply unavailable. '
+              '${hint.advice} No cloud request was made.');
+        }
         if (_continuousMode) await _endConversation();
         return;
       }

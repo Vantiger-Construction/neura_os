@@ -135,8 +135,7 @@ class NeuraCareLoopService {
       title: 'Get human support now',
       guidance:
           'If you may act on thoughts of harming yourself or someone else, or '
-          'you are in immediate danger, call local emergency services now. In '
-          'the U.S. and its territories, call or text 988.',
+          'you are in immediate danger, call local emergency services now.',
       durationMinutes: 0,
     ),
     alternativeAction: NeuraCareAction(

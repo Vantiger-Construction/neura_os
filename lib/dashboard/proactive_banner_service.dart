@@ -9,6 +9,7 @@ import '../adaptive_intent/neura_outcome_store.dart';
 import '../after_storm/services/after_storm_service.dart';
 import '../cognitive/neura_bandwidth_engine.dart';
 import '../cognitive/neura_cognitive_state.dart';
+import '../constitution/neura_constitution_service.dart';
 import '../core/memory/memory_graph_service.dart';
 import '../intelligence/capability_registry.dart';
 import '../intelligence/initiative_source.dart';
@@ -271,7 +272,13 @@ class ProactiveBannerService {
     // reads during a single app-open pass.
     final recentMoods = await _recentMoodsOrEmpty();
     final candidates = <_BannerCandidate>[
-      ..._radar.scan(snapshot: snapshot, now: now).map(_radarBanner),
+      ..._radar
+          .scan(
+            snapshot: snapshot,
+            now: now,
+            constitution: NeuraConstitutionService.instance.current,
+          )
+          .map(_radarBanner),
       ..._initiative
           .scan(routine: routine, now: now)
           .where((candidate) => !_offeredInitiatives.containsKey(candidate.id))

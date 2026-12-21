@@ -352,6 +352,17 @@ fn environment(runtime: &Path) -> Result<ort::environment::Environment, EngineEr
     Ok(environment)
 }
 
+/// Options for one synthesis run. ONNX Runtime otherwise keeps the memory of
+/// the longest sentence spoken so far until the process ends: on the 2026-12
+/// test PC, 422 MB instead of 195 MB after a 12 s sentence, at the same speed.
+/// The local chat model needs that memory on small PCs.
+pub fn run_options() -> Result<ort::session::RunOptions, EngineError> {
+    let mut run = ort::session::RunOptions::new().map_err(|_| EngineError::Runtime)?;
+    // Only an optimization: speech must still work if a runtime rejects it.
+    let _ = run.set("memory.enable_memory_arena_shrinkage", "cpu:0");
+    Ok(run)
+}
+
 /// A loaded Kokoro model. Runs are serialized by `&mut self`.
 pub struct Engine {
     session: ort::session::Session,
@@ -573,7 +584,7 @@ mod tests {
             Engine::load(&dir.join(runtime), &dir.join("model_quantized.onnx")).unwrap();
         let voice = Voice::from_bytes(&std::fs::read(dir.join("af_heart.bin")).unwrap()).unwrap();
         let tokens = tokenize(&phonemizer().phonemize("Hi, I'm Neura.").unwrap());
-        let run = ort::session::RunOptions::new().unwrap();
+        let run = run_options().unwrap();
         let samples = engine.synthesize(&tokens, &voice, 1.0, &run).unwrap();
         let seconds = samples.len() as f32 / SAMPLE_RATE as f32;
         assert!((0.4..5.0).contains(&seconds), "{seconds}s");

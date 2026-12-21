@@ -168,6 +168,8 @@ extension _ChatVoice on _NeuraChatScreenState {
       _clearPatience();
       _voiceSub = _voiceInput.transcriptStream.listen((partial) {
         if (!_voiceSessionActive(session) || _turnEnding) return;
+        _hearingSettled = true;
+        _stopHearingWatch();
         // More speech arrived: whatever pause was running is over.
         _patienceTimer?.cancel();
         _patienceTimer = null;
@@ -219,6 +221,7 @@ extension _ChatVoice on _NeuraChatScreenState {
         return;
       }
       setState(() => _listening = true);
+      _watchHearing(session);
     } catch (_) {
       if (_voiceSessionActive(session)) {
         await _endConversation();

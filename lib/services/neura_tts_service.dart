@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import '../companion_tools/companion_privacy.dart';
 import 'dart:convert';
@@ -208,6 +209,36 @@ class NeuraTtsService with WidgetsBindingObserver {
   /// of the system voice. Off by default; set only from Voice settings.
   bool get kokoroSelected =>
       NeuraPrefsCache.prefsOrNull?.getBool(_kKokoroKey) ?? false;
+
+  /// Extra time per character for the offline voice, on top of the fixed
+  /// limit. Measured on a 4-core laptop CPU: 176 characters took 24 s to
+  /// synthesize and 10 s to play, so a long reply outlasts any fixed limit.
+  static const _kokoroTimePerCharacter = Duration(milliseconds: 300);
+
+  /// Whether the current reply is spoken by the offline voice. It speaks only
+  /// English; other languages keep the system voice.
+  bool get _replyUsesKokoro =>
+      kokoroSelected &&
+      (_replyLanguage ?? NeuraLanguage.en) == NeuraLanguage.en;
+
+  /// How long speaking [text] in the current reply may take before it counts
+  /// as stuck, given the fixed [base] limit for the system voice.
+  Duration speechLimit(String text, Duration base) =>
+      _replyUsesKokoro ? _kokoroLimit(text, base) : base;
+
+  static Duration _kokoroLimit(String text, Duration base) =>
+      base + _kokoroTimePerCharacter * text.length;
+
+  @visibleForTesting
+  static int? debugProcessorCount;
+
+  /// Whether the offline voice should wait until an on-device reply is fully
+  /// written. On a 4-core laptop CPU the two compete: a 63-character sentence
+  /// took 74 s to synthesize beside the model and 12 s alone.
+  bool get waitsForOfflineReply =>
+      !kIsWeb &&
+      _replyUsesKokoro &&
+      (debugProcessorCount ?? Platform.numberOfProcessors) <= 4;
 
   Future<void> setKokoroSelected(bool value) async {
     final prefs = NeuraPrefsCache.prefs;
@@ -1036,7 +1067,7 @@ class NeuraTtsService with WidgetsBindingObserver {
       _kokoroPlayback = playback;
       // Like the system voice, a reply that never reports done is cut off,
       // so a stuck player cannot keep her speaking or holding audio focus.
-      playback.deadline = Timer(_speechTimeout, () {
+      playback.deadline = Timer(_kokoroLimit(text, _speechTimeout), () {
         if (!identical(_playing, playback)) return;
         ++_speechGeneration;
         unawaited(_beginStop().catchError((_) {}));

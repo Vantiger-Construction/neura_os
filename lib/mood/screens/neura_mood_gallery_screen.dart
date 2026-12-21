@@ -1,13 +1,17 @@
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
 import '../../modules/mood/mood_models.dart';
 import '../../modules/mood/mood_store.dart';
 import '../../profiles/local_profile_service.dart';
+import '../services/neura_week_melody.dart';
 import '../widgets/neura_mood_painting.dart';
 
 /// A private gallery: one painting per week of mood check-ins, newest first.
@@ -147,6 +151,48 @@ class _PaintingView extends StatefulWidget {
 class _PaintingViewState extends State<_PaintingView> {
   final _boundary = GlobalKey();
   bool _saving = false;
+  AudioPlayer? _player;
+  File? _melodyFile;
+  bool _playing = false;
+
+  @override
+  void dispose() {
+    _player?.dispose();
+    final file = _melodyFile;
+    if (file != null) file.delete().ignore();
+    super.dispose();
+  }
+
+  /// Plays the week as a short melody, built on this device.
+  Future<void> _play() async {
+    if (_playing) {
+      await _player?.stop();
+      if (mounted) setState(() => _playing = false);
+      return;
+    }
+    try {
+      final file = _melodyFile ??= File(
+        '${(await getTemporaryDirectory()).path}'
+        '${Platform.pathSeparator}neura-week-melody.wav',
+      );
+      await file.writeAsBytes(
+        NeuraWeekMelody.wavFor(widget.painting.entries),
+        flush: true,
+      );
+      final player = _player ??= AudioPlayer()
+        ..onPlayerComplete.listen((_) {
+          if (mounted) setState(() => _playing = false);
+        });
+      await player.play(DeviceFileSource(file.path));
+      if (mounted) setState(() => _playing = true);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('The sound could not be played.'),
+        ));
+      }
+    }
+  }
 
   Future<void> _save() async {
     final boundary = _boundary.currentContext?.findRenderObject();
@@ -182,6 +228,11 @@ class _PaintingViewState extends State<_PaintingView> {
       appBar: AppBar(
         title: Text(widget.title),
         actions: [
+          IconButton(
+            tooltip: _playing ? 'Stop' : 'Play the sound of this week',
+            onPressed: _play,
+            icon: Icon(_playing ? Icons.stop : Icons.music_note_outlined),
+          ),
           IconButton(
             tooltip: 'Save image',
             onPressed: _saving ? null : _save,
