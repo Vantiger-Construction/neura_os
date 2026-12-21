@@ -185,6 +185,10 @@ class NeuraPersonalConstitution {
     );
   }
 
+  /// Whether [at] falls inside the person's work hours, read from its own
+  /// hour. Pass local time. Equal start and end mean no limit.
+  bool insideWorkHours(DateTime at) => _insideWorkHours(at.hour);
+
   bool _insideWorkHours(int hour) {
     if (workHoursStart == workHoursEnd) return true;
     if (workHoursStart < workHoursEnd) {
