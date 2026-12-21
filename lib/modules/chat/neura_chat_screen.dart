@@ -38,6 +38,15 @@ import 'neura_bedtime_story_screen.dart';
 import 'neura_focus_together_screen.dart';
 import '../../mood/screens/neura_mood_gallery_screen.dart';
 import '../../services/neura_on_this_day.dart';
+import '../../services/neura_daily_question.dart';
+import '../../services/neura_time_capsules.dart';
+import '../../services/neura_reach_out.dart';
+import '../../services/neura_break_buddy.dart';
+import '../../care/services/trusted_contacts_service.dart';
+import '../../mood/services/neura_mood_weather.dart';
+import '../../mood/screens/neura_what_lifts_you_screen.dart';
+import 'neura_unsent_letter_screen.dart';
+import 'neura_keepsakes_screens.dart';
 import '../../services/neura_style_memory.dart';
 import '../../services/neura_morning_reflection.dart';
 import '../../startup/neura_prefs_cache.dart';
@@ -440,6 +449,9 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         (_) => unawaited(_offerOnThisDay()),
       );
     }
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => unawaited(_offerOnOpen()),
+    );
     if (NeuraPrefsCache.prefsOrNull?.containsKey(
           NeuraWorryParking.storageKey,
         ) ??
@@ -1471,6 +1483,11 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     final worry = private ? NeuraWorryParking.worryFrom(text) : null;
     if (worry != null) {
       await _parkWorry(worry);
+      return;
+    }
+    final kindWords = private ? NeuraFutureNotes.complimentFrom(text) : null;
+    if (kindWords != null) {
+      await _keepKindWords(kindWords);
       return;
     }
 

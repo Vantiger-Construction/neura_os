@@ -184,3 +184,65 @@ to include. The model writes a calm 250-word story with nothing frightening
 or exciting; Neura reads it paragraph by paragraph in a slow, soft bedtime
 tone (each chunk stays well under the speech timeout), with a sleep timer of
 10, 20 or 30 minutes. Nothing is saved.
+
+# Fourth set: understanding and connection
+
+All are in chat menu → **Companion tools…** (screens and switches). None run
+in profile sessions, and none send their contents to a model.
+
+## What lifts you
+
+`NeuraMoodPatterns` looks at the last 90 days of check-ins once there are at
+least 14, and reports up to five plain-language patterns, each needing at
+least 5 check-ins on both sides of a comparison: mood after 7+ hours of
+sleep versus less, mood and energy moving together (r ≥ 0.45), brighter and
+heavier weekdays, mornings versus evenings, and words in check-in notes that
+show up on noticeably better days. Patterns, never rules or diagnoses.
+
+## Unsent letter
+
+Write the letter you would never send, with rotating gentle prompts. **Let
+it go** fades it into embers and keeps nothing; **Keep it sealed** stores it
+encrypted (`NeuraSealedStore`, up to 20). Letters never reach any AI. Crisis
+language always shows a support card (with grounding steps when the crisis
+playbooks are loaded) instead of burning or filing the letter away.
+
+## Sound of your week
+
+In the mood gallery, each painting has a play button. `NeuraWeekMelody`
+builds a short WAV on this device: one note per check-in on a C major
+pentatonic scale (pitch from mood, loudness from energy, length from sleep)
+over a quiet drone in the key of the week's average mood.
+
+## A question each day
+
+Off until switched on. One thoughtful question per day (30 in rotation),
+offered once when chat opens; an answer becomes that day's journal entry
+(`daily_question_YYYY-MM-DD`). Skipping is always fine.
+
+## Reach-out nudges
+
+When the mood weather is overcast or rain and the user has friend or family
+trusted contacts (professionals are left to the care tools), chat may
+suggest messaging one of them, at most every 5 days, with three short
+starter lines to copy. Neura never contacts anyone herself.
+
+## Desk break buddy
+
+Off until switched on. After 50 minutes with Neura in the foreground, her
+avatar stretches and a snackbar invites a one-minute break. **Done** starts a
+fresh interval; dismissing it asks again in 20 minutes. Only the on/off
+choice is stored.
+
+## Compliment jar
+
+"Kind words: ..." (or "compliment: ...", "someone said: ...") in chat, or
+the Compliment jar screen, keeps kind things people said, with the notes to
+future you (a `compliment` kind). On a self-critical day (the reader detects
+shame), a compliment is offered back before any other note.
+
+## Time capsule
+
+Write to your future self and choose a day up to 10 years ahead. The capsule
+is encrypted and its text is never listed until then; when its day comes,
+chat says it is ready and opens it on request.
