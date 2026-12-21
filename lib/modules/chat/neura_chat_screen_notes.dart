@@ -404,31 +404,10 @@ extension _ChatNotes on _NeuraChatScreenState {
   }
 
   Future<void> _answerDailyQuestion(String question) async {
-    final controller = TextEditingController();
     final answer = await showDialog<String>(
       context: context,
-      builder: (dialog) => AlertDialog(
-        title: Text(question),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          minLines: 2,
-          maxLines: 6,
-          maxLength: NeuraDailyQuestion.maxAnswer,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog),
-            child: const Text('Skip today'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialog, controller.text),
-            child: const Text('Save to journal'),
-          ),
-        ],
-      ),
+      builder: (_) => _DailyQuestionDialog(question: question),
     );
-    controller.dispose();
     if (answer == null || answer.trim().isEmpty) return;
     var saved = true;
     try {
@@ -648,5 +627,49 @@ extension _ChatNotes on _NeuraChatScreenState {
         }
       }
     }
+  }
+}
+
+/// Owns its text controller, so closing the dialog cannot use a disposed one.
+class _DailyQuestionDialog extends StatefulWidget {
+  const _DailyQuestionDialog({required this.question});
+
+  final String question;
+
+  @override
+  State<_DailyQuestionDialog> createState() => _DailyQuestionDialogState();
+}
+
+class _DailyQuestionDialogState extends State<_DailyQuestionDialog> {
+  final _answer = TextEditingController();
+
+  @override
+  void dispose() {
+    _answer.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.question),
+      content: TextField(
+        controller: _answer,
+        autofocus: true,
+        minLines: 2,
+        maxLines: 6,
+        maxLength: NeuraDailyQuestion.maxAnswer,
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Skip today'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _answer.text),
+          child: const Text('Save to journal'),
+        ),
+      ],
+    );
   }
 }
