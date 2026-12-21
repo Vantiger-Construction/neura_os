@@ -61,6 +61,13 @@ class LocalOwnerLogin {
     return key.extractBytes();
   }
 
+  /// Fresh password proof without altering credential or remember state,
+  /// for example before a parent changes Kids Mode games.
+  Future<bool> verify(String password) => verifyForMigration(password);
+
+  /// Whether an owner password is set on this device.
+  Future<bool> isConfigured() => _run(() async => await _read() != null);
+
   /// Fresh password proof without altering credential or remember state.
   Future<bool> verifyForMigration(String password) => _run(() async {
         final record = await _read();
