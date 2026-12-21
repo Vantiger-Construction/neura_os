@@ -9,6 +9,7 @@ import '../../neura_shell/models/neura_room_presence_profile.dart';
 import '../../neura_shell/widgets/neura_penthouse_scene.dart';
 import '../../mood/services/neura_mood_weather.dart';
 import '../../relationships/services/promise_garden.dart';
+import '../../services/neura_break_buddy.dart';
 import '../../neura_shell/widgets/neura_room_presence_avatar.dart';
 import '../../services/neura_companion_presence.dart';
 import '../../src/shell/shell_prefs.dart';
@@ -145,6 +146,41 @@ class _PresenceNavigationShellState extends State<PresenceNavigationShell> {
     unawaited(NeuraMoodWeatherService.instance.refresh());
     // The plant by the window shows the promises kept so far.
     unawaited(PromiseGardenService.instance.refresh());
+    NeuraBreakBuddy.instance.due.addListener(_onBreakDue);
+    NeuraBreakBuddy.instance.start();
+  }
+
+  @override
+  void dispose() {
+    NeuraBreakBuddy.instance.due.removeListener(_onBreakDue);
+    super.dispose();
+  }
+
+  /// Desk break buddy: a one-minute stretch invitation, easy to snooze.
+  void _onBreakDue() {
+    final buddy = NeuraBreakBuddy.instance;
+    if (!buddy.due.value || !mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) {
+      buddy.later();
+      return;
+    }
+    messenger
+        .showSnackBar(SnackBar(
+          duration: const Duration(minutes: 2),
+          content: const Text(
+            "We've been at it a while. A one-minute break? Look away from the "
+            'screen, roll your shoulders, have a sip of water.',
+          ),
+          action: SnackBarAction(label: 'Done', onPressed: buddy.tookBreak),
+        ))
+        .closed
+        .then((reason) {
+      // Dismissed without "Done": ask again a little later.
+      if (reason != SnackBarClosedReason.action && buddy.due.value) {
+        buddy.later();
+      }
+    });
   }
 
   @override
