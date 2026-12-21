@@ -33,10 +33,9 @@ it does not complete, save, or approve anything.
 
 ## 5. Safe multi-step actions
 
-`NeuraActionPlan` sequences already-reviewed Action Loom actions. It exposes
-one step at a time, cannot approve or execute, advances only after that exact
-step reports `executed`, and blocks rather than skipping a denied, expired,
-blocked, or failed step. Each side effect keeps its own fresh approval.
+Not shipped. A `NeuraActionPlan` sequencer was written but never connected to
+any screen, and was removed. Each Action Loom action still needs its own fresh
+approval; a multi-step plan needs its own reviewed approval screen first.
 
 ## 6. Offline intelligence
 
@@ -69,7 +68,7 @@ the accessibility safety switch force companion motion to Still.
 ## 10. Self-health dashboard
 
 Diagnostics now includes an expandable Companion health card for safety,
-voice, intelligence route, memory receipts, action plans, continuity, and the
+voice, intelligence route, memory receipts, continuity, and the
 avatar bridge. It is deliberately content-free and cannot export private data.
 
 ## Required device QA
