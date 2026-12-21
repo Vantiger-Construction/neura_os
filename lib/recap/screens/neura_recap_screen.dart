@@ -102,6 +102,10 @@ class _NeuraRecapScreenState extends State<NeuraRecapScreen> {
                   if (data.moodEntries.length >= 2) _trendChart(data),
                   const SizedBox(height: 16),
                   _highlightsCard(data),
+                  if (data.dreamCount > 0) ...[
+                    const SizedBox(height: 16),
+                    _dreamsCard(data),
+                  ],
                 ],
               ),
             ),
@@ -133,6 +137,31 @@ class _NeuraRecapScreenState extends State<NeuraRecapScreen> {
             ),
           ],
           borderData: FlBorderData(show: false),
+        ),
+      ),
+    );
+  }
+
+  Widget _dreamsCard(RecapData data) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Dream themes',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 12),
+            Text('Dreams logged: ${data.dreamCount}'),
+            if (data.dreamThemes.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text('Recurring themes: ${data.dreamThemes.join(', ')}'),
+            ],
+            if (data.dreamMood != 'unknown') ...[
+              const SizedBox(height: 4),
+              Text('Most common feel: ${data.dreamMood}'),
+            ],
+          ],
         ),
       ),
     );
