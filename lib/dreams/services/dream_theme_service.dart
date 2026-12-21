@@ -231,8 +231,25 @@ class DreamThemeService {
   Future<DreamThemeSummary> computeSummary({int days = 7}) async {
     await load();
     final cutoff = DateTime.now().subtract(Duration(days: days));
-    final recent = entries.where((d) => d.date.isAfter(cutoff)).toList();
+    return summarise(entries.where((d) => d.date.isAfter(cutoff)).toList());
+  }
 
+  /// Dreams from [from] (inclusive) to [to] (exclusive), for recaps.
+  Future<DreamThemeSummary> computeSummaryBetween(
+    DateTime from,
+    DateTime to,
+  ) async {
+    await load();
+    return summarise(
+      entries
+          .where((d) => !d.date.isBefore(from) && d.date.isBefore(to))
+          .toList(),
+    );
+  }
+
+  /// Top tags, mood and words of [recent]. Pure, so it can be tested alone.
+  @visibleForTesting
+  static DreamThemeSummary summarise(List<DreamEntry> recent) {
     if (recent.isEmpty) return const DreamThemeSummary.empty();
 
     // Tag frequency
