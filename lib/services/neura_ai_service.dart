@@ -1,5 +1,6 @@
 import '../companion_tools/companion_care_models.dart';
 import '../companion_tools/companion_privacy.dart';
+import '../neura_shell/app_map/neura_app_guide.dart';
 import 'dart:async';
 import 'dart:convert';
 import '../profiles/local_profile_service.dart';
@@ -428,6 +429,7 @@ class NeuraAiService {
         // Wit and knowledge guidance needs the cloud model and room in its
         // prompt; the on-device prompt is at its native byte limit.
         includePersonality: !localOllama,
+        includeAppGuide: !localOllama,
         conversationMode: conversationMode,
         // The on-device model has a much smaller context window.
         maxMemoryBytes: localOllama ? 1500 : null,
@@ -536,6 +538,18 @@ class NeuraAiService {
               utf8.encode('$base $extra').length <= NeuraOllamaChat.maxCueBytes
                   ? '$base $extra'.trim()
                   : base;
+        }
+        // A question about the app gets up to two matching screens from the
+        // fixed app map, in whatever room the cue has left.
+        if (newestUserTurn) {
+          final separator = cue.isEmpty ? '' : ' ';
+          final appHint = NeuraAppGuide.offlineHint(
+            history.last.text,
+            maxBytes: NeuraOllamaChat.maxCueBytes -
+                utf8.encode(cue).length -
+                separator.length,
+          );
+          if (appHint.isNotEmpty) cue = '$cue$separator$appHint';
         }
         if (offlineReference == null &&
             !profileSession &&

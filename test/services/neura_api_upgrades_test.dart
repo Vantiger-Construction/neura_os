@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:neuro_companion/neura_shell/app_map/neura_app_guide.dart';
 import 'package:neuro_companion/persona/models/neura_character_charter.dart';
 import 'package:neuro_companion/persona/services/neura_prompt_builder.dart';
 import 'package:neuro_companion/services/neura_ai_service.dart';
@@ -185,7 +186,8 @@ void main() {
           NeuraModelStreamTransport.anthropicSystem('Be kind.', 0), 'Be kind.');
     });
 
-    test('prompt builder prefix covers charter and personality only', () {
+    test('prompt builder prefix covers charter, personality and app guide only',
+        () {
       const charter = NeuraCharacterCharter.systemPrompt;
       const personality = NeuraCharacterCharter.personality;
       final cloud = '$charter\n\n$personality\n\nMood: calm.\n\nMemory: x';
@@ -197,6 +199,12 @@ void main() {
       expect(
         NeuraPromptBuilder.cacheablePrefixLength(offline),
         '$charter\n\n'.length,
+      );
+      final guided = '$charter\n\n$personality\n\n${NeuraAppGuide.full}'
+          '\n\nMood: calm.';
+      expect(
+        NeuraPromptBuilder.cacheablePrefixLength(guided),
+        '$charter\n\n$personality\n\n${NeuraAppGuide.full}\n\n'.length,
       );
       expect(NeuraPromptBuilder.cacheablePrefixLength('Mood first.'), 0);
     });
