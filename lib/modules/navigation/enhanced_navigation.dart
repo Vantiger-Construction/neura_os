@@ -448,8 +448,8 @@ typedef NeuraPaletteRouteOpener = void Function(
 
 /// The command palette, in [NeuraAppMap.palette] order. Titles, subtitles,
 /// keywords and routes come from the app map; this only adds the icon, the
-/// pinned flag and the widget each command opens.
-@visibleForTesting
+/// pinned flag and the widget each command opens. Neura's own screen
+/// opener reuses the same widgets (see neura_screen_targets.dart).
 List<PresenceCommand> buildNeuraPaletteCommands({
   required NeuraPaletteRouteOpener openRoute,
   required void Function(NeuraAppTab tab) openTab,
