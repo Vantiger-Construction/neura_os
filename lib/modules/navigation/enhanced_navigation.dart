@@ -64,6 +64,8 @@ import '../chat/neura_chat_screen.dart';
 import '../diagnostics/diagnostics_screen.dart';
 import 'presence_navigation_shell.dart';
 import '../camera_hawk/camera_hawk_screen.dart';
+import '../../wellness/wellness_practices_screen.dart';
+import '../../wellness/wellness_today_card.dart';
 
 class EnhancedNavigation extends StatefulWidget {
   const EnhancedNavigation({super.key});
@@ -77,7 +79,7 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
   Timer? _voiceStartupTimer;
   static const List<Widget> _destinationPages = <Widget>[
     SizedBox.shrink(),
-    OsShellHomeScreen(),
+    WellnessPracticesScreen(),
     NeuraCareLoopScreen(),
     _MemoryHub(),
     SettingsScreen(),
@@ -332,7 +334,7 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
       case 0:
         return NeuraRoom.penthouse;
       case 1:
-        return NeuraRoom.penthouse;
+        return NeuraRoom.moodDen;
       case 2:
         return NeuraRoom.moodDen;
       case 3:
@@ -382,7 +384,6 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
             subtitle:
                 'Routines, speech repair, paperwork, practice, decisions and more.',
             icon: Icons.handyman_outlined,
-            pinned: true,
             keywords: const [
               'routine',
               'practice',
@@ -438,6 +439,23 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
           onSelected: _openVoice,
         ),
         PresenceCommand(
+          id: 'practices',
+          title: 'Practices',
+          subtitle: 'Breathing, grounding, reflection and small steps.',
+          icon: Icons.self_improvement,
+          keywords: const <String>[
+            'practice',
+            'breathe',
+            'breathing',
+            'grounding',
+            'calm',
+            'self care',
+            'wellness'
+          ],
+          pinned: true,
+          onSelected: () => _onTab(1),
+        ),
+        PresenceCommand(
           id: 'care-loop',
           title: 'Neura Care Loop',
           subtitle: 'Notice, steady, and choose one next step.',
@@ -478,8 +496,8 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
           subtitle: 'Reflection, Care, Dreams, Mirror, Persona, and Kids.',
           icon: Icons.holiday_village_outlined,
           keywords: const <String>['rooms', 'spaces', 'world'],
-          pinned: true,
-          onSelected: () => _onTab(1),
+          onSelected: () =>
+              _openRoute('/spaces', (_) => const OsShellHomeScreen()),
         ),
         PresenceCommand(
           id: 'daily-plan',
@@ -487,7 +505,6 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
           subtitle: 'Preview a private checklist and track your progress.',
           icon: Icons.checklist,
           keywords: const <String>['daily', 'goal', 'steps', 'plan'],
-          pinned: true,
           onSelected: () => _openRoute(
               '/care/daily-plan', (_) => const NeuraDailyPlanScreen()),
         ),
@@ -742,7 +759,14 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
                 commands: _commandCatalog,
                 status: _presenceStatus(),
                 now: const ProactiveBannerCard(),
-                support: const WellbeingHomeCard(),
+                support: const Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    WellnessTodayCard(),
+                    SizedBox(height: 16),
+                    WellbeingHomeCard(),
+                  ],
+                ),
                 onOpenNeura: _openChat,
                 onListen: _openVoice,
                 listenOnOpen: NeuraStartupVoiceSetup.supported
@@ -770,7 +794,7 @@ class _MemoryHub extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Memory')),
+      appBar: AppBar(title: const Text('Journal')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
