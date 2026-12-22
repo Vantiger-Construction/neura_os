@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:neuro_companion/neura_shell/app_map/neura_app_guide.dart';
 import 'package:neuro_companion/persona/models/neura_audience.dart';
 import 'package:neuro_companion/persona/models/neura_character_charter.dart';
 import 'package:neuro_companion/persona/services/neura_audience_service.dart';
@@ -55,6 +56,29 @@ void main() {
     // The permanent charter still comes first and keeps precedence.
     expect(cloud.indexOf('heart of gold'),
         lessThan(cloud.indexOf('dry, playful wit')));
+  });
+
+  test(
+      'the app guide reaches the prompt only when asked for (cloud chat), '
+      'inside the cacheable head', () async {
+    final cloud = await NeuraPromptBuilder.instance.buildSystemMessage(
+      module: 'penthouse',
+      includePersonality: true,
+      includeAppGuide: true,
+    );
+    final local = await NeuraPromptBuilder.instance.buildSystemMessage(
+      module: 'penthouse',
+      includeCurrentMood: false,
+    );
+    expect(cloud, contains(NeuraAppGuide.full));
+    expect(local, isNot(contains('Screens of your app')));
+    expect(
+      NeuraPromptBuilder.cacheablePrefixLength(cloud),
+      '${NeuraCharacterCharter.systemPrompt}\n\n'
+              '${NeuraCharacterCharter.personality}\n\n'
+              '${NeuraAppGuide.full}\n\n'
+          .length,
+    );
   });
 
   test('an unrecognized module hint does not throw and adds no module text',
