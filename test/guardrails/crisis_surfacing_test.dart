@@ -131,10 +131,33 @@ void main() {
     });
 
     test('unknown regions and bare languages use the global fallback', () {
-      for (final locale in [null, '', 'en', 'de-DE', 'ca', 'ca-ES', 'en-001']) {
+      for (final locale in [null, '', 'en', 'de-AT', 'ca', 'ca-AD', 'en-001']) {
         expect(SupportResources.forLocale(locale), contains('local emergency'),
             reason: '$locale');
       }
+    });
+
+    test('the lines added on 2026-12-22 name their service and 112', () {
+      const expected = <String, String>{
+        'de-DE': '0800 111 0 111',
+        'fr-FR': '3114',
+        'es-ES': '024',
+        'nl-NL': '113',
+        'en-IN': '14416',
+        'hi-IN': '14416',
+      };
+      for (final entry in expected.entries) {
+        final message = SupportResources.forLocale(entry.key);
+        expect(message, contains(entry.value), reason: entry.key);
+        expect(message, contains('call 112'), reason: entry.key);
+        expect(message, isNot(contains('988')), reason: entry.key);
+      }
+      // Catalan in Spain gets Spain's line, never Canada's.
+      expect(SupportResources.forLocale('ca-ES'), contains('024'));
+      expect(SupportResources.forLocale('ca-ES'), isNot(contains('9-8-8')));
+      // Language alone still never picks a country.
+      expect(SupportResources.forLocale('fr'), contains('local emergency'));
+      expect(SupportResources.forLocale('es-MX'), contains('local emergency'));
     });
 
     test('a script subtag does not hide the region', () {
