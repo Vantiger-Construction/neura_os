@@ -35,6 +35,7 @@ import '../../modules/quests/quest_mode_screen.dart';
 import '../../modules/support/support_center_screen.dart';
 import '../../modules/support/wellbeing_home_card.dart';
 import '../../modules/support/human_support_screen.dart';
+import '../../modules/support/get_help_frame.dart';
 import '../../modules/timeline/life_timeline_screen.dart';
 import '../../modules/vault/memory_vault_screen.dart';
 import '../../os_shell/screens/os_shell_home_screen.dart';
@@ -312,9 +313,14 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
     if (room != null && shell != null && shell.isLoaded) {
       unawaited(shell.setRoom(room));
     }
+    final urgent = routeName == NeuraAppMap.byId('urgent-human-support').route;
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: builder,
+        // Every screen opened from the tabs keeps "Get help now" in reach,
+        // except urgent support itself.
+        builder: urgent
+            ? builder
+            : (context) => GetHelpFrame(child: builder(context)),
         settings: RouteSettings(name: routeName),
       ),
     );
