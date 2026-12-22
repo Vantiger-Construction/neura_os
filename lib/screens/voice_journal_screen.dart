@@ -1,3 +1,4 @@
+import '../modules/support/crisis_support_prompt.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -233,6 +234,7 @@ class _VoiceJournalScreenState extends State<VoiceJournalScreen>
           _saveStatus = 'Saved earlier transcript. Unsaved edits remain.';
         }
       });
+      unawaited(CrisisSupportPrompt.afterSave(context, text));
     } catch (_) {
       if (!recordsAccessible) return;
       setState(
