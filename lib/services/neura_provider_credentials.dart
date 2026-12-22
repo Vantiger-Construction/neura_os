@@ -1,3 +1,4 @@
+import '../core/neura_offline_only.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -75,10 +76,11 @@ class NeuraProviderCredentials {
   Future<void> _operationQueue = Future<void>.value();
 
   bool get isInitialized => _initialized;
-  bool get hasKey => !_writesSuspended && _apiKey.isNotEmpty;
+  bool get hasKey => apiKey.isNotEmpty;
 
   /// Returns the in-memory key. It is intentionally never exposed by the UI.
-  String get apiKey => _writesSuspended ? '' : _apiKey;
+  String get apiKey =>
+      _writesSuspended || NeuraOfflineOnly.enforced ? '' : _apiKey;
 
   Future<void> initialize() {
     if (_writesSuspended || _clearInProgress) {
