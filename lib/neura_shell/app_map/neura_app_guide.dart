@@ -86,13 +86,16 @@ abstract final class NeuraAppGuide {
     return note;
   }
 
+  /// Words too common in any message to point at a screen.
+  static const Set<String> _ignoredWords = <String>{'you', 'your'};
+
   /// The screens whose title or keywords appear in [message], best first.
   static List<NeuraAppScreen> matching(String message) {
     final text = message.toLowerCase();
     final words = RegExp(r"[a-z0-9']+")
         .allMatches(text)
         .map((m) => m.group(0)!)
-        .where((w) => w.length > 2)
+        .where((w) => w.length > 2 && !_ignoredWords.contains(w))
         .toSet();
     final scored = <({NeuraAppScreen screen, int score, int order})>[];
     for (final (order, screen) in NeuraAppMap.screens.indexed) {
@@ -105,7 +108,11 @@ abstract final class NeuraAppGuide {
         if (k.contains(' ') ? text.contains(k) : words.contains(k)) score += 1;
       }
       // Someone looking for help in a hard moment sees support first.
-      if (score > 0 && screen.area == NeuraAppArea.safety) score += 2;
+      if (score > 0 &&
+          screen.area == NeuraAppArea.safety &&
+          screen.tab == null) {
+        score += 2;
+      }
       if (score > 0) scored.add((screen: screen, score: score, order: order));
     }
     scored.sort((a, b) => a.score != b.score
