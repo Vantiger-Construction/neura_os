@@ -51,11 +51,13 @@ void main() {
       }
     });
 
-    test('states that Neura cannot open screens herself', () {
+    test('limits what Neura opens and does herself', () {
+      expect(guide, contains('one screen per reply'));
+      expect(guide, contains('never open them, only describe them'));
       expect(
           guide,
-          contains('you cannot open screens, press buttons or '
-              'change settings yourself'));
+          contains('You cannot press buttons, save or change '
+              'settings yourself'));
       expect(guide, contains('Never invent screens'));
     });
 

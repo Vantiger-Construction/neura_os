@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:neuro_companion/neura_shell/app_map/neura_app_map.dart';
 import 'package:neuro_companion/services/neura_chat_policy.dart';
 
 void main() {
@@ -19,6 +20,26 @@ void main() {
           reason: roomId,
         );
       }
+    });
+
+    test('Neura can open screens from every room, but only open ones', () {
+      final expected = [for (final s in NeuraAppMap.openable) s.id];
+      for (final roomId in NeuraChatPolicy.knownRoomIds) {
+        final policy = NeuraChatPolicy.forRoom(roomId);
+        expect(policy.allowsTool(NeuraChatPolicy.openScreen), isTrue,
+            reason: roomId);
+        final tool = NeuraChatPolicy.advertisedTools(policy)
+            .singleWhere((t) => t['name'] == NeuraChatPolicy.openScreen);
+        final schema = tool['input_schema'] as Map<String, dynamic>;
+        final screen = (schema['properties'] as Map)['screen'] as Map;
+        expect(screen['enum'], expected, reason: roomId);
+      }
+      expect(expected, isNot(contains('controls')));
+      expect(expected, isNot(contains('money')));
+      expect(expected, isNot(contains('talk-voice')));
+      expect(expected, isNot(contains('talk')));
+      expect(expected, contains('mood-history'));
+      expect(expected, contains('urgent-human-support'));
     });
 
     test('legacy vault remains persistent', () {

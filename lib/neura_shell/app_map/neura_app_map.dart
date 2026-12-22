@@ -556,6 +556,16 @@ abstract final class NeuraAppMap {
   /// The screen pushed under [route], if the map lists one.
   static NeuraAppScreen? byRoute(String route) => _byRoute[route];
 
+  /// The screens Neura may open herself with the `open_screen` tool: those
+  /// marked [NeuraScreenAccess.open] that are pushed as routes, except the
+  /// chat she is already talking in.
+  static Iterable<NeuraAppScreen> get openable => screens.where(
+        (screen) =>
+            screen.access == NeuraScreenAccess.open &&
+            screen.route != null &&
+            screen.id != 'talk',
+      );
+
   /// The screens the command palette lists, in order.
   static Iterable<NeuraAppScreen> get palette =>
       screens.where((screen) => screen.inPalette);
