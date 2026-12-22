@@ -61,6 +61,7 @@ class NeuraAppScreen {
     required this.access,
     this.route,
     this.tab,
+    this.voicePhrase,
     this.keywords = const <String>[],
     this.private = false,
     this.inPalette = true,
@@ -81,6 +82,9 @@ class NeuraAppScreen {
 
   /// The home tab that shows the screen, if it lives in a tab.
   final NeuraAppTab? tab;
+
+  /// The chat voice command that opens the screen, if there is one.
+  final String? voicePhrase;
   final List<String> keywords;
 
   /// Whether the screen shows a person's own entries (journal, moods,
@@ -129,6 +133,7 @@ abstract final class NeuraAppMap {
       area: NeuraAppArea.care,
       access: NeuraScreenAccess.open,
       route: '/care/mood-check-in',
+      voicePhrase: 'open mood check-in',
       keywords: <String>['mood', 'feeling', 'check in'],
     ),
     NeuraAppScreen(
@@ -138,6 +143,7 @@ abstract final class NeuraAppMap {
       area: NeuraAppArea.reflect,
       access: NeuraScreenAccess.open,
       route: '/memory/journal-prompt',
+      voicePhrase: 'open journal',
       keywords: <String>['journal', 'write', 'reflection'],
       private: true,
     ),
@@ -210,6 +216,7 @@ abstract final class NeuraAppMap {
       area: NeuraAppArea.care,
       access: NeuraScreenAccess.open,
       route: '/care/mood-history',
+      voicePhrase: 'open mood history',
       keywords: <String>['mood', 'history', 'trend'],
       private: true,
     ),
@@ -230,6 +237,7 @@ abstract final class NeuraAppMap {
       area: NeuraAppArea.reflect,
       access: NeuraScreenAccess.open,
       route: '/memory/weekly-review',
+      voicePhrase: 'open weekly review',
       keywords: <String>['week', 'review', 'coach'],
       private: true,
     ),
@@ -260,6 +268,7 @@ abstract final class NeuraAppMap {
       area: NeuraAppArea.memory,
       access: NeuraScreenAccess.open,
       route: '/memory/timeline',
+      voicePhrase: 'open timeline',
       keywords: <String>['life', 'timeline', 'memory'],
       private: true,
     ),
@@ -280,6 +289,7 @@ abstract final class NeuraAppMap {
       area: NeuraAppArea.joy,
       access: NeuraScreenAccess.open,
       route: '/spaces/quests',
+      voicePhrase: 'open quests',
       keywords: <String>['quest', 'goal', 'momentum'],
     ),
     NeuraAppScreen(
@@ -289,7 +299,7 @@ abstract final class NeuraAppMap {
       area: NeuraAppArea.joy,
       access: NeuraScreenAccess.open,
       route: '/spaces/pay-it-forward',
-      keywords: <String>['kindness', 'social', 'streak'],
+      keywords: <String>['kindness', 'kind act', 'social', 'streak'],
     ),
     NeuraAppScreen(
       id: 'jokes',
@@ -407,6 +417,7 @@ abstract final class NeuraAppMap {
       area: NeuraAppArea.settings,
       access: NeuraScreenAccess.guideOnly,
       route: '/settings',
+      voicePhrase: 'open settings',
       keywords: <String>['settings', 'privacy', 'export', 'wipe'],
     ),
     // The home tabs themselves.
@@ -468,6 +479,7 @@ abstract final class NeuraAppMap {
       area: NeuraAppArea.care,
       access: NeuraScreenAccess.open,
       route: '/care/guided-support',
+      voicePhrase: 'help me through this',
       keywords: <String>['support', 'guided', 'hard moment'],
       inPalette: false,
     ),
@@ -478,6 +490,7 @@ abstract final class NeuraAppMap {
       area: NeuraAppArea.reflect,
       access: NeuraScreenAccess.open,
       route: '/memory/dream-calendar',
+      voicePhrase: 'open dream journal',
       keywords: <String>['dream', 'journal', 'calendar'],
       private: true,
       inPalette: false,
@@ -489,6 +502,7 @@ abstract final class NeuraAppMap {
       area: NeuraAppArea.memory,
       access: NeuraScreenAccess.open,
       route: '/memory/notes',
+      voicePhrase: 'open my notes',
       keywords: <String>['notes', 'note'],
       private: true,
       inPalette: false,
@@ -500,6 +514,7 @@ abstract final class NeuraAppMap {
       area: NeuraAppArea.plan,
       access: NeuraScreenAccess.open,
       route: '/settings/focus',
+      voicePhrase: 'open focus',
       keywords: <String>['focus', 'work', 'concentrate'],
       inPalette: false,
     ),
@@ -510,6 +525,7 @@ abstract final class NeuraAppMap {
       area: NeuraAppArea.settings,
       access: NeuraScreenAccess.guideOnly,
       route: '/settings/voice',
+      voicePhrase: 'open voice settings',
       keywords: <String>['voice', 'speech', 'microphone'],
       inPalette: false,
     ),
@@ -520,6 +536,7 @@ abstract final class NeuraAppMap {
       area: NeuraAppArea.settings,
       access: NeuraScreenAccess.guideOnly,
       route: '/settings/accessibility',
+      voicePhrase: 'open accessibility',
       keywords: <String>['accessibility', 'text size', 'motion'],
       inPalette: false,
     ),
@@ -530,6 +547,7 @@ abstract final class NeuraAppMap {
       area: NeuraAppArea.settings,
       access: NeuraScreenAccess.guideOnly,
       route: '/settings/themes',
+      voicePhrase: 'open themes',
       keywords: <String>['theme', 'colors', 'appearance'],
       inPalette: false,
     ),
@@ -540,6 +558,7 @@ abstract final class NeuraAppMap {
       area: NeuraAppArea.settings,
       access: NeuraScreenAccess.guideOnly,
       route: '/settings/privacy',
+      voicePhrase: 'open privacy',
       keywords: <String>['privacy', 'data', 'consent'],
       inPalette: false,
     ),
@@ -550,6 +569,7 @@ abstract final class NeuraAppMap {
       area: NeuraAppArea.settings,
       access: NeuraScreenAccess.guideOnly,
       route: '/settings/notifications',
+      voicePhrase: 'open notifications',
       keywords: <String>['notifications', 'reminders'],
       inPalette: false,
     ),
@@ -560,7 +580,8 @@ abstract final class NeuraAppMap {
       area: NeuraAppArea.settings,
       access: NeuraScreenAccess.open,
       route: '/settings/help',
-      keywords: <String>['help', 'how to', 'guide'],
+      voicePhrase: 'open help',
+      keywords: <String>['how to', 'guide', 'instructions'],
       inPalette: false,
     ),
   ];
