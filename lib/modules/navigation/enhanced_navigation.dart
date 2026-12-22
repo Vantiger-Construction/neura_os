@@ -59,6 +59,8 @@ import '../../services/neura_startup_voice_prefs.dart';
 import '../../services/neura_startup_voice_setup.dart';
 import '../../src/modules/legacy/legacy_deadman_service.dart';
 import '../../widgets/ambient_recording_badge.dart';
+import '../../wellness/wellness_practices_screen.dart';
+import '../../wellness/wellness_today_card.dart';
 import '../../src/modules/legacy/legacy_home_screen.dart';
 import '../../src/modules/settings/settings.dart';
 import '../chat/neura_chat_screen.dart';
@@ -416,7 +418,14 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
                 commands: _commandCatalog,
                 status: _presenceStatus(),
                 now: const ProactiveBannerCard(),
-                support: const WellbeingHomeCard(),
+                support: const Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    WellnessTodayCard(),
+                    SizedBox(height: 16),
+                    WellbeingHomeCard(),
+                  ],
+                ),
                 onOpenNeura: _openChat,
                 onListen: _openVoice,
                 listenOnOpen: NeuraStartupVoiceSetup.supported
@@ -525,6 +534,11 @@ List<PresenceCommand> buildNeuraPaletteCommands({
           ),
         ),
       ),
+    ),
+    command(
+      'practices',
+      Icons.air,
+      route('practices', (_) => const WellnessPracticesScreen()),
     ),
     command(
       'support',
@@ -728,6 +742,7 @@ List<Widget> buildNeuraTabPages(List<PresenceCommand> commands) {
             'urgent-human-support',
             'support',
             'wellbeing',
+            'practices',
           ]),
         ),
         ('Settings', pick(const <String>['controls'])),
