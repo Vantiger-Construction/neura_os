@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import '../support/crisis_support_prompt.dart';
 import 'package:flutter/material.dart';
 
 import '../../reliability/safe_boot.dart';
@@ -113,7 +116,12 @@ class _MoodCheckInScreenState extends State<MoodCheckInScreen>
     try {
       await (widget.save ?? MoodStore.instance.add)(entry);
       if (!_currentAction(epoch)) return;
-      Navigator.of(context).pop(true);
+      // This screen closes on save, so support opens over the screen below.
+      final navigator = Navigator.of(context);
+      navigator.pop(true);
+      if (entry.note.isNotEmpty) {
+        unawaited(CrisisSupportPrompt.afterSave(navigator.context, entry.note));
+      }
     } catch (error) {
       if (!_currentAction(epoch)) return;
       setState(() {
