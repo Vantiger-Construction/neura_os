@@ -333,8 +333,10 @@ extension _ChatVoice on _NeuraChatScreenState {
   }
 
   Future<void> _settleScreenOpen(String generationId) async {
-    final screen = _screenOpener.settle(generationId);
-    if (screen == null || !mounted) return;
+    final request = _screenOpener.settle(generationId);
+    if (request == null || !mounted) return;
+    final screen = request.screen;
+    final draft = request.draft;
     // The person is in another window or has moved on: they win.
     bool stillHere() =>
         mounted &&
@@ -343,7 +345,9 @@ extension _ChatVoice on _NeuraChatScreenState {
         !SafeBoot.instance.safeMode.value &&
         (ModalRoute.of(context)?.isCurrent ?? false);
     if (!stillHere()) return;
-    final target = neuraScreenTarget(screen.id);
+    final target = draft == null
+        ? neuraScreenTarget(screen.id)
+        : neuraActivityTarget(draft);
     if (target == null) return;
     try {
       final navigator = Navigator.of(context);
@@ -356,15 +360,18 @@ extension _ChatVoice on _NeuraChatScreenState {
         builder: target.builder,
       );
       unawaited(navigator.push(route));
-      await AppLog.instance.info('open_screen', {
-        'screen': screen.id,
-        'self_directed': true,
-      });
+      await AppLog.instance.info(
+        draft == null ? 'open_screen' : 'start_activity',
+        {'screen': screen.id, 'self_directed': true},
+      );
       messenger
         ..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
-            content: Text('Neura opened ${screen.title}.'),
+            content: Text(draft == null
+                ? 'Neura opened ${screen.title}.'
+                : 'Neura started ${screen.title} with a draft. Nothing is '
+                    'saved until you tap Save.'),
             behavior: SnackBarBehavior.floating,
             action: SnackBarAction(
               label: 'Undo',

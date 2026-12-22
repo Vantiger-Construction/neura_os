@@ -12,6 +12,7 @@ class JournalPromptScreen extends StatefulWidget {
     LocalJournalStore? journalStore,
     DateTime Function()? now,
     String Function(DateTime time)? entryIdFactory,
+    this.draftResponse,
   })  : _promptService = promptService,
         _journalStore = journalStore,
         _now = now,
@@ -21,6 +22,10 @@ class JournalPromptScreen extends StatefulWidget {
   final LocalJournalStore? _journalStore;
   final DateTime Function()? _now;
   final String Function(DateTime time)? _entryIdFactory;
+
+  /// Opening words Neura suggested. Used only when today's response is
+  /// still empty, and saved only when the person taps Save.
+  final String? draftResponse;
 
   @override
   State<JournalPromptScreen> createState() => _JournalPromptScreenState();
@@ -69,7 +74,8 @@ class _JournalPromptScreenState extends State<JournalPromptScreen>
     if (!recordsAccessible) return;
     final history = await _loadHistory();
     if (!recordsAccessible) return;
-    _controller.text = response;
+    final draft = widget.draftResponse?.trim() ?? '';
+    _controller.text = response.isEmpty && draft.isNotEmpty ? draft : response;
     setState(() {
       _prompt = prompt;
       _entryId = entryId;

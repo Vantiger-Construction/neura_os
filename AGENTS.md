@@ -36,7 +36,10 @@ more specific instructions in a touched directory also apply.
   two maintainer-approved exceptions: Neura may move between rooms on her own
   through `dispatch_intent` (`NeuraRoomMover`), and may open one screen per
   reply through `open_screen` (`NeuraScreenOpener`), limited to screens the
-  app map (`NeuraAppMap.openable`) marks as open to her. Either action waits
+  app map (`NeuraAppMap.openable`) marks as open to her. `start_activity`
+  opens a mood check-in, journal prompt or day plan the same way with her
+  bounded draft (`NeuraActivityDraft`) in its fields; nothing is saved until
+  the person taps Save on that screen. Either action waits
   for the reply that asked for it to finish, is dropped if that reply is
   stopped or fails or the person has moved on, never happens in Safe Mode,
   and is shown with an Undo. Opening a screen never shares its contents with

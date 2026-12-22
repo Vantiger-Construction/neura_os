@@ -1,6 +1,10 @@
 import 'package:flutter/widgets.dart';
 
 import '../../neura_shell/app_map/neura_app_map.dart';
+import '../../neura_shell/neura_activity_draft.dart';
+import '../../planning/neura_daily_plan_screen.dart';
+import '../../screens/journal_prompt_screen.dart';
+import '../mood/mood_checkin_screen.dart';
 import '../../services/neura_voice_command.dart';
 import '../chat/neura_voice_destinations.dart';
 import 'enhanced_navigation.dart';
@@ -44,4 +48,34 @@ NeuraScreenTarget? neuraScreenTarget(String id) {
     }
   }
   return null;
+}
+
+/// How to start [draft]'s activity: its app-map screen with the draft in
+/// its fields. Null when Neura may not open that screen.
+NeuraScreenTarget? neuraActivityTarget(NeuraActivityDraft draft) {
+  final screen = NeuraAppMap.openable
+      .where((s) => s.id == draft.activity.screenId)
+      .firstOrNull;
+  final route = screen?.route;
+  if (route == null) return null;
+  return switch (draft.activity) {
+    NeuraActivity.moodCheckIn => (
+        route: route,
+        builder: (_) => MoodCheckInScreen(
+              initialMood: draft.mood,
+              initialNote: draft.note.isEmpty ? null : draft.note,
+            ),
+      ),
+    NeuraActivity.journal => (
+        route: route,
+        builder: (_) => JournalPromptScreen(draftResponse: draft.text),
+      ),
+    NeuraActivity.dailyPlan => (
+        route: route,
+        builder: (_) => NeuraDailyPlanScreen(
+              initialGoal: draft.goal,
+              initialSteps: draft.steps,
+            ),
+      ),
+  };
 }

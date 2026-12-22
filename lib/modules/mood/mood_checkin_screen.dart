@@ -5,8 +5,18 @@ import 'mood_models.dart';
 import 'mood_store.dart';
 
 class MoodCheckInScreen extends StatefulWidget {
-  const MoodCheckInScreen({super.key, this.save});
+  const MoodCheckInScreen({
+    super.key,
+    this.save,
+    this.initialMood,
+    this.initialNote,
+  });
   final Future<void> Function(MoodEntry entry)? save;
+
+  /// A draft Neura suggested: the score and note start here, and nothing is
+  /// saved until the person taps Save.
+  final int? initialMood;
+  final String? initialNote;
 
   @override
   State<MoodCheckInScreen> createState() => _MoodCheckInScreenState();
@@ -44,6 +54,10 @@ class _MoodCheckInScreenState extends State<MoodCheckInScreen>
     WidgetsBinding.instance.addObserver(this);
     SafeBoot.instance.safeMode.addListener(_clearDraft);
     SafeBoot.instance.restartRequired.addListener(_clearDraft);
+    final mood = widget.initialMood;
+    if (mood != null) _mood = mood.clamp(0, 10).toInt();
+    final note = widget.initialNote;
+    if (note != null) _note.text = note;
   }
 
   void _clearDraft() {
