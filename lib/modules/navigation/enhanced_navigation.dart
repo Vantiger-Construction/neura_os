@@ -76,13 +76,7 @@ class EnhancedNavigation extends StatefulWidget {
 class _EnhancedNavigationState extends State<EnhancedNavigation> {
   static bool _startupVoiceOpened = false;
   Timer? _voiceStartupTimer;
-  static const List<Widget> _destinationPages = <Widget>[
-    SizedBox.shrink(),
-    OsShellHomeScreen(),
-    NeuraCareLoopScreen(),
-    _MemoryHub(),
-    SettingsScreen(),
-  ];
+  late final List<Widget> _destinationPages;
 
   int _index = 0;
   NeuraShellState? _shellState;
@@ -97,6 +91,7 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
   void initState() {
     super.initState();
     _commandCatalog = _buildCommandCatalog();
+    _destinationPages = buildNeuraTabPages(_commandCatalog);
     NeuraCompanionPresence.instance.state.addListener(_publishAvatarState);
     ShellPrefsController.instance.prefs.addListener(_publishAvatarState);
     // Legacy Guard (dead-man's-switch) can be enabled from Legacy Vault ->
@@ -299,6 +294,15 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
     }
   }
 
+  /// "Get help now": the offline crisis contacts for where the person is.
+  /// Works in Safe Mode and without a network.
+  void _openUrgentSupport() {
+    _openRoute(
+      NeuraAppMap.byId('urgent-human-support').route!,
+      (_) => const HumanSupportScreen(urgentOnly: true),
+    );
+  }
+
   void _openDiagnostics() {
     _openRoute('/diagnostics', (_) => const DiagnosticsScreen());
   }
@@ -335,9 +339,9 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
       case 1:
         return NeuraRoom.penthouse;
       case 2:
-        return NeuraRoom.moodDen;
-      case 3:
         return NeuraRoom.reflectionBay;
+      case 3:
+        return NeuraRoom.moodDen;
       case 4:
         return NeuraRoom.moodDen;
       default:
@@ -422,6 +426,7 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
                     ? (value) => unawaited(_setListenOnOpen(value))
                     : null,
                 onOpenDiagnostics: _openDiagnostics,
+                onGetHelp: _openUrgentSupport,
                 room: (_shellState ?? NeuraShell.of(context)).room,
                 preferences: ShellPrefsController.instance.prefs.value,
               ),
@@ -474,38 +479,12 @@ List<PresenceCommand> buildNeuraPaletteCommands({
       () => openRoute(NeuraAppMap.byId(id).route!, builder, room: room);
 
   return <PresenceCommand>[
-    command(
-      'companion-tools',
-      Icons.handyman_outlined,
-      route('companion-tools', (_) => const CompanionToolsScreen()),
-      pinned: true,
-    ),
-    command(
-      'camera-hawk',
-      Icons.videocam_outlined,
-      route('camera-hawk', (_) => const CameraHawkScreen()),
-    ),
-    command(
-      'day-companion',
-      Icons.hearing,
-      route('day-companion', (_) => const DayCompanionScreen()),
-    ),
     command('talk', Icons.chat_bubble_outline, openChat),
     command('talk-voice', Icons.mic_none_rounded, openVoice),
     command(
       'care-loop',
       Icons.spa_outlined,
-      () => openTab(NeuraAppTab.care),
-      pinned: true,
-    ),
-    command(
-      'journal-prompt',
-      Icons.edit_note,
-      route(
-        'journal-prompt',
-        (_) => JournalPromptScreen(),
-        room: NeuraRoom.reflectionBay,
-      ),
+      route('care-loop', (_) => const NeuraCareLoopScreen()),
       pinned: true,
     ),
     command(
@@ -519,9 +498,13 @@ List<PresenceCommand> buildNeuraPaletteCommands({
       pinned: true,
     ),
     command(
-      'rooms',
-      Icons.holiday_village_outlined,
-      () => openTab(NeuraAppTab.spaces),
+      'journal-prompt',
+      Icons.edit_note,
+      route(
+        'journal-prompt',
+        (_) => JournalPromptScreen(),
+        room: NeuraRoom.reflectionBay,
+      ),
       pinned: true,
     ),
     command(
@@ -531,9 +514,44 @@ List<PresenceCommand> buildNeuraPaletteCommands({
       pinned: true,
     ),
     command(
-      'intelligence',
-      Icons.hub_outlined,
-      route('intelligence', (_) => const NeuraIntelligenceCenterScreen()),
+      'wellbeing',
+      Icons.spa_outlined,
+      route(
+        'wellbeing',
+        (_) => Scaffold(
+          appBar: AppBar(title: const Text('Everyday wellbeing support')),
+          body: const SafeArea(
+            child: SingleChildScrollView(child: WellbeingHomeCard()),
+          ),
+        ),
+      ),
+    ),
+    command(
+      'support',
+      Icons.health_and_safety_outlined,
+      route('support', (_) => const SupportCenterScreen()),
+    ),
+    command(
+      'urgent-human-support',
+      Icons.support_agent,
+      route(
+        'urgent-human-support',
+        (_) => const HumanSupportScreen(urgentOnly: true),
+      ),
+    ),
+    command(
+      'therapy-journal',
+      Icons.self_improvement_outlined,
+      route('therapy-journal', (_) => const TherapyPathScreen()),
+    ),
+    command(
+      'voice-journal',
+      Icons.mic_none,
+      route(
+        'voice-journal',
+        (_) => const VoiceJournalScreen(),
+        room: NeuraRoom.reflectionBay,
+      ),
     ),
     command(
       'mood-history',
@@ -551,27 +569,9 @@ List<PresenceCommand> buildNeuraPaletteCommands({
       route('weekly-review', (_) => const WeeklyReviewScreen()),
     ),
     command(
-      'voice-journal',
-      Icons.mic_none,
-      route(
-        'voice-journal',
-        (_) => const VoiceJournalScreen(),
-        room: NeuraRoom.reflectionBay,
-      ),
-    ),
-    command(
       'dreams',
       Icons.auto_awesome,
       route('dreams', (_) => const _DreamHub(), room: NeuraRoom.dreamAtrium),
-    ),
-    command(
-      'legacy',
-      Icons.auto_stories,
-      route(
-        'legacy',
-        (_) => const LegacyHomeScreen(),
-        room: NeuraRoom.legacyVault,
-      ),
     ),
     command(
       'memory-vault',
@@ -584,35 +584,13 @@ List<PresenceCommand> buildNeuraPaletteCommands({
       route('timeline', (_) => const LifeTimelineScreen()),
     ),
     command(
-      'support',
-      Icons.health_and_safety_outlined,
-      route('support', (_) => const SupportCenterScreen()),
-    ),
-    command(
-      'wellbeing',
-      Icons.spa_outlined,
+      'legacy',
+      Icons.auto_stories,
       route(
-        'wellbeing',
-        (_) => Scaffold(
-          appBar: AppBar(title: const Text('Everyday wellbeing support')),
-          body: const SafeArea(
-            child: SingleChildScrollView(child: WellbeingHomeCard()),
-          ),
-        ),
+        'legacy',
+        (_) => const LegacyHomeScreen(),
+        room: NeuraRoom.legacyVault,
       ),
-    ),
-    command(
-      'urgent-human-support',
-      Icons.support_agent,
-      route(
-        'urgent-human-support',
-        (_) => const HumanSupportScreen(urgentOnly: true),
-      ),
-    ),
-    command(
-      'pay-it-forward',
-      Icons.volunteer_activism_outlined,
-      route('pay-it-forward', (_) => const PayItForwardScreen()),
     ),
     command(
       'quests',
@@ -620,14 +598,39 @@ List<PresenceCommand> buildNeuraPaletteCommands({
       route('quests', (_) => const QuestModeScreen()),
     ),
     command(
+      'pay-it-forward',
+      Icons.volunteer_activism_outlined,
+      route('pay-it-forward', (_) => const PayItForwardScreen()),
+    ),
+    command(
       'jokes',
       Icons.mood_outlined,
       route('jokes', (_) => const JokeScreen()),
     ),
     command(
-      'therapy-journal',
-      Icons.self_improvement_outlined,
-      route('therapy-journal', (_) => const TherapyPathScreen()),
+      'companion-tools',
+      Icons.handyman_outlined,
+      route('companion-tools', (_) => const CompanionToolsScreen()),
+    ),
+    command(
+      'rooms',
+      Icons.holiday_village_outlined,
+      route('rooms', (_) => const OsShellHomeScreen()),
+    ),
+    command(
+      'intelligence',
+      Icons.hub_outlined,
+      route('intelligence', (_) => const NeuraIntelligenceCenterScreen()),
+    ),
+    command(
+      'day-companion',
+      Icons.hearing,
+      route('day-companion', (_) => const DayCompanionScreen()),
+    ),
+    command(
+      'camera-hawk',
+      Icons.videocam_outlined,
+      route('camera-hawk', (_) => const CameraHawkScreen()),
     ),
     command(
       'money',
@@ -648,105 +651,140 @@ List<PresenceCommand> buildNeuraPaletteCommands({
     command(
       'controls',
       Icons.tune_outlined,
-      () => openTab(NeuraAppTab.controls),
+      route('controls', (_) => const SettingsScreen()),
     ),
   ];
 }
 
-class _MemoryHub extends StatelessWidget {
-  const _MemoryHub();
+/// The pages behind the Talk, Journal, Insights and You tabs, built from
+/// [commands] so each card opens exactly what its palette command opens.
+/// Today, the first tab, is drawn by the navigation shell itself.
+@visibleForTesting
+List<Widget> buildNeuraTabPages(List<PresenceCommand> commands) {
+  final byId = <String, PresenceCommand>{
+    for (final command in commands) command.id: command,
+  };
+  List<PresenceCommand> pick(List<String> ids) =>
+      <PresenceCommand>[for (final id in ids) byId[id]!];
+
+  return <Widget>[
+    const SizedBox.shrink(),
+    _TabHub(
+      tab: NeuraAppTab.talk,
+      intro: 'Chat or speak with Neura. Voice starts only when you choose it.',
+      sections: <(String, List<PresenceCommand>)>[
+        ('Talk with Neura', pick(const <String>['talk', 'talk-voice'])),
+        (
+          'Lighten the moment',
+          pick(const <String>['quests', 'pay-it-forward', 'jokes', 'rooms']),
+        ),
+        ('Get things done', pick(const <String>['companion-tools'])),
+      ],
+    ),
+    _TabHub(
+      tab: NeuraAppTab.journal,
+      intro: 'Your journals and encrypted memories stay local-first. Choose '
+          'what to record, review, export, or preserve.',
+      sections: <(String, List<PresenceCommand>)>[
+        (
+          'Write or speak',
+          pick(const <String>[
+            'journal-prompt',
+            'voice-journal',
+            'therapy-journal',
+            'dreams',
+          ]),
+        ),
+        (
+          'Keep and remember',
+          pick(const <String>['memory-vault', 'timeline', 'legacy']),
+        ),
+      ],
+    ),
+    _TabHub(
+      tab: NeuraAppTab.insights,
+      intro: 'Patterns from your own check-ins, worked out on this device. '
+          'They are observations, not a diagnosis.',
+      sections: <(String, List<PresenceCommand>)>[
+        (
+          'Your weeks',
+          pick(const <String>[
+            'mood-history',
+            'weekly-snapshot',
+            'weekly-review',
+          ]),
+        ),
+        ('What Neura notices', pick(const <String>['intelligence'])),
+      ],
+    ),
+    _TabHub(
+      tab: NeuraAppTab.you,
+      intro: 'Support when you need it, your settings, and Neura\'s other '
+          'tools.',
+      sections: <(String, List<PresenceCommand>)>[
+        (
+          'Support',
+          pick(const <String>[
+            'urgent-human-support',
+            'support',
+            'wellbeing',
+          ]),
+        ),
+        ('Settings', pick(const <String>['controls'])),
+        (
+          'More tools',
+          pick(const <String>[
+            'day-companion',
+            'camera-hawk',
+            'money',
+            'decision-path',
+            'trusted-devices',
+            'diagnostics',
+          ]),
+        ),
+      ],
+    ),
+  ];
+}
+
+class _TabHub extends StatelessWidget {
+  const _TabHub({
+    required this.tab,
+    required this.intro,
+    required this.sections,
+  });
+
+  final NeuraAppTab tab;
+  final String intro;
+  final List<(String, List<PresenceCommand>)> sections;
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('Memory')),
+      appBar: AppBar(title: Text(tab.label)),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
-          const Text(
-            'Your journal and encrypted memories stay local-first. Choose what '
-            'to record, review, export, or preserve.',
-          ),
-          const SizedBox(height: 12),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.edit_note),
-              title: const Text('Get a prompt'),
-              subtitle: const Text('Write privately with a time-aware prompt.'),
-              onTap: () {
-                final shell = NeuraShell.of(context);
-                if (shell.isLoaded) shell.setRoom(NeuraRoom.reflectionBay);
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => JournalPromptScreen()),
-                );
-              },
+          Text(intro),
+          for (final (title, commands) in sections) ...<Widget>[
+            const SizedBox(height: 20),
+            Semantics(
+              header: true,
+              child: Text(title, style: textTheme.titleMedium),
             ),
-          ),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.mic_none),
-              title: const Text('Voice journal'),
-              subtitle: const Text(
-                'Record only after opening the visible microphone screen.',
-              ),
-              onTap: () {
-                final shell = NeuraShell.of(context);
-                if (shell.isLoaded) shell.setRoom(NeuraRoom.reflectionBay);
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const VoiceJournalScreen()),
-                );
-              },
-            ),
-          ),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.favorite_border),
-              title: const Text('Mood check‑in'),
-              subtitle: const Text('Quick emotional snapshot.'),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const MoodCheckInScreen()),
-              ),
-            ),
-          ),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.lock_outline),
-              title: const Text('Memory Vault'),
-              subtitle: const Text('Encrypted notes for what matters.'),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const MemoryVaultScreen(),
-                  settings: const RouteSettings(name: '/memory/vault'),
+            const SizedBox(height: 8),
+            for (final command in commands)
+              Card(
+                child: ListTile(
+                  leading: Icon(command.icon),
+                  title: Text(command.title),
+                  subtitle: Text(command.subtitle),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: command.onSelected,
                 ),
               ),
-            ),
-          ),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.history_edu_outlined),
-              title: const Text('Life Timeline'),
-              subtitle: const Text('Your life, one event at a time.'),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const LifeTimelineScreen(),
-                  settings: const RouteSettings(name: '/memory/timeline'),
-                ),
-              ),
-            ),
-          ),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.auto_stories_outlined),
-              title: const Text('Legacy Vault'),
-              subtitle: const Text('Messages and memories for future-you.'),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const LegacyHomeScreen(),
-                  settings: const RouteSettings(name: '/memory/legacy'),
-                ),
-              ),
-            ),
-          ),
+          ],
         ],
       ),
     );

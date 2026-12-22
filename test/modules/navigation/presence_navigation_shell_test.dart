@@ -77,6 +77,7 @@ void main() {
       VoidCallback? onListen,
       ValueNotifier<bool>? listenOnOpen,
       ValueChanged<bool>? onListenOnOpenChanged,
+      VoidCallback? onGetHelp,
     }) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = size;
@@ -104,6 +105,7 @@ void main() {
               listenOnOpen: listenOnOpen,
               onListenOnOpenChanged: onListenOnOpenChanged,
               support: support,
+              onGetHelp: onGetHelp,
               onOpenNeura: () {},
               onOpenDiagnostics: () {},
               room: room,
@@ -113,6 +115,43 @@ void main() {
       );
       await tester.pump();
     }
+
+    testWidgets('labels the tabs for a wellness day', (tester) async {
+      await pumpShell(tester, const Size(1280, 800));
+      for (final label in <String>[
+        'Today',
+        'Talk',
+        'Journal',
+        'Insights',
+        'You',
+      ]) {
+        expect(find.text(label), findsOneWidget, reason: label);
+      }
+    });
+
+    for (final size in <Size>[const Size(1280, 800), const Size(390, 844)]) {
+      testWidgets('shows Get help now on every tab at ${size.width}',
+          (tester) async {
+        for (var index = 0; index < 5; index++) {
+          var opened = 0;
+          await pumpShell(
+            tester,
+            size,
+            currentIndex: index,
+            onGetHelp: () => opened++,
+          );
+          final button = find.byKey(const ValueKey<String>('get-help-now'));
+          expect(button, findsOneWidget, reason: 'tab $index');
+          await tester.tap(button);
+          expect(opened, 1, reason: 'tab $index');
+        }
+      });
+    }
+
+    testWidgets('hides Get help now when no handler is given', (tester) async {
+      await pumpShell(tester, const Size(1280, 800));
+      expect(find.byKey(const ValueKey<String>('get-help-now')), findsNothing);
+    });
 
     testWidgets('home displays support before its existing sections',
         (tester) async {
