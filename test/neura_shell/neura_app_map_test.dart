@@ -237,9 +237,15 @@ void main() {
       final destination = neuraVoiceDestination(command);
       if (destination == null) continue;
       destinations++;
-      expect(NeuraAppMap.byRoute(destination.name), isNotNull,
+      final screen = NeuraAppMap.byRoute(destination.name);
+      expect(screen, isNotNull,
           reason: '${command.name} opens ${destination.name}');
+      expect(screen!.voicePhrase, command.phrase, reason: command.name);
     }
     expect(destinations, greaterThan(0));
+    expect(
+      NeuraAppMap.screens.where((s) => s.voicePhrase != null),
+      hasLength(destinations),
+    );
   });
 }

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../../neura_shell/app_map/neura_app_guide.dart';
 import '../../teaching/neura_teaching_service.dart';
 import '../../encrypted_memory/companion_memory_service.dart';
 import '../../profiles/local_profile_service.dart';
@@ -89,6 +90,7 @@ class NeuraPromptBuilder {
     bool includeCurrentMood = true,
     NeuraConversationMode conversationMode = NeuraConversationMode.balanced,
     bool includePersonality = false,
+    bool includeAppGuide = false,
     int? maxMemoryBytes,
   }) async {
     final profiles = LocalProfileService.instance;
@@ -122,6 +124,9 @@ class NeuraPromptBuilder {
       NeuraCharacterCharter.systemPrompt,
       // Cloud chat only: see NeuraCharacterCharter.personality.
       if (includePersonality) NeuraCharacterCharter.personality,
+      // Cloud chat only: the on-device prompt gets matching screens in its
+      // per-turn cue instead (see NeuraAppGuide.offlineHint).
+      if (includeAppGuide) NeuraAppGuide.full,
       style.systemPromptSnippet,
       'Conversation style: ${conversationMode.prompt} Style only; all safety, consent, memory, and action rules still apply.',
       _moduleContextFor(module),
@@ -133,17 +138,22 @@ class NeuraPromptBuilder {
 
   /// Length of the stable leading section of a prompt produced by
   /// [buildSystemMessage]: the character charter, plus the cloud personality
-  /// when present, plus the separator after them. Only this section is ever
-  /// marked for provider prompt caching; everything after it (style, mood,
-  /// room, audience, memory) changes between turns and stays uncached.
-  /// Returns 0 when [systemPrompt] does not start with the charter.
+  /// and the app guide when present, plus the separator after them. Only
+  /// this section is ever marked for provider prompt caching; everything
+  /// after it (style, mood, room, audience, memory) changes between turns
+  /// and stays uncached. Returns 0 when [systemPrompt] does not start with
+  /// the charter.
   static int cacheablePrefixLength(String systemPrompt) {
     const separator = '\n\n';
     var prefix = NeuraCharacterCharter.systemPrompt;
     if (!systemPrompt.startsWith(prefix)) return 0;
-    final withPersonality =
-        '$prefix$separator${NeuraCharacterCharter.personality}';
-    if (systemPrompt.startsWith(withPersonality)) prefix = withPersonality;
+    for (final next in <String>[
+      NeuraCharacterCharter.personality,
+      NeuraAppGuide.full,
+    ]) {
+      final longer = '$prefix$separator$next';
+      if (systemPrompt.startsWith(longer)) prefix = longer;
+    }
     final withSeparator = '$prefix$separator';
     return systemPrompt.startsWith(withSeparator)
         ? withSeparator.length
