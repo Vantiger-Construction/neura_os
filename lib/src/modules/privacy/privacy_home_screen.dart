@@ -1,3 +1,4 @@
+import '../../../core/neura_offline_only.dart';
 import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
 
@@ -240,6 +241,8 @@ class _WakeWordToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The wake phrase needs Windows' online dictation.
+    if (NeuraOfflineOnly.enforced) return const SizedBox.shrink();
     return ValueListenableBuilder<bool>(
       valueListenable: WakeWordPrefsController.instance.enabled,
       builder: (context, enabled, _) {

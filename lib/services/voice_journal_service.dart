@@ -6,11 +6,14 @@ import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
+import '../core/neura_offline_only.dart';
 import '../modules/core/app_log.dart';
 import '../reliability/safe_boot.dart';
 import 'neura_companion_presence.dart';
 import 'neura_speech_engine.dart';
+import 'neura_speech_input.dart';
 import 'neura_speech_to_text_service.dart';
+import 'neura_voice_input_router.dart';
 
 /// Local speech-to-text used by Voice Journal.
 ///
@@ -19,7 +22,13 @@ import 'neura_speech_to_text_service.dart';
 /// Other supported platforms continue to use speech_to_text. Transcript text
 /// stays on the local transcript stream and is never copied into presence.
 class VoiceJournalService {
-  VoiceJournalService() {
+  VoiceJournalService({NeuraSpeechInput? localInput})
+      : _local = localInput ??
+            (NeuraOfflineOnly.enforced &&
+                    !kIsWeb &&
+                    defaultTargetPlatform == TargetPlatform.windows
+                ? NeuraVoiceInputRouter.instance
+                : null) {
     _owners.add(this);
     SafeBoot.instance.safeMode.addListener(_onSafeModeChanged);
     CompanionPrivacy.active.addListener(_onSafeModeChanged);
@@ -32,7 +41,9 @@ class VoiceJournalService {
       final owned = owner.isListening || owner._startInFlight != null;
       owner._startGeneration++;
       await owner._startInFlight;
-      if (owner._usesNativeWindows) {
+      if (owner._local != null) {
+        if (owned) await owner._local!.stopRecording();
+      } else if (owner._usesNativeWindows) {
         await owner._native.shutdownForProfiles();
       } else if (owned) {
         await owner._stt.cancel().timeout(const Duration(seconds: 3));
@@ -43,6 +54,14 @@ class VoiceJournalService {
       owner._markRecordingStopped();
     }
   }
+
+  /// The on-device recognizer used when Neura never goes online. It hears
+  /// one utterance at a time.
+  final NeuraSpeechInput? _local;
+  StreamSubscription<String>? _localFinals;
+
+  /// Shown after each take from the on-device recognizer.
+  static const takeFinished = 'Got that. Tap the microphone to add more.';
 
   final stt.SpeechToText _stt = stt.SpeechToText();
   final StreamController<String> _pluginTranscriptStream =
@@ -67,10 +86,12 @@ class VoiceJournalService {
   NeuraPresenceLease? _presenceLease;
   DateTime? _lastPluginFinalAtUtc;
 
-  Stream<String> get transcriptStream => _usesNativeWindows
-      ? _native.transcriptStream
-      : _pluginTranscriptStream.stream;
-  Stream<String> get statusStream => _usesNativeWindows
+  Stream<String> get transcriptStream =>
+      _local?.transcriptStream ??
+      (_usesNativeWindows
+          ? _native.transcriptStream
+          : _pluginTranscriptStream.stream);
+  Stream<String> get statusStream => _local != null || _usesNativeWindows
       ? _nativeStatusController().stream
       : _pluginStatusStream.stream;
   Stream<NeuraSpeechSegment> get segmentStream =>
@@ -79,7 +100,8 @@ class VoiceJournalService {
   ValueListenable<bool> get recording => _recording;
 
   bool get isListening =>
-      _usesNativeWindows ? _native.isListening : _pluginListening;
+      _local?.isListening ??
+      (_usesNativeWindows ? _native.isListening : _pluginListening);
 
   bool get listeningAllowed =>
       !SafeBoot.instance.safeMode.value &&
@@ -93,9 +115,16 @@ class VoiceJournalService {
     late final StreamController<String> controller;
     controller = StreamController<String>.broadcast(
       onListen: () {
-        _nativeStatusSubscription ??= _native.statusStream.listen(
+        _localFinals ??= _local?.finalPhraseStream.listen((_) async {
+          if (!_recording.value) return;
+          await _local!.stopRecording();
+          _markRecordingStopped();
+          if (!_disposed) controller.add(takeFinished);
+        });
+        _nativeStatusSubscription ??=
+            (_local?.statusStream ?? _native.statusStream).listen(
           (status) {
-            if (!_native.isListening) _markRecordingStopped();
+            if (!isListening) _markRecordingStopped();
             controller.add(status);
           },
           onError: controller.addError,
@@ -128,6 +157,19 @@ class VoiceJournalService {
   Future<bool> _startRecording() async {
     if (_disposed || !listeningAllowed) return false;
     final generation = ++_startGeneration;
+
+    final local = _local;
+    if (local != null) {
+      final started = await local.startRecording();
+      if (!started ||
+          !_canCompleteStart(generation) ||
+          !_markRecordingStarted()) {
+        if (started) await local.stopRecording();
+        _markRecordingStopped();
+        return false;
+      }
+      return true;
+    }
 
     if (_usesNativeWindows) {
       final started = await _native.startRecording();
@@ -263,6 +305,14 @@ class VoiceJournalService {
   Future<String> stopRecording() async {
     // A revoked journal may still be awaiting permission or native startup.
     ++_startGeneration;
+    final local = _local;
+    if (local != null) {
+      try {
+        return await local.stopRecording();
+      } finally {
+        _markRecordingStopped();
+      }
+    }
     if (_usesNativeWindows) {
       try {
         return await _native.stopRecording();
@@ -301,12 +351,15 @@ class VoiceJournalService {
     CompanionPrivacy.active.removeListener(_onSafeModeChanged);
     _markRecordingStopped();
 
-    if (_usesNativeWindows) {
+    if (_local != null) {
+      if (_local!.isListening) await _local!.stopRecording();
+    } else if (_usesNativeWindows) {
       await _native.stopRecording();
     } else {
       _pluginListening = false;
       await _stt.cancel();
     }
+    await _localFinals?.cancel();
     await _nativeStatusSubscription?.cancel();
     await _pluginTranscriptStream.close();
     await _pluginStatusStream.close();

@@ -38,6 +38,12 @@ class _VoiceJournalScreenState extends State<VoiceJournalScreen>
 
   bool _recording = false;
   String _transcript = '';
+
+  /// Unsaved words from earlier takes, which a new take is added after.
+  String _earlierTakes = '';
+
+  String _withEarlier(String text) =>
+      _earlierTakes.isEmpty ? text : '$_earlierTakes $text';
   String _draftId = LocalJournalStore.newEntryId('voice_journal');
   String _savedTranscript = '';
   List<JournalEntry> _history = const [];
@@ -63,8 +69,8 @@ class _VoiceJournalScreenState extends State<VoiceJournalScreen>
         return;
       }
       setState(() {
-        _transcript = text;
-        _controller.text = text;
+        _transcript = _withEarlier(text);
+        _controller.text = _transcript;
         _draftRevision++;
         _saveStatus = null;
       });
@@ -134,6 +140,8 @@ class _VoiceJournalScreenState extends State<VoiceJournalScreen>
       setState(() {
         _captureBusy = true;
         _stoppingCapture = false;
+        _earlierTakes =
+            _controller.text == _savedTranscript ? '' : _controller.text.trim();
         if (_controller.text.trim().isEmpty || _saveStatus != null) {
           _draftId = LocalJournalStore.newEntryId('voice_journal');
           _savedTranscript = '';
@@ -176,8 +184,8 @@ class _VoiceJournalScreenState extends State<VoiceJournalScreen>
             _recording = false;
             final transcript = text?.trim();
             if (transcript != null && transcript.isNotEmpty) {
-              _transcript = text!;
-              _controller.text = text;
+              _transcript = _withEarlier(text!);
+              _controller.text = _transcript;
               _draftRevision++;
             }
             if (failed) {
