@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:window_manager_plus/window_manager_plus.dart';
 
+import 'core/neura_offline_only.dart';
 import 'mascot/mascot_window_service.dart';
 import 'mascot/neura_window_role.dart';
 import 'reliability/safe_boot.dart';
@@ -49,6 +50,8 @@ bool launchSmokeTestRequested(List<String> arguments, {required bool isWeb}) {
 /// and role still come from [NeuraWindowRole], not from `args` -- see that
 /// class for why.
 void main(List<String> args) {
+  // Before anything can open a connection.
+  if (!kIsWeb) NeuraOfflineOnly.enforce();
   if (neuraDemoBuild) {
     runNeuraDemo();
     return;

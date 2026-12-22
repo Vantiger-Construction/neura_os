@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import '../modules/support/crisis_support_prompt.dart';
 import 'package:flutter/material.dart';
 
 import '../widgets/owner_record_view.dart';
@@ -137,6 +140,7 @@ class _JournalPromptScreenState extends State<JournalPromptScreen>
           _status = 'Saved earlier draft. Unsaved edits remain.';
         }
       });
+      unawaited(CrisisSupportPrompt.afterSave(context, response));
     } catch (_) {
       if (!recordsAccessible) return;
       setState(() => _status = 'Could not save. Your draft is still here.');
