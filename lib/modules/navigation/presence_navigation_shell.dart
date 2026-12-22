@@ -381,15 +381,20 @@ class _PresenceNavigationShellState extends State<PresenceNavigationShell> {
 }
 
 const List<_PresenceDestination> _presenceDestinations = <_PresenceDestination>[
-  _PresenceDestination('Home', Icons.home_outlined, Icons.home_rounded),
-  _PresenceDestination('Spaces', Icons.layers_outlined, Icons.layers_rounded),
+  _PresenceDestination(
+      'Today', Icons.wb_sunny_outlined, Icons.wb_sunny_rounded),
+  _PresenceDestination(
+    'Practices',
+    Icons.self_improvement_outlined,
+    Icons.self_improvement,
+  ),
   _PresenceDestination('Care', Icons.favorite_outline, Icons.favorite_rounded),
   _PresenceDestination(
-    'Memory',
-    Icons.description_outlined,
-    Icons.description_rounded,
+    'Journal',
+    Icons.menu_book_outlined,
+    Icons.menu_book_rounded,
   ),
-  _PresenceDestination('Controls', Icons.tune_outlined, Icons.tune_rounded),
+  _PresenceDestination('You', Icons.person_outline, Icons.person_rounded),
 ];
 
 class _PresenceDestination {
@@ -1208,7 +1213,8 @@ class _PresenceHomeSurface extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Neura is here, quietly with you.',
+                      'Check in, settle, and reflect, one gentle step at a '
+                      'time.',
                       style: Theme.of(context).textTheme.bodyLarge,
                     ),
                   ],
@@ -1434,7 +1440,7 @@ class _PresenceCommandPaletteState extends State<_PresenceCommandPalette> {
                 decoration: const InputDecoration(
                   prefixIcon: Icon(Icons.search_rounded),
                   labelText: 'Find a room or action',
-                  hintText: 'Journal, dreams, care, memory…',
+                  hintText: 'Breathing, check-in, journal, care…',
                 ),
                 onChanged: (value) => setState(() => _query = value),
               ),
