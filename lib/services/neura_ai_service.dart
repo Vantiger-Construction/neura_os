@@ -1,6 +1,7 @@
 import '../companion_tools/companion_care_models.dart';
 import '../companion_tools/companion_privacy.dart';
 import '../neura_shell/app_map/neura_app_guide.dart';
+import '../neura_shell/neura_screen_opener.dart';
 import 'dart:async';
 import 'dart:convert';
 import '../profiles/local_profile_service.dart';
@@ -972,6 +973,24 @@ class NeuraAiService {
               ? 'Moving to "$room" when this reply ends.'
               : 'Did not move to "$room": already there, or not possible '
                   'right now.';
+
+        case NeuraChatPolicy.openScreen:
+          final screen = input['screen']?.toString() ?? '';
+          if (!NeuraScreenOpener.canOpen(screen)) {
+            return 'Tool error: "$screen" is not a screen you can open. '
+                'Give the user directions instead.';
+          }
+          if (onToolCommand == null) {
+            return 'Tool error: navigation runtime is unavailable.';
+          }
+          final queued = await onToolCommand(
+            NeuraToolCommand(NeuraChatPolicy.openScreen, {'screen': screen}),
+          );
+          cancel.throwIfCancelled();
+          return queued
+              ? 'Opening "$screen" when this reply ends.'
+              : 'Did not open "$screen": not possible right now, or another '
+                  'action is already planned for this reply.';
 
         case NeuraChatPolicy.setTone:
           final tone = input['tone']?.toString() ?? '';

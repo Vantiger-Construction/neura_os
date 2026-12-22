@@ -1,3 +1,5 @@
+import '../neura_shell/app_map/neura_app_map.dart';
+
 /// Room-scoped privacy and tool policy for Neura chat.
 ///
 /// The policy is intentionally independent of Flutter widgets so the same
@@ -35,6 +37,7 @@ class NeuraChatPolicy {
   static const String logMoodEntry = 'log_mood_entry';
   static const String dispatchIntent = 'dispatch_intent';
   static const String setTone = 'set_tone';
+  static const String openScreen = 'open_screen';
 
   static const Set<String> knownRoomIds = {
     'penthouse',
@@ -71,6 +74,7 @@ class NeuraChatPolicy {
             logMoodEntry,
             dispatchIntent,
             setTone,
+            openScreen,
           },
         );
       case 'mood_den':
@@ -82,13 +86,14 @@ class NeuraChatPolicy {
             logMoodEntry,
             dispatchIntent,
             setTone,
+            openScreen,
           },
         );
       case 'dream_atrium':
         return const NeuraChatRoomPolicy(
           roomId: 'dream_atrium',
           persistMemory: false,
-          allowedTools: {dispatchIntent, setTone},
+          allowedTools: {dispatchIntent, setTone, openScreen},
         );
       case 'joy_lounge':
         return const NeuraChatRoomPolicy(
@@ -99,13 +104,14 @@ class NeuraChatPolicy {
             logMoodEntry,
             dispatchIntent,
             setTone,
+            openScreen,
           },
         );
       case 'legacy_vault':
         return const NeuraChatRoomPolicy(
           roomId: 'legacy_vault',
           persistMemory: true,
-          allowedTools: {dispatchIntent, setTone},
+          allowedTools: {dispatchIntent, setTone, openScreen},
         );
       case 'her_suite':
         // A guest visit to Neura's own room: like the ephemeral rooms, chat
@@ -113,7 +119,7 @@ class NeuraChatPolicy {
         return const NeuraChatRoomPolicy(
           roomId: 'her_suite',
           persistMemory: false,
-          allowedTools: {dispatchIntent, setTone},
+          allowedTools: {dispatchIntent, setTone, openScreen},
         );
       case 'penthouse':
       default:
@@ -125,6 +131,7 @@ class NeuraChatPolicy {
             logMoodEntry,
             dispatchIntent,
             setTone,
+            openScreen,
           },
         );
     }
@@ -204,6 +211,27 @@ class NeuraChatPolicy {
               },
             },
             'required': ['room'],
+          },
+        };
+      case openScreen:
+        return {
+          'name': openScreen,
+          'description':
+              'Open a screen of your app for the user when they ask, or when '
+                  'it would clearly help with what they are doing. It opens '
+                  'once this reply ends, and the user can undo it. Say which '
+                  'screen you are opening. Opening a screen does not show you '
+                  'what is on it. One screen per reply.',
+          'input_schema': {
+            'type': 'object',
+            'properties': {
+              'screen': {
+                'type': 'string',
+                'enum': [for (final s in NeuraAppMap.openable) s.id],
+                'description': 'Screen id from the app map.',
+              },
+            },
+            'required': ['screen'],
           },
         };
       case setTone:
