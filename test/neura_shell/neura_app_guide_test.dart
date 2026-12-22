@@ -33,7 +33,12 @@ void main() {
       expect(
           guide,
           contains('- Neura Care Loop, Care: '
-              'Notice, steady, and choose one next step. The Care tab.'));
+              'Notice, steady, and choose one next step. Search '
+              '"Neura Care Loop" in the command palette.'));
+      expect(
+          guide,
+          contains('- Journal, Reflect: Journals, dreams and encrypted '
+              'memories, kept local-first. The Journal tab.'));
       expect(
           guide,
           contains('Search "Mood History" in the command palette, '
@@ -109,7 +114,8 @@ void main() {
 
     test('finds the right screen for everyday questions', () {
       const cases = <String, String>{
-        'Where do I write in my journal?': 'journal-prompt',
+        'Where do I write in my journal?': 'journal',
+        'How do I get a journal prompt?': 'journal-prompt',
         'How do I log my mood?': 'mood-check-in',
         'Where can I see my mood history?': 'mood-history',
         'How do I plan my day?': 'daily-plan',

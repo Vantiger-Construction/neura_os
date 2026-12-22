@@ -88,6 +88,7 @@ class PresenceNavigationShell extends StatefulWidget {
     required this.onOpenNeura,
     required this.onOpenDiagnostics,
     this.support,
+    this.onGetHelp,
     this.onListen,
     this.listenOnOpen,
     this.onListenOnOpenChanged,
@@ -104,6 +105,10 @@ class PresenceNavigationShell extends StatefulWidget {
   final Widget? support;
   final VoidCallback onOpenNeura;
   final VoidCallback onOpenDiagnostics;
+
+  /// Opens urgent human support. Shown as "Get help now" above every tab
+  /// when given, in Safe Mode too.
+  final VoidCallback? onGetHelp;
 
   /// Opens a voice turn with the microphone already listening. Hidden when
   /// null.
@@ -363,6 +368,7 @@ class _PresenceNavigationShellState extends State<PresenceNavigationShell> {
         children: <Widget>[
           _WorkspaceHeader(
             status: widget.status,
+            onGetHelp: widget.onGetHelp,
             onOpenPalette: _openCommandPalette,
             onListen: _listen,
             showListen: widget.onListen != null,
@@ -381,15 +387,27 @@ class _PresenceNavigationShellState extends State<PresenceNavigationShell> {
 }
 
 const List<_PresenceDestination> _presenceDestinations = <_PresenceDestination>[
-  _PresenceDestination('Home', Icons.home_outlined, Icons.home_rounded),
-  _PresenceDestination('Spaces', Icons.layers_outlined, Icons.layers_rounded),
-  _PresenceDestination('Care', Icons.favorite_outline, Icons.favorite_rounded),
   _PresenceDestination(
-    'Memory',
-    Icons.description_outlined,
-    Icons.description_rounded,
+    'Today',
+    Icons.wb_sunny_outlined,
+    Icons.wb_sunny_rounded,
   ),
-  _PresenceDestination('Controls', Icons.tune_outlined, Icons.tune_rounded),
+  _PresenceDestination(
+    'Talk',
+    Icons.chat_bubble_outline_rounded,
+    Icons.chat_bubble_rounded,
+  ),
+  _PresenceDestination(
+    'Journal',
+    Icons.edit_note_outlined,
+    Icons.edit_note_rounded,
+  ),
+  _PresenceDestination(
+    'Insights',
+    Icons.insights_outlined,
+    Icons.insights_rounded,
+  ),
+  _PresenceDestination('You', Icons.person_outline, Icons.person_rounded),
 ];
 
 class _PresenceDestination {
@@ -991,12 +1009,14 @@ class _WorkspaceHeader extends StatelessWidget {
   const _WorkspaceHeader({
     required this.status,
     required this.onOpenPalette,
+    this.onGetHelp,
     this.onListen,
     this.showListen = false,
   });
 
   final PresenceShellStatus status;
   final VoidCallback onOpenPalette;
+  final VoidCallback? onGetHelp;
   final VoidCallback? onListen;
   final bool showListen;
 
@@ -1005,7 +1025,32 @@ class _WorkspaceHeader extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        _StatusCapsule(status: status),
+        if (onGetHelp == null)
+          _StatusCapsule(status: status)
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              // Narrow screens give the button its own full-width row so
+              // the status chips keep their room.
+              if (constraints.maxWidth < _GetHelpButton.inlineMinWidth) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    _StatusCapsule(status: status),
+                    const SizedBox(height: 8),
+                    _GetHelpButton(onPressed: onGetHelp!),
+                  ],
+                );
+              }
+              return Row(
+                children: <Widget>[
+                  Expanded(child: _StatusCapsule(status: status)),
+                  const SizedBox(width: 8),
+                  _GetHelpButton(onPressed: onGetHelp!),
+                ],
+              );
+            },
+          ),
         const SizedBox(height: 8),
         Semantics(
           button: true,
@@ -1045,6 +1090,37 @@ class _WorkspaceHeader extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Always one tap from crisis contacts, whichever tab is open.
+class _GetHelpButton extends StatelessWidget {
+  const _GetHelpButton({required this.onPressed});
+
+  /// Below this width the button sits under the status chips.
+  static const double inlineMinWidth = 640;
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
+      label: 'Get help now. Opens crisis contacts for where you are.',
+      excludeSemantics: true,
+      child: FilledButton.icon(
+        key: const ValueKey<String>('get-help-now'),
+        style: FilledButton.styleFrom(
+          backgroundColor: scheme.errorContainer,
+          foregroundColor: scheme.onErrorContainer,
+          minimumSize: const Size(48, 48),
+        ),
+        onPressed: onPressed,
+        icon: const Icon(Icons.support_agent),
+        label: const Text('Get help now'),
+      ),
     );
   }
 }
