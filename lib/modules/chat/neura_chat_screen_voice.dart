@@ -332,6 +332,59 @@ extension _ChatVoice on _NeuraChatScreenState {
       );
   }
 
+  Future<void> _settleScreenOpen(String generationId) async {
+    final screen = _screenOpener.settle(generationId);
+    if (screen == null || !mounted) return;
+    // The person is in another window or has moved on: they win.
+    bool stillHere() =>
+        mounted &&
+        _foreground &&
+        _routeVisible &&
+        !SafeBoot.instance.safeMode.value &&
+        (ModalRoute.of(context)?.isCurrent ?? false);
+    if (!stillHere()) return;
+    final target = neuraScreenTarget(screen.id);
+    if (target == null) return;
+    try {
+      final navigator = Navigator.of(context);
+      final messenger = ScaffoldMessenger.of(context);
+      await _endConversation();
+      if (!stillHere()) return;
+      _clearThread();
+      final route = MaterialPageRoute<void>(
+        settings: RouteSettings(name: target.route),
+        builder: target.builder,
+      );
+      unawaited(navigator.push(route));
+      await AppLog.instance.info('open_screen', {
+        'screen': screen.id,
+        'self_directed': true,
+      });
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('Neura opened ${screen.title}.'),
+            behavior: SnackBarBehavior.floating,
+            action: SnackBarAction(
+              label: 'Undo',
+              // Undo only while her screen is still the one in front.
+              onPressed: () {
+                if (!route.isCurrent) return;
+                navigator.removeRoute(route);
+                unawaited(AppLog.instance.info('open_screen_undone', {
+                  'screen': screen.id,
+                }));
+              },
+            ),
+          ),
+        );
+    } catch (error, stack) {
+      // A screen that fails to open must not fail the finished reply.
+      await AppLog.instance.caught('open_screen_failed', error, stack);
+    }
+  }
+
   Future<void> _undoRoomMove(NeuraSelfMove move) async {
     if (!mounted) return;
     final bool undone;

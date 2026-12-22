@@ -71,7 +71,9 @@ import '../../modules/mood/mood_models.dart';
 import '../../modules/mood/mood_store.dart';
 import '../../neura_shell/models/neura_room.dart';
 import '../../neura_shell/neura_room_mover.dart';
+import '../../neura_shell/neura_screen_opener.dart';
 import '../../neura_shell/neura_shell.dart';
+import '../navigation/neura_screen_targets.dart';
 import '../../neura_shell/neura_shell_state.dart';
 import '../../persona/agents/agent_persona_catalog.dart';
 import '../../persona/models/agent_persona.dart';
@@ -294,6 +296,9 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   NeuraReplyBatch? _replyUpdates;
   bool _scrollPending = false;
   String? _activeReplyId;
+  late final NeuraScreenOpener _screenOpener = NeuraScreenOpener(
+    safeMode: () => SafeBoot.instance.safeMode.value,
+  );
   late final NeuraRoomMover _roomMover = NeuraRoomMover(
     currentRoom: () => NeuraShell.of(context).room,
     // A trip to Her Suite is a visit, like every other route into it, so it
@@ -1788,6 +1793,8 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
           reportedLanguageCode: spoken ? heardLanguage : null);
       if (!mounted || _activeReplyId != generationId) return;
       await _settleRoomMove(generationId);
+      if (!mounted || _activeReplyId != generationId) return;
+      await _settleScreenOpen(generationId);
     } on NeuraGenerationCancelled catch (e) {
       if (!mounted || _activeReplyId != generationId) return;
       updates.flush();
@@ -1853,6 +1860,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     } finally {
       _tts.setReplyLanguage(null);
       _roomMover.drop(generationId);
+      _screenOpener.drop(generationId);
       updates.dispose();
       if (identical(_replyUpdates, updates)) _replyUpdates = null;
       speech.cancel();
@@ -2197,7 +2205,17 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         final roomId = command.arguments['room']?.toString() ?? '';
         final owner = _activeReplyId;
         if (owner == null || !mounted) return false;
+        // One action per reply: a move and a screen never stack.
+        if (_screenOpener.pending != null) return false;
         return _roomMover.request(roomId, owner: owner);
+      case NeuraChatPolicy.openScreen:
+        // Neura opens the screen on her own once this reply has finished.
+        final screenId = command.arguments['screen']?.toString() ?? '';
+        final owner = _activeReplyId;
+        if (owner == null || !mounted) return false;
+        if (_roomMover.pending != null) return false;
+        if (neuraScreenTarget(screenId) == null) return false;
+        return _screenOpener.request(screenId, owner: owner);
       case NeuraChatPolicy.setTone:
         final tone = command.arguments['tone']?.toString() ?? '';
         if (!NeuraChatPolicy.knownTones.contains(tone)) return false;
