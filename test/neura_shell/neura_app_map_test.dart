@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neuro_companion/modules/chat/neura_voice_destinations.dart';
 import 'package:neuro_companion/modules/navigation/enhanced_navigation.dart';
@@ -129,8 +130,8 @@ void main() {
         command.onSelected();
       }
       expect(movedTo, <String>[
-        '/memory/journal-prompt>reflection_bay',
         '/care/mood-check-in>mood_den',
+        '/memory/journal-prompt>reflection_bay',
         '/memory/voice-journal>reflection_bay',
         '/spaces/dreams>dream_atrium',
         '/memory/legacy>legacy_vault',
@@ -139,7 +140,94 @@ void main() {
 
     test('tabs follow the navigation shell order', () {
       expect(NeuraAppTab.values.map((t) => t.label),
-          <String>['Home', 'Spaces', 'Care', 'Memory', 'Controls']);
+          <String>['Today', 'Talk', 'Journal', 'Insights', 'You']);
+    });
+  });
+
+  group('tab pages', () {
+    test('every tab is in the map', () {
+      for (final tab in NeuraAppTab.values) {
+        expect(
+          NeuraAppMap.screens.where((s) => s.tab == tab),
+          hasLength(1),
+          reason: tab.name,
+        );
+      }
+    });
+
+    test('Get help now opens a screen that stays open to Neura', () {
+      final urgent = NeuraAppMap.byId('urgent-human-support');
+      expect(urgent.route, '/care/urgent-support');
+      expect(urgent.inPalette, isTrue);
+    });
+
+    test('non-wellness tools come after the wellness screens', () {
+      final ids = NeuraAppMap.palette.map((s) => s.id).toList();
+      final firstTool = ids.indexOf('companion-tools');
+      for (final id in <String>[
+        'camera-hawk',
+        'money',
+        'decision-path',
+        'trusted-devices',
+        'diagnostics',
+        'day-companion',
+      ]) {
+        expect(ids.indexOf(id), greaterThan(firstTool), reason: id);
+      }
+      for (final id in <String>[
+        'talk',
+        'care-loop',
+        'mood-check-in',
+        'journal-prompt',
+        'urgent-human-support',
+        'therapy-journal',
+        'mood-history',
+      ]) {
+        expect(ids.indexOf(id), lessThan(firstTool), reason: id);
+      }
+    });
+
+    testWidgets('each hub card runs its palette command', (tester) async {
+      final ran = <String>[];
+      final commands = [
+        for (final screen in NeuraAppMap.palette)
+          PresenceCommand(
+            id: screen.id,
+            title: screen.title,
+            subtitle: screen.purpose,
+            icon: Icons.circle_outlined,
+            onSelected: () => ran.add(screen.id),
+          ),
+      ];
+      final pages = buildNeuraTabPages(commands);
+      expect(pages, hasLength(NeuraAppTab.values.length));
+
+      final shown = <String>[];
+      for (var i = 1; i < pages.length; i++) {
+        // A tall view builds every card; a new key starts each page fresh.
+        tester.view.physicalSize = const Size(800, 3000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester
+            .pumpWidget(MaterialApp(key: ValueKey<int>(i), home: pages[i]));
+        expect(find.text(NeuraAppTab.values[i].label), findsOneWidget);
+        for (final command in commands) {
+          final card = find.widgetWithText(ListTile, command.title);
+          if (card.evaluate().isEmpty) continue;
+          ran.clear();
+          await tester.tap(card);
+          expect(ran, <String>[command.id]);
+          shown.add(command.id);
+        }
+      }
+      // Everything but Today's own pinned steps has a home on a tab.
+      expect(
+        NeuraAppMap.palette.map((s) => s.id).toSet().difference(shown.toSet()),
+        <String>{'care-loop', 'mood-check-in', 'daily-plan'},
+      );
+      // You keeps the other tools together under More tools.
+      await tester.pumpWidget(MaterialApp(home: pages[4]));
+      expect(find.text('More tools'), findsOneWidget);
     });
   });
 
