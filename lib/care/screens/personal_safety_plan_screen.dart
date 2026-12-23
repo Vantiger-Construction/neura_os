@@ -1,3 +1,4 @@
+import '../../guardrails/support_audience.dart';
 import 'package:flutter/material.dart';
 
 import '../../guardrails/support_resources.dart';
@@ -11,13 +12,21 @@ import '../services/personal_safety_plan_store.dart';
 /// Each change saves straight away, so nothing is lost if the screen
 /// closes. Neura never writes in it and never reads it to the AI model.
 class PersonalSafetyPlanScreen extends StatefulWidget {
-  const PersonalSafetyPlanScreen({super.key, this.store, this.localeName});
+  const PersonalSafetyPlanScreen({
+    super.key,
+    this.store,
+    this.localeName,
+    this.youth,
+  });
 
   /// Defaults to [PersonalSafetyPlanStore.instance].
   final PersonalSafetyPlanStore? store;
 
   /// Defaults to the device locale, for the crisis line shown at the top.
   final String? localeName;
+
+  /// Defaults to [neuraSupportIsYoung].
+  final bool? youth;
 
   @override
   State<PersonalSafetyPlanScreen> createState() =>
@@ -131,7 +140,10 @@ class _PersonalSafetyPlanScreenState extends State<PersonalSafetyPlanScreen> {
                       color: scheme.onErrorContainer,
                     ),
                     title: Text(
-                      SupportResources.forLocale(locale),
+                      SupportResources.forLocale(
+                        locale,
+                        youth: widget.youth ?? neuraSupportIsYoung(),
+                      ),
                       style: TextStyle(color: scheme.onErrorContainer),
                     ),
                     trailing: TextButton(
