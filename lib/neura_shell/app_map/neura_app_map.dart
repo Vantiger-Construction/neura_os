@@ -172,6 +172,15 @@ abstract final class NeuraAppMap {
       ],
     ),
     NeuraAppScreen(
+      id: 'practices',
+      title: 'Practices',
+      purpose: 'Breathing, grounding, writing and other short practices.',
+      area: NeuraAppArea.care,
+      access: NeuraScreenAccess.open,
+      route: '/practices',
+      keywords: <String>['practice', 'breathing', 'grounding', 'relax'],
+    ),
+    NeuraAppScreen(
       id: 'support',
       title: 'Support Center',
       purpose: 'Grounding tools and people to reach out to.',
