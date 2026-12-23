@@ -73,6 +73,10 @@ import '../../neura_shell/models/neura_room.dart';
 import '../../neura_shell/neura_room_mover.dart';
 import '../../neura_shell/neura_activity_draft.dart';
 import '../../neura_shell/neura_screen_opener.dart';
+import '../../neura_shell/neura_confirmed_action.dart';
+import '../pay_it_forward/goodwill_controller.dart';
+import '../pay_it_forward/goodwill_models.dart';
+import '../quests/quest_store.dart';
 import '../../neura_shell/neura_planner_keeper.dart';
 import '../../neura_shell/neura_shell.dart';
 import '../navigation/neura_screen_targets.dart';
@@ -2249,6 +2253,20 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         if (_roomMover.pending != null) return false;
         if (_screenOpener.pending != null) return false;
         return _plannerKeeper.request(request, owner: owner);
+      case NeuraChatPolicy.confirmAction:
+        final action = NeuraConfirmedAction.parse(command.arguments).action;
+        if (action == null || _activeReplyId == null || !mounted) {
+          return false;
+        }
+        final prompt = action.prompt;
+        final approved = await _confirmToolAction(
+          title: prompt.title,
+          message: prompt.message,
+          approveLabel: prompt.approve,
+        );
+        if (!approved) return false;
+        await _saveConfirmedAction(action);
+        return true;
       case NeuraChatPolicy.setTone:
         final tone = command.arguments['tone']?.toString() ?? '';
         if (!NeuraChatPolicy.knownTones.contains(tone)) return false;
@@ -2267,6 +2285,43 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
       default:
         return false;
     }
+  }
+
+  /// Saves what the person just confirmed, with an Undo.
+  Future<void> _saveConfirmedAction(NeuraConfirmedAction action) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final String said;
+    final Future<void> Function() undo;
+    switch (action.kind) {
+      case NeuraConfirmedKind.addQuest:
+        final quest = await QuestStore.instance
+            .addQuest(title: action.title, details: action.details);
+        said = 'Added “${quest.title}” to your quests.';
+        undo = () => QuestStore.instance.deleteQuest(quest.id);
+      case NeuraConfirmedKind.logKindAct:
+        final act = KindnessAct(
+          timestamp: DateTime.now(),
+          category: action.category,
+          note: action.note,
+        );
+        await GoodwillController.instance.addAct(act);
+        said = 'Logged your kind act in Pay It Forward.';
+        undo = () => GoodwillController.instance.deleteAct(act);
+    }
+    await AppLog.instance.info('confirm_action', {'action': action.kind.id});
+    if (!mounted) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(said),
+        behavior: SnackBarBehavior.floating,
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () => unawaited(undo().catchError(
+              (Object e, StackTrace s) =>
+                  AppLog.instance.caught('confirm_action_undo_failed', e, s))),
+        ),
+      ));
   }
 
   Future<bool> _confirmToolAction({

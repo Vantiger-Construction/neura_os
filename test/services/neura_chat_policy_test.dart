@@ -87,6 +87,21 @@ void main() {
       expect(action['enum'], ['add', 'change']);
     });
 
+    test('confirmed small saves are offered where moods are logged', () {
+      for (final roomId in NeuraChatPolicy.knownRoomIds) {
+        final policy = NeuraChatPolicy.forRoom(roomId);
+        expect(
+          policy.allowsTool(NeuraChatPolicy.confirmAction),
+          policy.allowsTool(NeuraChatPolicy.logMoodEntry),
+          reason: roomId,
+        );
+      }
+      final tool =
+          NeuraChatPolicy.advertisedTools(NeuraChatPolicy.forRoom('penthouse'))
+              .singleWhere((t) => t['name'] == NeuraChatPolicy.confirmAction);
+      expect(tool['description'], contains('unless they confirm'));
+    });
+
     test('legacy vault remains persistent', () {
       final policy = NeuraChatPolicy.forRoom('legacy_vault');
       expect(policy.persistMemory, isTrue);
