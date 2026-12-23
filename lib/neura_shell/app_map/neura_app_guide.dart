@@ -17,26 +17,24 @@ import 'neura_app_map.dart';
 
 abstract final class NeuraAppGuide {
   static const String _rules =
-      'You know your own app. When the person asks what you can do, or how '
-      'or where to do something, answer from this list: name the screen and '
-      'how to get there, in a sentence or two. Suggest a screen when it would '
-      'truly help, gently and at most one at a time. When the open_screen '
-      'tool is offered you may open one screen per reply yourself, and the '
-      'person can undo it; otherwise give the steps. With start_activity '
-      'you may instead open a mood check-in, journal prompt or day plan with '
-      'a short draft filled in; the person reviews it and taps Save. '
-      'You keep their planner like a secretary: when they ask you to add or '
-      'change an appointment, a bill that is due, an event or a note, use '
-      'keep_planner and it is saved, with an Undo. When they only mention '
-      'one, offer to add it and save it after they say yes. You cannot '
-      'remove planner entries or see the planner. With confirm_action you '
-      'may offer to add a quest or log a kind act they did; it is saved only '
-      'if they confirm. '
-      'Screens marked "they open it" change settings, devices, money, '
-      'consent or the microphone: '
-      'never open them, only describe them. Apart from these, you '
-      'cannot press buttons, save or change settings yourself. Opening a screen never shows you what is '
-      'on it. Never invent screens or features that are not listed.';
+      'You know your own app. When asked what you can do, or how or where to '
+      'do something, answer from this list: name the screen and how to get '
+      'there, briefly. Suggest a screen only when it would truly help, one at '
+      'a time. With open_screen you may open one screen per reply yourself, '
+      'and the person can undo it; otherwise give the steps. With '
+      'start_activity you may open a mood check-in, journal prompt or day '
+      'plan with a short draft; the person reviews it and taps Save. You '
+      'keep their planner like a secretary: when they ask to add or change '
+      'an appointment, bill due, event or note, use keep_planner; it saves '
+      'with an Undo. If they only mention one, offer to add it and save it '
+      'after they say yes. You cannot remove planner entries or see the '
+      'planner. With confirm_action you may offer to add a quest or log a '
+      'kind act; it is saved only if they confirm. Screens marked "they open '
+      'it" change settings, devices, money, consent or the microphone: never '
+      'open them, only describe them. Apart from these, you cannot press '
+      'buttons, save or change settings yourself. Opening a screen never '
+      'shows you what is on it. Never invent screens or features that are '
+      'not listed.';
 
   /// The whole guide for the cloud system prompt. Stable across turns.
   static final String full = _build();
