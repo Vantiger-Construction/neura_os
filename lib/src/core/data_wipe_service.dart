@@ -48,6 +48,7 @@ import '../../modules/mood/mood_store.dart';
 import '../../modules/support/guided_support_store.dart';
 import '../../modules/pay_it_forward/goodwill_controller.dart';
 import '../../modules/therapy/therapy_response_store.dart';
+import '../../care/services/personal_safety_plan_store.dart';
 import '../../notifications/neura_notifications_prefs.dart';
 import '../../notifications/neura_notifications_service.dart';
 import '../../persona/services/agent_selection_service.dart';
@@ -107,6 +108,7 @@ class NeuraDataWipeService {
   static const _documentDirectoryNames = <String>[
     'neura_memory',
     'neura_therapy',
+    'neura_safety_plan',
     'neura_ambient_audio',
     'neura_legacy_vault',
   ];
@@ -357,6 +359,11 @@ class NeuraDataWipeService {
       failures,
       'therapy journal writer shutdown',
       TherapyResponseStore.I.resetAfterDataWipe,
+    );
+    await _attempt(
+      failures,
+      'safety plan writer shutdown',
+      PersonalSafetyPlanStore.instance.resetAfterDataWipe,
     );
     await _attempt(
       failures,
