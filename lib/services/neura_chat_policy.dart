@@ -1,5 +1,6 @@
 import '../neura_shell/app_map/neura_app_map.dart';
 import '../neura_shell/neura_activity_draft.dart';
+import '../neura_shell/neura_confirmed_action.dart';
 import '../planner/neura_planner_entry.dart';
 import '../planner/neura_planner_request.dart';
 
@@ -43,6 +44,7 @@ class NeuraChatPolicy {
   static const String openScreen = 'open_screen';
   static const String startActivity = 'start_activity';
   static const String keepPlanner = 'keep_planner';
+  static const String confirmAction = 'confirm_action';
 
   static const List<String> _weekdays = <String>[
     'Monday',
@@ -92,6 +94,7 @@ class NeuraChatPolicy {
             openScreen,
             startActivity,
             keepPlanner,
+            confirmAction,
           },
         );
       case 'mood_den':
@@ -106,6 +109,7 @@ class NeuraChatPolicy {
             openScreen,
             startActivity,
             keepPlanner,
+            confirmAction,
           },
         );
       case 'dream_atrium':
@@ -126,6 +130,7 @@ class NeuraChatPolicy {
             openScreen,
             startActivity,
             keepPlanner,
+            confirmAction,
           },
         );
       case 'legacy_vault':
@@ -155,6 +160,7 @@ class NeuraChatPolicy {
             openScreen,
             startActivity,
             keepPlanner,
+            confirmAction,
           },
         );
     }
@@ -361,6 +367,45 @@ class NeuraChatPolicy {
                 'type': 'string',
                 'description': 'change: the day that entry is on now, '
                     'YYYY-MM-DD.',
+              },
+            },
+            'required': ['action'],
+          },
+        };
+      case confirmAction:
+        return {
+          'name': confirmAction,
+          'description':
+              'Offer to save something small for the user: add a quest (a '
+                  'tiny mission), or log a kind act they did in Pay It '
+                  'Forward. The user sees a dialog and nothing is saved '
+                  'unless they confirm. Use it when they ask, or when it '
+                  'would clearly help, and celebrate kindness warmly. One '
+                  'action per reply.',
+          'input_schema': {
+            'type': 'object',
+            'properties': {
+              'action': {
+                'type': 'string',
+                'enum': [for (final k in NeuraConfirmedKind.values) k.id],
+              },
+              'title': {
+                'type': 'string',
+                'description': 'add_quest: short title, up to '
+                    '${NeuraConfirmedAction.maxTitle} characters.',
+              },
+              'details': {
+                'type': 'string',
+                'description': 'add_quest: optional one-line details.',
+              },
+              'category': {
+                'type': 'string',
+                'enum': NeuraConfirmedAction.kindActCategories,
+                'description': 'log_kind_act: what kind of act.',
+              },
+              'note': {
+                'type': 'string',
+                'description': 'log_kind_act: optional short note.',
               },
             },
             'required': ['action'],
