@@ -48,6 +48,7 @@ import '../../modules/mood/mood_store.dart';
 import '../../modules/support/guided_support_store.dart';
 import '../../modules/pay_it_forward/goodwill_controller.dart';
 import '../../modules/therapy/therapy_response_store.dart';
+import '../../care/services/care_check_in_later_store.dart';
 import '../../care/services/personal_safety_plan_store.dart';
 import '../../notifications/neura_notifications_prefs.dart';
 import '../../notifications/neura_notifications_service.dart';
@@ -109,6 +110,7 @@ class NeuraDataWipeService {
     'neura_memory',
     'neura_therapy',
     'neura_safety_plan',
+    'neura_care_check_in',
     'neura_ambient_audio',
     'neura_legacy_vault',
   ];
@@ -364,6 +366,11 @@ class NeuraDataWipeService {
       failures,
       'safety plan writer shutdown',
       PersonalSafetyPlanStore.instance.resetAfterDataWipe,
+    );
+    await _attempt(
+      failures,
+      'care check-in writer shutdown',
+      CareCheckInLaterStore.instance.resetAfterDataWipe,
     );
     await _attempt(
       failures,
