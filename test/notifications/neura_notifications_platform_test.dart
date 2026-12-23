@@ -85,7 +85,7 @@ void main() {
         findsOneWidget);
     final switches =
         tester.widgetList<SwitchListTile>(find.byType(SwitchListTile));
-    expect(switches, hasLength(4));
+    expect(switches, hasLength(5));
     expect(switches.every((tile) => tile.onChanged == null), isTrue);
     await service.init();
     expect(plugin.initializations, 0);

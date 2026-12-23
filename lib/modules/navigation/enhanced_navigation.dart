@@ -40,6 +40,7 @@ import '../../modules/timeline/life_timeline_screen.dart';
 import '../../modules/vault/memory_vault_screen.dart';
 import '../../os_shell/screens/os_shell_home_screen.dart';
 import '../review/weekly_review_screen.dart';
+import '../../planner/neura_planner_screen.dart';
 import '../../screens/dream_journal_calendar_screen.dart';
 import '../../screens/monthly_dream_show_screen.dart';
 import '../../screens/dream_visualizer_screen.dart';
@@ -529,6 +530,11 @@ List<PresenceCommand> buildNeuraPaletteCommands({
       pinned: true,
     ),
     command(
+      'planner',
+      Icons.event_note_outlined,
+      route('planner', (_) => const NeuraPlannerScreen()),
+    ),
+    command(
       'wellbeing',
       Icons.spa_outlined,
       route(
@@ -698,7 +704,10 @@ List<Widget> buildNeuraTabPages(List<PresenceCommand> commands) {
           'Lighten the moment',
           pick(const <String>['quests', 'pay-it-forward', 'jokes', 'rooms']),
         ),
-        ('Get things done', pick(const <String>['companion-tools'])),
+        (
+          'Get things done',
+          pick(const <String>['planner', 'companion-tools']),
+        ),
       ],
     ),
     _TabHub(

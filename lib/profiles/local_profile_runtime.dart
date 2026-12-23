@@ -2,6 +2,7 @@ import '../services/neura_quick_notes.dart';
 import '../services/neura_spoken_lexicon_store.dart';
 import '../insights/services/wellbeing_check_service.dart';
 import '../insights/services/weekly_summarist_service.dart';
+import '../planner/neura_planner_store.dart';
 import '../relationships/services/promise_service.dart';
 import '../relationships/services/promise_garden.dart';
 import '../avatar/motion/neura_motion.dart';
@@ -26,6 +27,7 @@ abstract final class LocalProfileRuntime {
     WellbeingCheckService.instance.invalidateSession();
     WeeklySummaristService.instance.invalidateSession();
     PromiseService.instance.invalidateSession();
+    NeuraPlannerStore.instance.invalidateSession();
     NeuraSpokenLexiconStore.instance.invalidate();
     PromiseGardenService.instance.reset();
     NeuraAiService.instance.cancelActiveGeneration();
@@ -37,6 +39,7 @@ abstract final class LocalProfileRuntime {
       _attempt(WellbeingCheckService.instance.drainForDataWipe),
       _attempt(WeeklySummaristService.instance.drainSessionWrites),
       _attempt(PromiseService.instance.drainForDataWipe),
+      _attempt(NeuraPlannerStore.instance.drainForDataWipe),
       _attempt(NeuraSpokenLexiconStore.instance.drain),
       _attempt(NeuraQuickNotes.drainAllForDataWipe),
       _attempt(NeuraLocalSpeechInput.instance.shutdownForDataWipe),
