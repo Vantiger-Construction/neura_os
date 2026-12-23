@@ -1,5 +1,7 @@
 import '../neura_shell/app_map/neura_app_map.dart';
 import '../neura_shell/neura_activity_draft.dart';
+import '../planner/neura_planner_entry.dart';
+import '../planner/neura_planner_request.dart';
 
 /// Room-scoped privacy and tool policy for Neura chat.
 ///
@@ -40,6 +42,17 @@ class NeuraChatPolicy {
   static const String setTone = 'set_tone';
   static const String openScreen = 'open_screen';
   static const String startActivity = 'start_activity';
+  static const String keepPlanner = 'keep_planner';
+
+  static const List<String> _weekdays = <String>[
+    'Monday',
+    'Tuesday',
+    'Wednesday',
+    'Thursday',
+    'Friday',
+    'Saturday',
+    'Sunday',
+  ];
 
   static const Set<String> knownRoomIds = {
     'penthouse',
@@ -78,6 +91,7 @@ class NeuraChatPolicy {
             setTone,
             openScreen,
             startActivity,
+            keepPlanner,
           },
         );
       case 'mood_den':
@@ -91,6 +105,7 @@ class NeuraChatPolicy {
             setTone,
             openScreen,
             startActivity,
+            keepPlanner,
           },
         );
       case 'dream_atrium':
@@ -110,6 +125,7 @@ class NeuraChatPolicy {
             setTone,
             openScreen,
             startActivity,
+            keepPlanner,
           },
         );
       case 'legacy_vault':
@@ -138,6 +154,7 @@ class NeuraChatPolicy {
             setTone,
             openScreen,
             startActivity,
+            keepPlanner,
           },
         );
     }
@@ -285,6 +302,68 @@ class NeuraChatPolicy {
               },
             },
             'required': ['activity'],
+          },
+        };
+      case keepPlanner:
+        final now = DateTime.now();
+        return {
+          'name': keepPlanner,
+          'description': 'Keep the user\'s planner, like a secretary: add an '
+              'appointment, a bill that is due, an event or a note, or '
+              'change one, when the user asks you to. It is saved once '
+              'this reply ends, and the user can undo it. If they only '
+              'mention something without asking, offer to add it and use '
+              'this tool after they say yes. You cannot remove entries '
+              'or see the planner. Say what you saved. One action per '
+              'reply. Today is ${_weekdays[now.weekday - 1]} '
+              '${NeuraPlannerEntry.dayKey(now)}.',
+          'input_schema': {
+            'type': 'object',
+            'properties': {
+              'action': {
+                'type': 'string',
+                'enum': [for (final a in NeuraPlannerAction.values) a.id],
+              },
+              'kind': {
+                'type': 'string',
+                'enum': [for (final k in NeuraPlannerKind.values) k.id],
+              },
+              'title': {
+                'type': 'string',
+                'description': 'Short title, up to '
+                    '${NeuraPlannerEntry.maxTitle} characters. For change: '
+                    'the new title, only if it changes.',
+              },
+              'date': {
+                'type': 'string',
+                'description': 'Day as YYYY-MM-DD. Required for add.',
+              },
+              'time': {
+                'type': 'string',
+                'description': '24-hour HH:MM, or all_day. Leave out for '
+                    'a whole-day entry.',
+              },
+              'note': {
+                'type': 'string',
+                'description': 'Optional short note, up to '
+                    '${NeuraPlannerEntry.maxNote} characters.',
+              },
+              'remind': {
+                'type': 'boolean',
+                'description': 'True when the user wants a reminder.',
+              },
+              'match_title': {
+                'type': 'string',
+                'description': 'change: words from the title of the entry '
+                    'to change.',
+              },
+              'match_date': {
+                'type': 'string',
+                'description': 'change: the day that entry is on now, '
+                    'YYYY-MM-DD.',
+              },
+            },
+            'required': ['action'],
           },
         };
       case setTone:

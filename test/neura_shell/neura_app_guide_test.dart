@@ -62,8 +62,11 @@ void main() {
       expect(guide, contains('never open them, only describe them'));
       expect(
           guide,
-          contains('You cannot press buttons, save or change '
-              'settings yourself'));
+          contains('Apart from the planner, you cannot press buttons, save '
+              'or change settings yourself'));
+      expect(guide, contains('use keep_planner'));
+      expect(guide, contains('offer to add it'));
+      expect(guide, contains('cannot remove planner entries'));
       expect(guide, contains('Never invent screens'));
     });
 

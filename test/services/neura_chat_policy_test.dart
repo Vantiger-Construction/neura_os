@@ -63,6 +63,30 @@ void main() {
       );
     });
 
+    test('the planner is kept from the rooms that save, with today in it', () {
+      for (final roomId in NeuraChatPolicy.knownRoomIds) {
+        final policy = NeuraChatPolicy.forRoom(roomId);
+        expect(
+          policy.allowsTool(NeuraChatPolicy.keepPlanner),
+          policy.allowsTool(NeuraChatPolicy.logMoodEntry),
+          reason: roomId,
+        );
+      }
+      final tool =
+          NeuraChatPolicy.advertisedTools(NeuraChatPolicy.forRoom('penthouse'))
+              .singleWhere((t) => t['name'] == NeuraChatPolicy.keepPlanner);
+      final now = DateTime.now();
+      final today = '${now.year.toString().padLeft(4, '0')}-'
+          '${now.month.toString().padLeft(2, '0')}-'
+          '${now.day.toString().padLeft(2, '0')}';
+      expect(tool['description'], contains('Today is'));
+      expect(tool['description'], contains(today));
+      expect(tool['description'], contains('cannot remove entries'));
+      final schema = tool['input_schema'] as Map<String, dynamic>;
+      final action = (schema['properties'] as Map)['action'] as Map;
+      expect(action['enum'], ['add', 'change']);
+    });
+
     test('legacy vault remains persistent', () {
       final policy = NeuraChatPolicy.forRoom('legacy_vault');
       expect(policy.persistMemory, isTrue);

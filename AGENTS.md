@@ -39,10 +39,14 @@ more specific instructions in a touched directory also apply.
   app map (`NeuraAppMap.openable`) marks as open to her. `start_activity`
   opens a mood check-in, journal prompt or day plan the same way with her
   bounded draft (`NeuraActivityDraft`) in its fields; nothing is saved until
-  the person taps Save on that screen. Either action waits
+  the person taps Save on that screen. A third maintainer-approved exception:
+  when the person asks, `keep_planner` (`NeuraPlannerKeeper`) adds or changes
+  one entry in their on-device planner without a confirm step; it cannot
+  remove entries, and the entry to change is matched on the device so the
+  planner is never shared with the model. Each of these actions waits
   for the reply that asked for it to finish, is dropped if that reply is
-  stopped or fails or the person has moved on, never happens in Safe Mode,
-  and is shown with an Undo. Opening a screen never shares its contents with
+  stopped or fails, never happens in Safe Mode, and is shown with an Undo.
+  A room move or a screen is also dropped if the person has moved on. Opening a screen never shares its contents with
   the model.
 - Keep Safe Mode and recovery microphone-off. Stop, cancellation, background,
   disposal and revoked session ownership must suppress late callbacks and

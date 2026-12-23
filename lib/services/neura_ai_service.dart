@@ -19,6 +19,8 @@ import '../guardrails/guardrails_rules.dart';
 import '../guardrails/guardrails_types.dart';
 import '../guardrails/support_resources.dart';
 import '../modules/mood/mood_store.dart';
+import '../planner/neura_planner_request.dart';
+import '../planner/neura_planner_store.dart';
 import '../persona/agents/agent_persona_catalog.dart';
 import '../persona/models/neura_audience.dart';
 import '../persona/services/neura_audience_service.dart';
@@ -1012,6 +1014,44 @@ class NeuraAiService {
                   'reply ends. Nothing is saved until the user taps Save.'
               : 'Did not start "${draft.activity.id}": not possible right '
                   'now, or another action is already planned for this reply.';
+
+        case NeuraChatPolicy.keepPlanner:
+          final parsed = NeuraPlannerRequest.parse(input);
+          var request = parsed.request;
+          if (request == null) {
+            return 'Tool error: ${parsed.error} Nothing was saved.';
+          }
+          if (onToolCommand == null) {
+            return 'Tool error: the planner is unavailable.';
+          }
+          if (request.action == NeuraPlannerAction.change) {
+            // Matched on this device; the planner itself is never shared.
+            final matches = request.matches(
+              await NeuraPlannerStore.instance.all(),
+            );
+            cancel.throwIfCancelled();
+            if (matches.isEmpty) {
+              return 'No planner entry matches. Nothing was changed. Ask the '
+                  'user which entry they mean, or offer to add it.';
+            }
+            if (matches.length > 1) {
+              return '${matches.length} planner entries match. Nothing was '
+                  'changed. Ask the user for the day or more of the title.';
+            }
+            request = request.withEntry(matches.single.id);
+          }
+          final queued = await onToolCommand(
+            NeuraToolCommand(
+                NeuraChatPolicy.keepPlanner, request.toArguments()),
+          );
+          cancel.throwIfCancelled();
+          final what =
+              request.action == NeuraPlannerAction.add ? 'Adding' : 'Changing';
+          return queued
+              ? '$what it in the planner when this reply ends. The user can '
+                  'undo it.'
+              : 'Did not save it: not possible right now, or another action '
+                  'is already planned for this reply.';
 
         case NeuraChatPolicy.setTone:
           final tone = input['tone']?.toString() ?? '';

@@ -392,6 +392,97 @@ extension _ChatVoice on _NeuraChatScreenState {
     }
   }
 
+  /// Saves the planner change Neura queued in reply [generationId]. The
+  /// person asked for it, so it is saved even if they have looked away;
+  /// Safe Mode or a closed chat still drops it.
+  Future<void> _settlePlannerChange(String generationId) async {
+    final request = _plannerKeeper.settle(generationId);
+    if (request == null || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final store = NeuraPlannerStore.instance;
+    bool stillAllowed() => mounted && !SafeBoot.instance.safeMode.value;
+    try {
+      final NeuraPlannerEntry saved;
+      final NeuraPlannerEntry? before;
+      if (request.action == NeuraPlannerAction.add) {
+        before = null;
+        saved = await store.create(
+          kind: request.kind ?? NeuraPlannerKind.event,
+          title: request.title!,
+          day: request.day!,
+          minutes: request.minutes,
+          note: request.note ?? '',
+          remind: request.remind ?? false,
+          addedByNeura: true,
+          stillAllowed: stillAllowed,
+        );
+      } else {
+        final entries = await store.all();
+        final matched =
+            entries.where((e) => e.id == request.entryId).firstOrNull;
+        if (matched == null || !stillAllowed()) return;
+        before = matched;
+        final updated = await store.update(
+          request.applyTo(matched),
+          stillAllowed: stillAllowed,
+        );
+        if (updated == null) return;
+        saved = updated;
+      }
+      await AppLog.instance.info('keep_planner', {
+        'action': request.action.id,
+        'kind': saved.kind.id,
+        'self_directed': true,
+      });
+      if (!mounted) return;
+      final material = MaterialLocalizations.of(context);
+      final when = saved.minutes == null
+          ? material.formatMediumDate(saved.day)
+          : '${material.formatMediumDate(saved.day)} at '
+              '${material.formatTimeOfDay(TimeOfDay.fromDateTime(saved.start))}';
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(before == null
+                ? 'Neura added “${saved.title}” to your planner for $when.'
+                : 'Neura changed “${saved.title}” in your planner: $when.'),
+            behavior: SnackBarBehavior.floating,
+            margin: const EdgeInsets.fromLTRB(16, 0, 16, 88),
+            action: SnackBarAction(
+              label: 'Undo',
+              onPressed: () => unawaited(_undoPlannerChange(saved, before)),
+            ),
+          ),
+        );
+    } catch (error, stack) {
+      // A save that fails must not fail the reply that already finished.
+      await AppLog.instance.caught('keep_planner_failed', error, stack);
+      if (!mounted) return;
+      messenger.showSnackBar(const SnackBar(
+        content: Text('Neura could not save that to your planner.'),
+      ));
+    }
+  }
+
+  Future<void> _undoPlannerChange(
+    NeuraPlannerEntry saved,
+    NeuraPlannerEntry? before,
+  ) async {
+    try {
+      if (before == null) {
+        await NeuraPlannerStore.instance.delete(saved.id);
+      } else {
+        await NeuraPlannerStore.instance.restore(before);
+      }
+      await AppLog.instance.info('keep_planner_undone', {
+        'action': before == null ? 'add' : 'change',
+      });
+    } catch (error, stack) {
+      await AppLog.instance.caught('keep_planner_undo_failed', error, stack);
+    }
+  }
+
   Future<void> _undoRoomMove(NeuraSelfMove move) async {
     if (!mounted) return;
     final bool undone;
