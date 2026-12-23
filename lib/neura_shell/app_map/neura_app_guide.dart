@@ -29,10 +29,12 @@ abstract final class NeuraAppGuide {
       'change an appointment, a bill that is due, an event or a note, use '
       'keep_planner and it is saved, with an Undo. When they only mention '
       'one, offer to add it and save it after they say yes. You cannot '
-      'remove planner entries or see the planner. '
+      'remove planner entries or see the planner. With confirm_action you '
+      'may offer to add a quest or log a kind act they did; it is saved only '
+      'if they confirm. '
       'Screens marked "they open it" change settings, devices, money, '
       'consent or the microphone: '
-      'never open them, only describe them. Apart from the planner, you '
+      'never open them, only describe them. Apart from these, you '
       'cannot press buttons, save or change settings yourself. Opening a screen never shows you what is '
       'on it. Never invent screens or features that are not listed.';
 
