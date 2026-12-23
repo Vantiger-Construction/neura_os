@@ -102,6 +102,24 @@ void main() {
       expect(tool['description'], contains('unless they confirm'));
     });
 
+    test('look-ups are offered where mood history is', () {
+      for (final roomId in NeuraChatPolicy.knownRoomIds) {
+        final policy = NeuraChatPolicy.forRoom(roomId);
+        expect(
+          policy.allowsTool(NeuraChatPolicy.lookUp),
+          policy.allowsTool(NeuraChatPolicy.getMoodHistory),
+          reason: roomId,
+        );
+      }
+      final tool =
+          NeuraChatPolicy.advertisedTools(NeuraChatPolicy.forRoom('penthouse'))
+              .singleWhere((t) => t['name'] == NeuraChatPolicy.lookUp);
+      expect(tool['description'], contains('share it once'));
+      final schema = tool['input_schema'] as Map<String, dynamic>;
+      final source = (schema['properties'] as Map)['source'] as Map;
+      expect(source['enum'], ['planner', 'quests', 'kind_acts', 'promises']);
+    });
+
     test('legacy vault remains persistent', () {
       final policy = NeuraChatPolicy.forRoom('legacy_vault');
       expect(policy.persistMemory, isTrue);

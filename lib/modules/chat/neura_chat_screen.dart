@@ -74,6 +74,7 @@ import '../../neura_shell/neura_room_mover.dart';
 import '../../neura_shell/neura_activity_draft.dart';
 import '../../neura_shell/neura_screen_opener.dart';
 import '../../neura_shell/neura_confirmed_action.dart';
+import '../../neura_shell/neura_look_up.dart';
 import '../pay_it_forward/goodwill_controller.dart';
 import '../pay_it_forward/goodwill_models.dart';
 import '../quests/quest_store.dart';
@@ -2253,6 +2254,20 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         if (_roomMover.pending != null) return false;
         if (_screenOpener.pending != null) return false;
         return _plannerKeeper.request(request, owner: owner);
+      case NeuraChatPolicy.lookUp:
+        final lookUp = NeuraLookUp.parse(command.arguments).lookUp;
+        if (lookUp == null) return false;
+        final approved = await _confirmToolAction(
+          title: 'Share your ${lookUp.source.label} once?',
+          message: _localOllama
+              ? 'Neura wants to read ${lookUp.shareSummary} for this reply. '
+                  'It stays on this computer.'
+              : 'Neura wants to send ${lookUp.shareSummary} to the '
+                  'configured AI provider for this reply.',
+          approveLabel: 'Share once',
+        );
+        if (approved) _privateContextUsed = true;
+        return approved;
       case NeuraChatPolicy.confirmAction:
         final action = NeuraConfirmedAction.parse(command.arguments).action;
         if (action == null || _activeReplyId == null || !mounted) {
