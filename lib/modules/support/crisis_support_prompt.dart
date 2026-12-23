@@ -1,3 +1,4 @@
+import '../../guardrails/support_audience.dart';
 import 'package:flutter/material.dart';
 
 import '../../care/screens/personal_safety_plan_screen.dart';
@@ -45,11 +46,13 @@ abstract final class CrisisSupportPrompt {
   /// offer of support for distress. Does nothing otherwise.
   ///
   /// [context] must stay mounted, so a screen that closes on save passes its
-  /// navigator's context. [localeName] defaults to the device locale.
+  /// navigator's context. [localeName] defaults to the device locale, and
+  /// [youth] to [neuraSupportIsYoung].
   static Future<CrisisSupportLevel> afterSave(
     BuildContext context,
     String text, {
     String? localeName,
+    bool? youth,
   }) async {
     final level = levelOf(text);
     switch (level) {
@@ -80,7 +83,10 @@ abstract final class CrisisSupportPrompt {
           isScrollControlled: true,
           showDragHandle: true,
           builder: (sheetContext) => _CrisisSheet(
-            resources: SupportResources.forLocale(locale),
+            resources: SupportResources.forLocale(
+              locale,
+              youth: youth ?? neuraSupportIsYoung(),
+            ),
             steps: _steps(text),
             onContacts: () {
               Navigator.of(sheetContext).pop();

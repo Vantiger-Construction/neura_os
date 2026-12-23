@@ -1,3 +1,4 @@
+import '../../guardrails/support_audience.dart';
 import '../../companion_tools/companion_care_screen.dart';
 import '../../companion_tools/companion_care_models.dart';
 import '../../companion_tools/companion_locale.dart';
@@ -812,7 +813,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
     final reply = scan.crisis
         // The device locale: the app's resolved locale falls back to en-US
         // and would show US lines everywhere.
-        ? '${SupportResources.forLocale(WidgetsBinding.instance.platformDispatcher.locale.toLanguageTag())}'
+        ? '${SupportResources.forLocale(WidgetsBinding.instance.platformDispatcher.locale.toLanguageTag(), youth: neuraSupportIsYoung())}'
             '${playbook == null ? '' : '\n\n${CrisisPlaybookSurface.format(playbook)}'}'
         : await _replyLocalWithPresence(text);
     if (!mounted ||
