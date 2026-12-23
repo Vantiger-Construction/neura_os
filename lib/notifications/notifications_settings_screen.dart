@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../planner/neura_planner_store.dart';
 import '../relationships/services/promise_service.dart';
 import 'neura_notifications_prefs.dart';
 import 'neura_notifications_service.dart';
@@ -113,6 +114,20 @@ class NotificationsSettingsScreen extends StatelessWidget {
                 title: const Text('Promise reminders'),
                 subtitle:
                     const Text('A reminder when a promise you made is due.'),
+              ),
+              SwitchListTile(
+                value: prefs.plannerReminderEnabled,
+                onChanged: !supported
+                    ? null
+                    : (v) async {
+                        await NeuraNotificationsPrefsController.instance
+                            .update(prefs.copyWith(plannerReminderEnabled: v));
+                        await NeuraPlannerStore.instance.syncAllReminders();
+                      },
+                secondary: const Icon(Icons.event_note_outlined),
+                title: const Text('Planner reminders'),
+                subtitle: const Text(
+                    'Appointments, bills and events you asked to be reminded of.'),
               ),
             ],
           );

@@ -157,6 +157,24 @@ abstract final class NeuraAppMap {
       keywords: <String>['daily', 'goal', 'steps', 'plan'],
     ),
     NeuraAppScreen(
+      id: 'planner',
+      title: 'My planner',
+      purpose: 'Appointments, bills that are due, events and notes, with '
+          'reminders.',
+      area: NeuraAppArea.plan,
+      access: NeuraScreenAccess.open,
+      route: '/care/planner',
+      keywords: <String>[
+        'planner',
+        'calendar',
+        'appointment',
+        'bill',
+        'schedule',
+        'reminder',
+      ],
+      private: true,
+    ),
+    NeuraAppScreen(
       id: 'wellbeing',
       title: 'Everyday wellbeing support',
       purpose: 'Settle, take one step, or reach someone.',

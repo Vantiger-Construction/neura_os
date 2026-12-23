@@ -8,6 +8,7 @@ import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../modules/core/app_log.dart';
+import '../planner/neura_planner_entry.dart';
 import '../reliability/safe_boot.dart';
 import '../startup/neura_error_pipeline.dart';
 import 'neura_notifications_prefs.dart';
@@ -62,6 +63,10 @@ class NeuraNotificationsService {
     final id = hash & 0x7FFFFFFF;
     return id < 10000 ? id + 10000 : id;
   }
+
+  /// Planner entries use the same stable hash in their own namespace.
+  static int _plannerReminderId(String entryId) =>
+      _promiseReminderId('planner:$entryId');
 
   FlutterLocalNotificationsPlugin? _plugin;
   bool _initialized = false;
@@ -241,6 +246,51 @@ class NeuraNotificationsService {
     if (!_available || plugin == null) return;
     try {
       await plugin.cancel(id: _promiseReminderId(promiseId));
+    } catch (e, st) {
+      await AppLog.instance.caught('notifications_cancel_failed', e, st);
+    }
+  }
+
+  /// Schedules the one reminder a planner entry may have. Scheduling again
+  /// for the same [entryId] replaces it; a time already passed is skipped.
+  Future<void> schedulePlannerReminder({
+    required String entryId,
+    required NeuraPlannerKind kind,
+    required String title,
+    required DateTime at,
+  }) async {
+    bool enabled() => NeuraNotificationsPrefsController
+        .instance.prefs.value.plannerReminderEnabled;
+    if (!enabled()) return;
+    if (!await _ready()) return;
+    if (!enabled()) return;
+    if (!at.isAfter(DateTime.now())) return;
+    try {
+      final scheduled = tz.TZDateTime.from(at.toUtc(), tz.UTC);
+      if (!deliveryAllowed) return;
+      await _plugin!.zonedSchedule(
+        id: _plannerReminderId(entryId),
+        title: switch (kind) {
+          NeuraPlannerKind.appointment => 'Appointment',
+          NeuraPlannerKind.bill => 'A bill is due',
+          NeuraPlannerKind.event => 'Coming up',
+          NeuraPlannerKind.note => 'A note for today',
+        },
+        body: title,
+        scheduledDate: scheduled,
+        notificationDetails: const NotificationDetails(),
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      );
+    } catch (e, st) {
+      await AppLog.instance.caught('notifications_schedule_failed', e, st);
+    }
+  }
+
+  Future<void> cancelPlannerReminder(String entryId) async {
+    final plugin = _plugin;
+    if (!_available || plugin == null) return;
+    try {
+      await plugin.cancel(id: _plannerReminderId(entryId));
     } catch (e, st) {
       await AppLog.instance.caught('notifications_cancel_failed', e, st);
     }

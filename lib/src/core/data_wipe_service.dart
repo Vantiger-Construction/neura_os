@@ -59,6 +59,7 @@ import '../../reliability/timeline_vault.dart';
 import '../../relationships/services/feedback_service.dart';
 import '../../relationships/services/interaction_service.dart';
 import '../../relationships/services/promise_garden.dart';
+import '../../planner/neura_planner_store.dart';
 import '../../relationships/services/promise_service.dart';
 import '../../relationships/services/relationship_profile_service.dart';
 import '../../shared/services/self_heal_service.dart';
@@ -146,6 +147,7 @@ class NeuraDataWipeService {
     SafeBoot.instance.safeMode.value = true;
     WellbeingCheckService.suspendAllForDataWipe();
     PromiseService.instance.suspendForDataWipe();
+    NeuraPlannerStore.instance.suspendForDataWipe();
     WeeklySummaristService.instance.suspendForDataWipe();
     NeuraSpokenLexiconStore.instance.suspendForDataWipe();
     NeuraQuickNotes.suspendAllForDataWipe();
@@ -259,6 +261,7 @@ class NeuraDataWipeService {
     await _attempt(failures, 'wellbeing and commitment writer drain', () async {
       await WellbeingCheckService.drainAllForDataWipe();
       await PromiseService.instance.drainForDataWipe();
+      await NeuraPlannerStore.instance.drainForDataWipe();
       await WeeklySummaristService.instance.drainForDataWipe();
       wellbeingWritersDrained = true;
     });
@@ -428,6 +431,7 @@ class NeuraDataWipeService {
     SyncConflictLog.instance.resetAfterDataWipe();
     RelationshipProfileService.instance.resetAfterDataWipe();
     PromiseService.instance.resetAfterDataWipe();
+    NeuraPlannerStore.instance.resetAfterDataWipe();
     PromiseGardenService.instance.reset();
     NeuraPersonaService.instance.resetAfterDataWipe();
     NeuraAudienceService.instance.resetAfterDataWipe();
