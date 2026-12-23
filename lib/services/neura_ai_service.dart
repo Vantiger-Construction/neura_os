@@ -19,6 +19,7 @@ import '../guardrails/guardrails_rules.dart';
 import '../guardrails/guardrails_types.dart';
 import '../guardrails/support_resources.dart';
 import '../modules/mood/mood_store.dart';
+import '../neura_shell/neura_confirmed_action.dart';
 import '../planner/neura_planner_request.dart';
 import '../planner/neura_planner_store.dart';
 import '../persona/agents/agent_persona_catalog.dart';
@@ -1052,6 +1053,24 @@ class NeuraAiService {
                   'undo it.'
               : 'Did not save it: not possible right now, or another action '
                   'is already planned for this reply.';
+
+        case NeuraChatPolicy.confirmAction:
+          final parsed = NeuraConfirmedAction.parse(input);
+          final action = parsed.action;
+          if (action == null) {
+            return 'Tool error: ${parsed.error} Nothing was saved.';
+          }
+          if (onToolCommand == null) {
+            return 'Tool unavailable: user confirmation UI is missing.';
+          }
+          final saved = await onToolCommand(
+            NeuraToolCommand(
+                NeuraChatPolicy.confirmAction, action.toArguments()),
+          );
+          cancel.throwIfCancelled();
+          return saved
+              ? 'The user confirmed and it was saved locally.'
+              : 'The user did not confirm, so nothing was saved.';
 
         case NeuraChatPolicy.setTone:
           final tone = input['tone']?.toString() ?? '';
