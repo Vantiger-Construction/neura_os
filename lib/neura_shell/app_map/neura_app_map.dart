@@ -199,6 +199,16 @@ abstract final class NeuraAppMap {
       keywords: <String>['crisis', 'urgent', 'emergency', 'help'],
     ),
     NeuraAppScreen(
+      id: 'safety-plan',
+      title: 'My safety plan',
+      purpose: 'Your own steps for a hard moment, kept on this device.',
+      area: NeuraAppArea.safety,
+      access: NeuraScreenAccess.open,
+      route: '/care/safety-plan',
+      keywords: <String>['safety plan', 'crisis', 'warning signs', 'coping'],
+      private: true,
+    ),
+    NeuraAppScreen(
       id: 'therapy-journal',
       title: 'Therapy Journal',
       purpose: 'Guided CBT, DBT, and ACT reflection prompts.',

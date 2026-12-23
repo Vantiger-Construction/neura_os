@@ -23,6 +23,7 @@ import '../../avatar/presence_relay/neura_presence_relay.dart';
 import '../../src/shell/shell_prefs.dart';
 
 import '../../care/screens/neura_care_loop_screen.dart';
+import '../../care/screens/personal_safety_plan_screen.dart';
 import '../../dreams/screens/dream_show2_screen.dart';
 import '../../insights/screens/weekly_snapshot_screen.dart';
 import '../../modules/humor/joke_screen.dart';
@@ -560,6 +561,11 @@ List<PresenceCommand> buildNeuraPaletteCommands({
       ),
     ),
     command(
+      'safety-plan',
+      Icons.shield_moon_outlined,
+      route('safety-plan', (_) => const PersonalSafetyPlanScreen()),
+    ),
+    command(
       'therapy-journal',
       Icons.self_improvement_outlined,
       route('therapy-journal', (_) => const TherapyPathScreen()),
@@ -746,6 +752,7 @@ List<Widget> buildNeuraTabPages(List<PresenceCommand> commands) {
           'Support',
           pick(const <String>[
             'urgent-human-support',
+            'safety-plan',
             'support',
             'wellbeing',
             'practices',

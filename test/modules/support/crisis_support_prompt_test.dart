@@ -105,6 +105,7 @@ void main() {
       expect(find.text(CrisisSupportPrompt.crisisTitle), findsOneWidget);
       expect(find.textContaining('116 123'), findsOneWidget);
       expect(find.text('See crisis contacts'), findsOneWidget);
+      expect(find.text('Open my safety plan'), findsOneWidget);
       expect(
         find.text('Your entry is saved on this device. Nothing was shared.'),
         findsOneWidget,
