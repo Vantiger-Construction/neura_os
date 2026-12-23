@@ -58,6 +58,7 @@ void main() {
 
     test('limits what Neura opens and does herself', () {
       expect(guide, contains('one screen per reply'));
+      expect(guide, contains('the person reviews it and taps Save'));
       expect(guide, contains('never open them, only describe them'));
       expect(
           guide,

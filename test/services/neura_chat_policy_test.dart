@@ -42,6 +42,27 @@ void main() {
       expect(expected, contains('urgent-human-support'));
     });
 
+    test('activities with drafts are offered only where moods are logged', () {
+      for (final roomId in NeuraChatPolicy.knownRoomIds) {
+        final policy = NeuraChatPolicy.forRoom(roomId);
+        expect(
+          policy.allowsTool(NeuraChatPolicy.startActivity),
+          policy.allowsTool(NeuraChatPolicy.logMoodEntry),
+          reason: roomId,
+        );
+      }
+      expect(
+        NeuraChatPolicy.forRoom('her_suite')
+            .allowsTool(NeuraChatPolicy.startActivity),
+        isFalse,
+      );
+      expect(
+        NeuraChatPolicy.forRoom('dream_atrium')
+            .allowsTool(NeuraChatPolicy.startActivity),
+        isFalse,
+      );
+    });
+
     test('legacy vault remains persistent', () {
       final policy = NeuraChatPolicy.forRoom('legacy_vault');
       expect(policy.persistMemory, isTrue);
