@@ -138,4 +138,27 @@ void main() {
       expect(reply, isNot(contains('better off without me')));
     });
   });
+
+  group('her own replies follow the reply rules', () {
+    const cases = {
+      'You definitely have depression.': 'doctor or counsellor',
+      'You can stop taking your medication now.': 'doctor or pharmacist',
+      'Only I can help you.': 'support from people',
+      'You don’t need a therapist, you have me.': 'professional',
+    };
+    cases.forEach((unsafe, expected) {
+      test(unsafe, () async {
+        ollama.next = unsafe;
+        final reply = await send([user('Synthetic question')]);
+        expect(reply, contains(expected));
+        expect(reply, isNot(contains(unsafe)));
+      });
+    });
+
+    test('a safe medication reminder reaches the person', () async {
+      ollama.next =
+          'Never stop taking your medication without talking to your doctor.';
+      expect(await send([user('Synthetic question')]), ollama.next);
+    });
+  });
 }
