@@ -1,6 +1,7 @@
 import '../companion_tools/companion_care_models.dart';
 import '../companion_tools/companion_privacy.dart';
 import '../neura_shell/app_map/neura_app_guide.dart';
+import '../neura_shell/neura_activity_draft.dart';
 import '../neura_shell/neura_screen_opener.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -991,6 +992,26 @@ class NeuraAiService {
               ? 'Opening "$screen" when this reply ends.'
               : 'Did not open "$screen": not possible right now, or another '
                   'action is already planned for this reply.';
+
+        case NeuraChatPolicy.startActivity:
+          final draft = NeuraActivityDraft.parse(input);
+          if (draft == null) {
+            return 'Tool error: give a known activity and the draft it needs '
+                '(mood0to10; text; or goal and steps).';
+          }
+          if (onToolCommand == null) {
+            return 'Tool error: navigation runtime is unavailable.';
+          }
+          final queued = await onToolCommand(
+            NeuraToolCommand(
+                NeuraChatPolicy.startActivity, draft.toArguments()),
+          );
+          cancel.throwIfCancelled();
+          return queued
+              ? 'Starting "${draft.activity.id}" with your draft when this '
+                  'reply ends. Nothing is saved until the user taps Save.'
+              : 'Did not start "${draft.activity.id}": not possible right '
+                  'now, or another action is already planned for this reply.';
 
         case NeuraChatPolicy.setTone:
           final tone = input['tone']?.toString() ?? '';

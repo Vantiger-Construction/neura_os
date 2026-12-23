@@ -16,7 +16,7 @@ void main() {
     expect(opener.request('mood-history', owner: 'r1'), isTrue);
     expect(opener.pending?.id, 'mood-history');
     expect(opener.settle('r2'), isNull, reason: 'another reply');
-    expect(opener.settle('r1')?.id, 'mood-history');
+    expect(opener.settle('r1')?.screen.id, 'mood-history');
     expect(opener.pending, isNull);
     expect(opener.settle('r1'), isNull, reason: 'only once');
   });
@@ -40,7 +40,7 @@ void main() {
   test('allows one screen per reply', () {
     expect(opener.request('quests', owner: 'r1'), isTrue);
     expect(opener.request('jokes', owner: 'r1'), isFalse);
-    expect(opener.settle('r1')?.id, 'quests');
+    expect(opener.settle('r1')?.screen.id, 'quests');
   });
 
   test('a stopped or failed reply drops its screen', () {

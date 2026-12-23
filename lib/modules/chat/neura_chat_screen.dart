@@ -71,6 +71,7 @@ import '../../modules/mood/mood_models.dart';
 import '../../modules/mood/mood_store.dart';
 import '../../neura_shell/models/neura_room.dart';
 import '../../neura_shell/neura_room_mover.dart';
+import '../../neura_shell/neura_activity_draft.dart';
 import '../../neura_shell/neura_screen_opener.dart';
 import '../../neura_shell/neura_shell.dart';
 import '../navigation/neura_screen_targets.dart';
@@ -2216,6 +2217,15 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         if (_roomMover.pending != null) return false;
         if (neuraScreenTarget(screenId) == null) return false;
         return _screenOpener.request(screenId, owner: owner);
+      case NeuraChatPolicy.startActivity:
+        // Her draft fills the screen's fields once this reply has finished;
+        // the person saves it, or not, on that screen.
+        final draft = NeuraActivityDraft.parse(command.arguments);
+        final owner = _activeReplyId;
+        if (draft == null || owner == null || !mounted) return false;
+        if (_roomMover.pending != null) return false;
+        if (neuraActivityTarget(draft) == null) return false;
+        return _screenOpener.requestActivity(draft, owner: owner);
       case NeuraChatPolicy.setTone:
         final tone = command.arguments['tone']?.toString() ?? '';
         if (!NeuraChatPolicy.knownTones.contains(tone)) return false;

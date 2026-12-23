@@ -1,4 +1,5 @@
 import '../neura_shell/app_map/neura_app_map.dart';
+import '../neura_shell/neura_activity_draft.dart';
 
 /// Room-scoped privacy and tool policy for Neura chat.
 ///
@@ -38,6 +39,7 @@ class NeuraChatPolicy {
   static const String dispatchIntent = 'dispatch_intent';
   static const String setTone = 'set_tone';
   static const String openScreen = 'open_screen';
+  static const String startActivity = 'start_activity';
 
   static const Set<String> knownRoomIds = {
     'penthouse',
@@ -75,6 +77,7 @@ class NeuraChatPolicy {
             dispatchIntent,
             setTone,
             openScreen,
+            startActivity,
           },
         );
       case 'mood_den':
@@ -87,6 +90,7 @@ class NeuraChatPolicy {
             dispatchIntent,
             setTone,
             openScreen,
+            startActivity,
           },
         );
       case 'dream_atrium':
@@ -105,6 +109,7 @@ class NeuraChatPolicy {
             dispatchIntent,
             setTone,
             openScreen,
+            startActivity,
           },
         );
       case 'legacy_vault':
@@ -132,6 +137,7 @@ class NeuraChatPolicy {
             dispatchIntent,
             setTone,
             openScreen,
+            startActivity,
           },
         );
     }
@@ -232,6 +238,53 @@ class NeuraChatPolicy {
               },
             },
             'required': ['screen'],
+          },
+        };
+      case startActivity:
+        return {
+          'name': startActivity,
+          'description':
+              'Start an activity for the user with a draft filled in: a mood '
+                  'check-in at a score, opening words for today\'s journal '
+                  'prompt, or a day plan with a goal and a few steps. It opens '
+                  'once this reply ends; nothing is saved until the user taps '
+                  'Save, and they can undo it. Use it when they ask, or when '
+                  'it would clearly help. Write the draft in their own voice '
+                  'and keep it short. One action per reply.',
+          'input_schema': {
+            'type': 'object',
+            'properties': {
+              'activity': {
+                'type': 'string',
+                'enum': [for (final a in NeuraActivity.values) a.id],
+              },
+              'mood0to10': {
+                'type': 'integer',
+                'description': 'mood_check_in: suggested score, 0 to 10.',
+              },
+              'note': {
+                'type': 'string',
+                'description': 'mood_check_in: a short note, up to '
+                    '${NeuraActivityDraft.maxNote} characters.',
+              },
+              'text': {
+                'type': 'string',
+                'description': 'journal: opening words, up to '
+                    '${NeuraActivityDraft.maxText} characters.',
+              },
+              'goal': {
+                'type': 'string',
+                'description': 'daily_plan: the goal, up to '
+                    '${NeuraActivityDraft.maxLine} characters.',
+              },
+              'steps': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'description': 'daily_plan: 1 to '
+                    '${NeuraActivityDraft.maxSteps} short steps.',
+              },
+            },
+            'required': ['activity'],
           },
         };
       case setTone:

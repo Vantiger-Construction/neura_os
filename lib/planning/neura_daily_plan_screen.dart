@@ -16,9 +16,19 @@ import 'neura_task_transfer.dart';
 import 'neura_task_transfer_screen.dart';
 
 class NeuraDailyPlanScreen extends StatefulWidget {
-  const NeuraDailyPlanScreen({super.key, this.teachingService});
+  const NeuraDailyPlanScreen({
+    super.key,
+    this.teachingService,
+    this.initialGoal,
+    this.initialSteps,
+  });
 
   final NeuraTeachingService? teachingService;
+
+  /// A plan Neura suggested. It starts in the editor only; nothing is
+  /// previewed or saved until the person acts.
+  final String? initialGoal;
+  final List<String>? initialSteps;
 
   @override
   State<NeuraDailyPlanScreen> createState() => _NeuraDailyPlanScreenState();
@@ -55,6 +65,10 @@ class _NeuraDailyPlanScreenState extends State<NeuraDailyPlanScreen>
     _plan.addListener(_invalidateSuggestions);
     teachNeuraRouteObserver.addListener(_onRouteChanged);
     _teaching = widget.teachingService ?? NeuraTeachingService.instance;
+    final goal = widget.initialGoal;
+    if (goal != null) _goal.text = goal;
+    final steps = widget.initialSteps;
+    if (steps != null) _steps.text = steps.join('\n');
     _teaching.addListener(_onTeaching);
     unawaited(_loadTeaching());
     WidgetsBinding.instance.addObserver(this);
