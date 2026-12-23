@@ -71,7 +71,9 @@ import '../../modules/mood/mood_models.dart';
 import '../../modules/mood/mood_store.dart';
 import '../../neura_shell/models/neura_room.dart';
 import '../../neura_shell/neura_room_mover.dart';
+import '../../neura_shell/neura_activity_draft.dart';
 import '../../neura_shell/neura_screen_opener.dart';
+import '../../neura_shell/neura_planner_keeper.dart';
 import '../../neura_shell/neura_shell.dart';
 import '../navigation/neura_screen_targets.dart';
 import '../../neura_shell/neura_shell_state.dart';
@@ -90,6 +92,9 @@ import '../../services/neura_companion_presence.dart';
 import '../../widgets/neura_offline_controls.dart';
 import '../../widgets/neura_voice_commands_sheet.dart';
 import '../../widgets/neura_activity_badge.dart';
+import '../../planner/neura_planner_entry.dart';
+import '../../planner/neura_planner_request.dart';
+import '../../planner/neura_planner_store.dart';
 import '../../planning/neura_daily_plan_screen.dart';
 import '../../services/neura_reply_batch.dart';
 import '../../services/neura_speech_input.dart';
@@ -297,6 +302,9 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
   bool _scrollPending = false;
   String? _activeReplyId;
   late final NeuraScreenOpener _screenOpener = NeuraScreenOpener(
+    safeMode: () => SafeBoot.instance.safeMode.value,
+  );
+  late final NeuraPlannerKeeper _plannerKeeper = NeuraPlannerKeeper(
     safeMode: () => SafeBoot.instance.safeMode.value,
   );
   late final NeuraRoomMover _roomMover = NeuraRoomMover(
@@ -1792,6 +1800,8 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
       _offerPromiseCatch(text,
           reportedLanguageCode: spoken ? heardLanguage : null);
       if (!mounted || _activeReplyId != generationId) return;
+      await _settlePlannerChange(generationId);
+      if (!mounted || _activeReplyId != generationId) return;
       await _settleRoomMove(generationId);
       if (!mounted || _activeReplyId != generationId) return;
       await _settleScreenOpen(generationId);
@@ -1861,6 +1871,7 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
       _tts.setReplyLanguage(null);
       _roomMover.drop(generationId);
       _screenOpener.drop(generationId);
+      _plannerKeeper.drop(generationId);
       updates.dispose();
       if (identical(_replyUpdates, updates)) _replyUpdates = null;
       speech.cancel();
@@ -2205,8 +2216,10 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         final roomId = command.arguments['room']?.toString() ?? '';
         final owner = _activeReplyId;
         if (owner == null || !mounted) return false;
-        // One action per reply: a move and a screen never stack.
+        // One action per reply: a move, a screen and a planner save never
+        // stack.
         if (_screenOpener.pending != null) return false;
+        if (_plannerKeeper.pending != null) return false;
         return _roomMover.request(roomId, owner: owner);
       case NeuraChatPolicy.openScreen:
         // Neura opens the screen on her own once this reply has finished.
@@ -2214,8 +2227,28 @@ class _NeuraChatScreenState extends State<NeuraChatScreen>
         final owner = _activeReplyId;
         if (owner == null || !mounted) return false;
         if (_roomMover.pending != null) return false;
+        if (_plannerKeeper.pending != null) return false;
         if (neuraScreenTarget(screenId) == null) return false;
         return _screenOpener.request(screenId, owner: owner);
+      case NeuraChatPolicy.startActivity:
+        // Her draft fills the screen's fields once this reply has finished;
+        // the person saves it, or not, on that screen.
+        final draft = NeuraActivityDraft.parse(command.arguments);
+        final owner = _activeReplyId;
+        if (draft == null || owner == null || !mounted) return false;
+        if (_roomMover.pending != null) return false;
+        if (_plannerKeeper.pending != null) return false;
+        if (neuraActivityTarget(draft) == null) return false;
+        return _screenOpener.requestActivity(draft, owner: owner);
+      case NeuraChatPolicy.keepPlanner:
+        // Saved once this reply has finished, with an Undo. The person asked
+        // for it, so there is no confirm step.
+        final request = NeuraPlannerRequest.fromArguments(command.arguments);
+        final owner = _activeReplyId;
+        if (request == null || owner == null || !mounted) return false;
+        if (_roomMover.pending != null) return false;
+        if (_screenOpener.pending != null) return false;
+        return _plannerKeeper.request(request, owner: owner);
       case NeuraChatPolicy.setTone:
         final tone = command.arguments['tone']?.toString() ?? '';
         if (!NeuraChatPolicy.knownTones.contains(tone)) return false;
