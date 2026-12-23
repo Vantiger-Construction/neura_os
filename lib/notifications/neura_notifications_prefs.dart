@@ -12,6 +12,7 @@ class NeuraNotificationsPrefs {
   final int dailyMoodNudgeHour;
   final int dailyMoodNudgeMinute;
   final bool promiseReminderEnabled;
+  final bool plannerReminderEnabled;
 
   const NeuraNotificationsPrefs({
     this.weeklyReviewReadyEnabled = false,
@@ -20,6 +21,7 @@ class NeuraNotificationsPrefs {
     this.dailyMoodNudgeHour = 19,
     this.dailyMoodNudgeMinute = 0,
     this.promiseReminderEnabled = false,
+    this.plannerReminderEnabled = false,
   });
 
   NeuraNotificationsPrefs copyWith({
@@ -29,6 +31,7 @@ class NeuraNotificationsPrefs {
     int? dailyMoodNudgeHour,
     int? dailyMoodNudgeMinute,
     bool? promiseReminderEnabled,
+    bool? plannerReminderEnabled,
   }) {
     return NeuraNotificationsPrefs(
       weeklyReviewReadyEnabled:
@@ -40,6 +43,8 @@ class NeuraNotificationsPrefs {
       dailyMoodNudgeMinute: dailyMoodNudgeMinute ?? this.dailyMoodNudgeMinute,
       promiseReminderEnabled:
           promiseReminderEnabled ?? this.promiseReminderEnabled,
+      plannerReminderEnabled:
+          plannerReminderEnabled ?? this.plannerReminderEnabled,
     );
   }
 
@@ -50,6 +55,7 @@ class NeuraNotificationsPrefs {
         'dailyMoodNudgeHour': dailyMoodNudgeHour,
         'dailyMoodNudgeMinute': dailyMoodNudgeMinute,
         'promiseReminderEnabled': promiseReminderEnabled,
+        'plannerReminderEnabled': plannerReminderEnabled,
       };
 
   static NeuraNotificationsPrefs fromMap(Map<String, dynamic> map) {
@@ -61,6 +67,7 @@ class NeuraNotificationsPrefs {
       dailyMoodNudgeHour: (map['dailyMoodNudgeHour'] as num?)?.toInt() ?? 19,
       dailyMoodNudgeMinute: (map['dailyMoodNudgeMinute'] as num?)?.toInt() ?? 0,
       promiseReminderEnabled: map['promiseReminderEnabled'] as bool? ?? false,
+      plannerReminderEnabled: map['plannerReminderEnabled'] as bool? ?? false,
     );
   }
 }
