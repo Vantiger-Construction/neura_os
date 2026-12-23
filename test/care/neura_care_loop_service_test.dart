@@ -46,7 +46,7 @@ void main() {
     // Without a known region, no single country's line is guessed.
     expect(general, isNot(contains('988')));
     expect(
-        service.buildPlan(unsafe, localeName: 'de-DE').primaryAction.guidance,
+        service.buildPlan(unsafe, localeName: 'de-AT').primaryAction.guidance,
         general);
   });
 

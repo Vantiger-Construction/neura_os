@@ -12,7 +12,10 @@ class SupportResources {
   /// Reviewed national lines, keyed by ISO 3166 region. Each is free or
   /// toll-free and answers around the clock; each entry also names the
   /// region's emergency number. Checked against the services' own sites
-  /// (988.ca, samaritans.org, lifeline.org.au, 1737.org.nz) on 2026-12-09.
+  /// (988.ca, samaritans.org, lifeline.org.au, 1737.org.nz) on 2026-12-09,
+  /// and against government pages for DE (familienportal.de, telekom.com),
+  /// FR (sante.fr), ES (sanidad.gob.es), NL (rijksoverheid.nl) and
+  /// IN (pib.gov.in) on 2026-12-22.
   static const byRegion = {
     'us': 'Call or text 988 (Suicide & Crisis Lifeline, US). '
         'If you are in immediate danger, call 911.',
@@ -26,6 +29,16 @@ class SupportResources {
         'If you are in immediate danger, call 000.',
     'nz': 'Call or text 1737, any time (Need to Talk?, New Zealand). '
         'If you are in immediate danger, call 111.',
+    'de': 'Call TelefonSeelsorge free on 0800 111 0 111 or 0800 111 0 222, '
+        'any time (Germany). If you are in immediate danger, call 112.',
+    'fr': 'Call 3114 free, any time (numéro national de prévention du '
+        'suicide, France). If you are in immediate danger, call 112.',
+    'es': 'Call 024 free, any time (Línea de atención a la conducta '
+        'suicida, Spain). If you are in immediate danger, call 112.',
+    'nl': 'Call 113 free, any time (113 Zelfmoordpreventie, Netherlands). '
+        'If you are in immediate danger, call 112.',
+    'in': 'Call Tele-MANAS free on 14416, any time (India). '
+        'If you are in immediate danger, call 112.',
   };
 
   /// The BCP 47 region subtag of a locale such as `en-US`, `fr_CA` or
