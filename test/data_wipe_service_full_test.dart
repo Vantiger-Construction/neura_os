@@ -130,6 +130,7 @@ void main() {
       for (final name in [
         'neura_memory',
         'neura_therapy',
+        'neura_safety_plan',
         'neura_ambient_audio',
         'neura_legacy_vault'
       ]) {

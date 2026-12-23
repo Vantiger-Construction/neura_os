@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../care/screens/personal_safety_plan_screen.dart';
 import '../../guardrails/support_resources.dart';
 import '../../relationships/services/crisis_text_scan.dart';
 import '../../services/crisis_playbook_surface.dart';
@@ -85,6 +86,15 @@ abstract final class CrisisSupportPrompt {
               Navigator.of(sheetContext).pop();
               openUrgentHumanSupport(context);
             },
+            onSafetyPlan: () {
+              Navigator.of(sheetContext).pop();
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const PersonalSafetyPlanScreen(),
+                  settings: const RouteSettings(name: '/care/safety-plan'),
+                ),
+              );
+            },
           ),
         );
     }
@@ -103,11 +113,13 @@ class _CrisisSheet extends StatelessWidget {
     required this.resources,
     required this.steps,
     required this.onContacts,
+    required this.onSafetyPlan,
   });
 
   final String resources;
   final String? steps;
   final VoidCallback onContacts;
+  final VoidCallback onSafetyPlan;
 
   @override
   Widget build(BuildContext context) {
@@ -139,6 +151,12 @@ class _CrisisSheet extends StatelessWidget {
               onPressed: onContacts,
               icon: const Icon(Icons.support_agent),
               label: const Text('See crisis contacts'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: onSafetyPlan,
+              icon: const Icon(Icons.shield_moon_outlined),
+              label: const Text('Open my safety plan'),
             ),
             const SizedBox(height: 8),
             TextButton(

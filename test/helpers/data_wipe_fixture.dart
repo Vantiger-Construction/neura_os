@@ -1,3 +1,4 @@
+import 'package:neuro_companion/care/services/personal_safety_plan_store.dart';
 import 'package:neuro_companion/services/neura_spoken_lexicon_store.dart';
 import 'package:neuro_companion/companion_tools/companion_locale.dart';
 import 'package:neuro_companion/companion_tools/companion_followup_notifications.dart';
@@ -76,6 +77,7 @@ class DataWipeFixture {
     NeuraSpokenLexiconStore.instance.resetForTest();
     NeuraTeachingService.resetWipeGateForTesting();
     CompanionToolsService.resetWipeForTesting();
+    PersonalSafetyPlanStore.instance.resetWipeForTesting();
     CompanionLocale.resetWipeForTesting();
     CompanionFollowupNotifications.resetWipeForTesting();
     PortableVaultBackupService.resetWipeGateForTesting();
