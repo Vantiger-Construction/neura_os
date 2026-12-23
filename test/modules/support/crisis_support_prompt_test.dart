@@ -118,6 +118,22 @@ void main() {
       expect(find.byKey(const ValueKey('crisis-support-sheet')), findsNothing);
     });
 
+    testWidgets('a young person sees the youth line and a trusted adult',
+        (tester) async {
+      final context = await pumpHost(tester);
+      unawaited(CrisisSupportPrompt.afterSave(
+        context,
+        _syntheticCrisis.first,
+        localeName: 'en-GB',
+        youth: true,
+      ));
+      await tester.pumpAndSettle();
+      expect(
+          find.textContaining('Childline free on 0800 1111'), findsOneWidget);
+      expect(find.textContaining('trusted adult'), findsOneWidget);
+      expect(find.textContaining('116 123'), findsNothing);
+    });
+
     testWidgets('unknown regions get the emergency-number fallback',
         (tester) async {
       final context = await pumpHost(tester);
