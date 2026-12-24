@@ -9,6 +9,7 @@ import '../modules/mood/mood_store.dart';
 import '../profiles/local_profile_service.dart';
 import '../reliability/safe_boot.dart';
 import '../teaching/teach_neura_screen.dart' show teachNeuraRouteObserver;
+import 'guided_check_in_screen.dart';
 import 'wellness_practices_screen.dart';
 import 'wellness_today_summary.dart';
 
@@ -25,6 +26,7 @@ class WellnessTodayCard extends StatefulWidget {
     this.checkInBuilder,
     this.historyBuilder,
     this.practicesBuilder,
+    this.guidedBuilder,
   });
 
   /// Test hook; defaults to [MoodStore.getAll].
@@ -35,6 +37,7 @@ class WellnessTodayCard extends StatefulWidget {
   final WidgetBuilder? checkInBuilder;
   final WidgetBuilder? historyBuilder;
   final WidgetBuilder? practicesBuilder;
+  final WidgetBuilder? guidedBuilder;
 
   @override
   State<WellnessTodayCard> createState() => _WellnessTodayCardState();
@@ -182,6 +185,15 @@ class _WellnessTodayCardState extends State<WellnessTodayCard> {
                   ),
                   icon: const Icon(Icons.favorite_border),
                   label: Text(checkedIn ? 'Check in again' : 'Check in now'),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey<String>('wellness-today-guided'),
+                  onPressed: () => _open(
+                    widget.guidedBuilder ?? (_) => const GuidedCheckInScreen(),
+                    '/care/guided-check-in',
+                  ),
+                  icon: const Icon(Icons.chat_bubble_outline),
+                  label: const Text('Check in with Neura'),
                 ),
                 if (summary != null && summary.weekCount > 0)
                   OutlinedButton.icon(
