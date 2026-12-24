@@ -62,6 +62,7 @@ import '../../services/neura_startup_voice_prefs.dart';
 import '../../services/neura_startup_voice_setup.dart';
 import '../../src/modules/legacy/legacy_deadman_service.dart';
 import '../../widgets/ambient_recording_badge.dart';
+import '../../wellness/neura_notices_card.dart';
 import '../../wellness/wellness_practices_screen.dart';
 import '../../wellness/wellness_today_card.dart';
 import '../../care/screens/care_check_in_later_card.dart';
@@ -432,6 +433,7 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
                   children: <Widget>[
                     CareCheckInLaterCard(),
                     WellnessTodayCard(),
+                    NeuraNoticesCard(),
                     SizedBox(height: 16),
                     WellbeingHomeCard(),
                   ],
