@@ -27,6 +27,9 @@ class NeuraCloudRequestPreview {
   final bool includesPrivateContext;
   final String textPreview;
 
+  /// The provider will also run one web search with the request's words.
+  final bool webSearch;
+
   const NeuraCloudRequestPreview({
     required this.provider,
     required this.transaction,
@@ -38,6 +41,7 @@ class NeuraCloudRequestPreview {
     required this.includesImage,
     required this.includesPrivateContext,
     this.textPreview = '',
+    this.webSearch = false,
   });
 
   NeuraCloudApprovalState get approvalState => transaction.approvalState;
@@ -66,6 +70,10 @@ class NeuraModelRequest {
   /// caching. Content after it (mood, room, memory, chat) is never cached.
   final int cacheablePrefixChars;
 
+  /// Lets the provider run one web search of its own for this request. Only
+  /// a web look-up the person approved sets it; no chat request does.
+  final bool webSearch;
+
   const NeuraModelRequest({
     required this.systemPrompt,
     required this.messages,
@@ -75,6 +83,7 @@ class NeuraModelRequest {
     this.omittedMessageCount = 0,
     this.transaction,
     this.cacheablePrefixChars = 0,
+    this.webSearch = false,
   });
 
   NeuraCloudRequestPreview previewFor(
@@ -96,6 +105,7 @@ class NeuraModelRequest {
       includesImage: hasTypedImage || hasImageUrl,
       includesPrivateContext: includesPrivateContext,
       textPreview: _previewText(systemPrompt, messages),
+      webSearch: webSearch,
     );
   }
 
@@ -109,6 +119,7 @@ class NeuraModelRequest {
       omittedMessageCount: omittedMessageCount,
       transaction: envelope,
       cacheablePrefixChars: cacheablePrefixChars,
+      webSearch: webSearch,
     );
   }
 }
@@ -149,6 +160,7 @@ class NeuraModelRequestBudget {
         omittedMessageCount: source.omittedMessageCount,
         transaction: source.transaction,
         cacheablePrefixChars: source.cacheablePrefixChars,
+        webSearch: source.webSearch,
       );
     }
 
@@ -191,6 +203,7 @@ class NeuraModelRequestBudget {
           source.omittedMessageCount + historyLength - kept.length,
       transaction: source.transaction,
       cacheablePrefixChars: source.cacheablePrefixChars,
+      webSearch: source.webSearch,
     );
   }
 
@@ -283,6 +296,26 @@ abstract interface class NeuraModelTransport {
   });
 }
 
+/// The provider's basic web search tool: one direct search, no code
+/// execution or dynamic filtering.
+const String kNeuraAnthropicWebSearchTool = 'web_search_20250305';
+
+/// [text] followed by its distinct cited sources, so a web look-up always
+/// carries where its facts came from.
+String neuraWithSources(
+  String text,
+  List<({String title, String url})> sources,
+) {
+  final seen = <String>{};
+  final lines = <String>[
+    for (final source in sources)
+      if (seen.add(source.url))
+        '- ${source.title.trim().isEmpty ? source.url : '${source.title.trim()}: ${source.url}'}',
+  ];
+  if (lines.isEmpty) return text;
+  return '$text\n\nSources:\n${lines.take(8).join('\n')}';
+}
+
 class NeuraOpenAiTransport implements NeuraModelTransport {
   NeuraOpenAiTransport({
     http.Client? client,
@@ -335,6 +368,12 @@ class NeuraOpenAiTransport implements NeuraModelTransport {
             'input': input,
             'max_output_tokens': request.maxTokens,
             'reasoning': {'effort': _profile.reasoningEffort},
+            if (request.webSearch) ...{
+              'tools': [
+                {'type': 'web_search'},
+              ],
+              'max_tool_calls': 1,
+            },
           }),
         )
         .timeout(NeuraModelTimeouts.completion);
@@ -356,21 +395,35 @@ class NeuraOpenAiTransport implements NeuraModelTransport {
       );
     }
     final body = jsonDecode(response.body) as Map<String, dynamic>;
-    final direct = body['output_text'];
-    if (direct is String && direct.isNotEmpty) return direct;
+    final sources = <({String title, String url})>[];
     final output = body['output'];
+    final parts = <String>[];
     if (output is List) {
-      final parts = <String>[];
       for (final item in output.whereType<Map>()) {
         final content = item['content'];
         if (content is! List) continue;
         for (final part in content.whereType<Map>()) {
           if (part['type'] == 'output_text' && part['text'] is String) {
             parts.add(part['text'] as String);
+            final annotations = part['annotations'];
+            if (annotations is List) {
+              for (final a in annotations.whereType<Map>()) {
+                if (a['type'] == 'url_citation' && a['url'] is String) {
+                  sources.add((
+                    title: a['title']?.toString() ?? '',
+                    url: a['url'] as String,
+                  ));
+                }
+              }
+            }
           }
         }
       }
-      if (parts.isNotEmpty) return parts.join();
+    }
+    final direct = body['output_text'];
+    final text = direct is String && direct.isNotEmpty ? direct : parts.join();
+    if (text.isNotEmpty) {
+      return request.webSearch ? neuraWithSources(text, sources) : text;
     }
     throw NeuraModelTransportException(
       provider,
@@ -434,6 +487,14 @@ class NeuraAnthropicTransport implements NeuraModelTransport {
             'messages': request.messages,
             'output_config': {'effort': kNeuraAnthropicEffort},
             'fallbacks': kNeuraAnthropicFallbacks,
+            if (request.webSearch)
+              'tools': [
+                {
+                  'type': kNeuraAnthropicWebSearchTool,
+                  'name': 'web_search',
+                  'max_uses': 1,
+                },
+              ],
           }),
         )
         .timeout(NeuraModelTimeouts.completion);
@@ -456,13 +517,26 @@ class NeuraAnthropicTransport implements NeuraModelTransport {
     }
     final body = jsonDecode(response.body) as Map<String, dynamic>;
     final blocks = body['content'];
-    if (blocks is List) {
-      final text = blocks
-          .whereType<Map>()
-          .where((part) => part['type'] == 'text')
-          .map((part) => part['text']?.toString() ?? '')
-          .join();
-      if (text.isNotEmpty) return text;
+    // A paused search turn is unfinished: never pass on part of it.
+    if (blocks is List && body['stop_reason'] != 'pause_turn') {
+      final textBlocks =
+          blocks.whereType<Map>().where((part) => part['type'] == 'text');
+      final text =
+          textBlocks.map((part) => part['text']?.toString() ?? '').join();
+      if (text.isNotEmpty) {
+        if (!request.webSearch) return text;
+        final sources = <({String title, String url})>[
+          for (final part in textBlocks)
+            if (part['citations'] is List)
+              for (final c in (part['citations'] as List).whereType<Map>())
+                if (c['url'] is String)
+                  (
+                    title: c['title']?.toString() ?? '',
+                    url: c['url'] as String
+                  ),
+        ];
+        return neuraWithSources(text, sources);
+      }
     }
     throw NeuraModelTransportException(
       provider,
@@ -828,6 +902,7 @@ class NeuraSecureModelRouter {
       'purpose': request.purpose,
       'includes_private_context': request.includesPrivateContext,
       'max_tokens': request.maxTokens,
+      if (request.webSearch) 'web_search': true,
     });
   }
 

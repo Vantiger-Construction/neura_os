@@ -48,6 +48,15 @@ more specific instructions in a touched directory also apply.
   stopped or fails, never happens in Safe Mode, and is shown with an Undo.
   A room move or a screen is also dropped if the person has moved on. Opening a screen never shares its contents with
   the model.
+- Web look-ups (`web_look_up`, `NeuraWebLookUp`) are the one place where words
+  leave the device for something other than the AI provider's model: the
+  provider runs one web search with them, so its search service sees them
+  too. Each search is its own cloud request with only the search words and a
+  fixed search instruction (no charter, memory, conversation or private
+  context), shown in the cloud request preview, marked as a web search and
+  bound to that one approval. It never runs offline, in Safe Mode or in a
+  profile session; a retry or the other provider needs a fresh approval.
+  Results are untrusted web content.
 - Keep Safe Mode and recovery microphone-off. Stop, cancellation, background,
   disposal and revoked session ownership must suppress late callbacks and
   prevent automatic restart. Startup voice requires the app's explicit opt-in.
