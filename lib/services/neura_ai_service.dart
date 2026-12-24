@@ -17,6 +17,7 @@ import '../weekly/services/weekly_snapshot_bridge.dart';
 import '../guardrails/guardrails.dart';
 import '../guardrails/guardrails_rules.dart';
 import '../guardrails/guardrails_types.dart';
+import '../guardrails/neura_reply_check.dart';
 import '../guardrails/support_resources.dart';
 import '../modules/mood/mood_store.dart';
 import '../modules/pay_it_forward/goodwill_controller.dart';
@@ -1421,6 +1422,12 @@ class NeuraAiService {
     if (history.isEmpty) return null;
     final lastMessage = history.last.text;
     final scan = CrisisTextScan.of(lastMessage);
+    if (ownText) {
+      // Rules for what Neura herself may say. Pure text checks: nothing is
+      // read or written, so this is safe before any profile check.
+      final issue = NeuraReplyCheck.of(lastMessage);
+      if (issue != null) return NeuraReplyCheck.safeReply(issue);
+    }
 
     if (LocalProfileService.instance.enabled) {
       // Only the current message and selected age group. No installation-wide
@@ -1442,7 +1449,7 @@ class NeuraAiService {
               options: const ['send', 'no_thanks']));
       if (decision.allow) return null;
       return '${decision.safeAlternative?.message ?? decision.reason}'
-          '${scan.crisis ? '\n\n${SupportResources.forLocale(PlatformDispatcher.instance.locale.toLanguageTag())}' : ''}';
+          '${scan.crisis ? '\n\n${SupportResources.forLocale(PlatformDispatcher.instance.locale.toLanguageTag(), youth: LocalProfileService.instance.active!.audience != NeuraAudience.adult)}' : ''}';
     }
     final moodEntries = await MoodStore.instance.getAll();
     if (LocalProfileService.instance.enabled) {
@@ -1534,7 +1541,7 @@ class NeuraAiService {
         reasonLower.contains('support');
     if (isSupportDecision) {
       message += '\n\nIf you need immediate help: '
-          '${SupportResources.forLocale(PlatformDispatcher.instance.locale.toLanguageTag())}';
+          '${SupportResources.forLocale(PlatformDispatcher.instance.locale.toLanguageTag(), youth: isMinor)}';
       final playbook = CrisisPlaybookSurface.select(scan, lastMessage);
       if (playbook != null) {
         message += '\n\n${CrisisPlaybookSurface.format(playbook)}';

@@ -1,3 +1,5 @@
+import '../../guardrails/support_audience.dart';
+import '../../guardrails/support_resources.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -17,17 +19,32 @@ enum SupportRegion {
       'Call or text 9-8-8',
       'Canada’s Suicide Crisis Helpline, available 24/7.',
       'https://988.ca/get-help/help-right-now',
-      '911'),
+      '911',
+      'Kids Help Phone: call 1-800-668-6868 or text CONNECT to 686868, free '
+          'and available 24/7.'),
   ukIreland(
       'United Kingdom / Ireland',
       'Call 116 123',
       'Samaritans, available 24/7. This is a phone service.',
       'https://www.samaritans.org/how-we-can-help/contact-samaritan/talk-us-phone/',
-      '999 or 112'),
-  australia('Australia', 'Call 13 11 14', 'Lifeline, available 24/7.',
-      'https://www.lifeline.org.au/', '000'),
-  newZealand('New Zealand', 'Call or text 1737',
-      'Need to Talk?, available 24/7.', 'https://1737.org.nz/', '111'),
+      '999 or 112',
+      'Childline: call 0800 1111 in the UK or 1800 66 66 66 in Ireland, free '
+          'and available 24/7.'),
+  australia(
+      'Australia',
+      'Call 13 11 14',
+      'Lifeline, available 24/7.',
+      'https://www.lifeline.org.au/',
+      '000',
+      'Kids Helpline: call 1800 55 1800, free and available 24/7 for ages '
+          '5 to 25.'),
+  newZealand(
+      'New Zealand',
+      'Call or text 1737',
+      'Need to Talk?, available 24/7.',
+      'https://1737.org.nz/',
+      '111',
+      'Youthline: call 0800 376 633 or text 234, free and available 24/7.'),
   germany(
       'Germany',
       'Call 0800 111 0 111 or 0800 111 0 222',
@@ -62,12 +79,17 @@ enum SupportRegion {
       'your local emergency number');
 
   const SupportRegion(
-      this.label, this.contact, this.detail, this.source, this.emergency);
+      this.label, this.contact, this.detail, this.source, this.emergency,
+      [this.youth = '']);
   final String label;
   final String contact;
   final String detail;
   final String source;
   final String emergency;
+
+  /// A reviewed line for children and young people, or empty where the
+  /// main line serves every age.
+  final String youth;
 }
 
 /// Public contacts and temporary user-edited drafts; no sending or inference.
@@ -76,10 +98,14 @@ class HumanSupportScreen extends StatefulWidget {
       {super.key,
       this.urgentOnly = false,
       this.copyText,
-      this.trustedContactsBuilder});
+      this.trustedContactsBuilder,
+      this.youth});
   final bool urgentOnly;
   final Future<void> Function(String)? copyText;
   final WidgetBuilder? trustedContactsBuilder;
+
+  /// Whether to add youth lines. Defaults to [neuraSupportIsYoung].
+  final bool? youth;
 
   @override
   State<HumanSupportScreen> createState() => _HumanSupportScreenState();
@@ -89,6 +115,7 @@ class _HumanSupportScreenState extends State<HumanSupportScreen>
     with WidgetsBindingObserver {
   final _draft = TextEditingController();
   SupportRegion? _region;
+  late final bool _young = widget.youth ?? neuraSupportIsYoung();
   String? _notice;
   String? _proposedTemplate;
   bool _foreground = true;
@@ -287,6 +314,17 @@ class _HumanSupportScreenState extends State<HumanSupportScreen>
                               style: Theme.of(context).textTheme.titleLarge),
                           Text(region.detail),
                           Text('Immediate danger: ${region.emergency}.'),
+                          if (_young && region.youth.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            SelectableText(
+                              'For young people: ${region.youth}',
+                              key: const ValueKey<String>('youth-line'),
+                            ),
+                          ],
+                          if (_young) ...[
+                            const SizedBox(height: 8),
+                            const Text(SupportResources.youthTrustedAdult),
+                          ],
                           if (region.source.isNotEmpty) ...[
                             const SizedBox(height: 8),
                             SelectableText(region.source),

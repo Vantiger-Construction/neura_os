@@ -64,6 +64,7 @@ import '../../src/modules/legacy/legacy_deadman_service.dart';
 import '../../widgets/ambient_recording_badge.dart';
 import '../../wellness/wellness_practices_screen.dart';
 import '../../wellness/wellness_today_card.dart';
+import '../../care/screens/care_check_in_later_card.dart';
 import '../../src/modules/legacy/legacy_home_screen.dart';
 import '../../src/modules/settings/settings.dart';
 import '../chat/neura_chat_screen.dart';
@@ -429,6 +430,7 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
                 support: const Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
+                    CareCheckInLaterCard(),
                     WellnessTodayCard(),
                     SizedBox(height: 16),
                     WellbeingHomeCard(),

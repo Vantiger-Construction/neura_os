@@ -131,6 +131,7 @@ void main() {
         'neura_memory',
         'neura_therapy',
         'neura_safety_plan',
+        'neura_care_check_in',
         'neura_ambient_audio',
         'neura_legacy_vault'
       ]) {

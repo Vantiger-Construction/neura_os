@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:neuro_companion/guardrails/support_audience.dart';
 import 'package:neuro_companion/guardrails/support_resources.dart';
+import 'package:neuro_companion/persona/services/neura_audience_service.dart';
 import 'package:neuro_companion/relationships/services/crisis_text_scan.dart';
 import 'package:neuro_companion/services/crisis_playbook_surface.dart';
 
@@ -163,6 +165,68 @@ void main() {
     test('a script subtag does not hide the region', () {
       expect(SupportResources.regionOf('zh-Hant-TW'), 'tw');
       expect(SupportResources.forLocale('en-Latn-AU'), contains('13 11 14'));
+    });
+  });
+
+  group('youth crisis lines', () {
+    test('reviewed regions give young people their youth line', () {
+      const expected = <String, List<String>>{
+        'en-CA': ['Kids Help Phone', '1-800-668-6868', '686868', '911'],
+        'fr-CA': ['Kids Help Phone', '1-800-668-6868'],
+        'en-GB': ['Childline', '0800 1111', '999'],
+        'en-IE': ['Childline', '1800 66 66 66', '112'],
+        'en-AU': ['Kids Helpline', '1800 55 1800', '000'],
+        'en-NZ': ['Youthline', '0800 376 633', 'text 234', '111'],
+      };
+      expected.forEach((locale, parts) {
+        final message = SupportResources.forLocale(locale, youth: true);
+        for (final part in parts) {
+          expect(message, contains(part), reason: locale);
+        }
+        expect(message, endsWith(SupportResources.youthTrustedAdult),
+            reason: locale);
+      });
+      expect(SupportResources.forLocale('en-GB', youth: true),
+          isNot(contains('116 123')));
+    });
+
+    test('elsewhere young people get the main line and a trusted adult', () {
+      for (final locale in ['en-US', 'de-DE', 'es-ES', 'en-IN']) {
+        expect(
+          SupportResources.forLocale(locale, youth: true),
+          '${SupportResources.forLocale(locale)} '
+          '${SupportResources.youthTrustedAdult}',
+          reason: locale,
+        );
+      }
+      final fallback = SupportResources.forLocale('en', youth: true);
+      expect(fallback, contains('local emergency'));
+      expect(fallback, endsWith(SupportResources.youthTrustedAdult));
+    });
+
+    test('adults never see youth lines or the trusted-adult nudge', () {
+      for (final locale in ['en-CA', 'en-GB', 'en-IE', 'en-AU', 'en-NZ']) {
+        final message = SupportResources.forLocale(locale);
+        expect(message,
+            SupportResources.byRegion[SupportResources.regionOf(locale)]);
+        expect(message, isNot(contains(SupportResources.youthTrustedAdult)));
+      }
+    });
+
+    test('every youth line keeps an emergency number', () {
+      for (final entry in SupportResources.youthByRegion.entries) {
+        expect(entry.value, contains('immediate danger'), reason: entry.key);
+        expect(SupportResources.byRegion, contains(entry.key));
+      }
+    });
+  });
+
+  group('neuraSupportIsYoung', () {
+    test('follows the app audience outside a profile session', () {
+      expect(neuraSupportIsYoung(), isFalse);
+      final release = NeuraAudienceService.instance.enterChildView();
+      addTearDown(release);
+      expect(neuraSupportIsYoung(), isTrue);
     });
   });
 }
