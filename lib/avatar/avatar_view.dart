@@ -10,12 +10,14 @@ import 'motion/neura_motion.dart';
 import 'renderers/flutter_mouth_avatar_view.dart';
 import 'renderers/lottie_avatar_view.dart';
 import 'renderers/nebula_avatar_view.dart';
+import 'renderers/neura_walk_view.dart';
 import 'renderers/realistic_nebula_view.dart';
 import 'renderers/rive_avatar_view.dart';
 import 'renderers/sprite_avatar_view.dart';
 
 /// Neura's full-body artwork. Used whenever no animated asset (Rive/Lottie)
 /// is installed, so she always renders as herself — never a generic icon.
+/// This is her standing pose; [NeuraWalkView] walks her while motion is on.
 const String kNeuraBodyArt = 'assets/images/neura_fullbody.png';
 
 class AvatarView extends StatefulWidget {
@@ -264,18 +266,27 @@ class _AvatarViewState extends State<AvatarView> {
           fallback: fallback,
         );
       case AvatarFormat.image:
+        final still = Image.asset(
+          path,
+          fit: fit,
+          // Height-only decode keeps the art's aspect ratio (setting both
+          // cache dimensions squashed tall art into a square).
+          cacheHeight: (size * MediaQuery.devicePixelRatioOf(context)).round(),
+          errorBuilder: (_, __, ___) => fallback,
+        );
         return SizedBox(
           width: size,
           height: size,
-          child: Image.asset(
-            path,
-            fit: fit,
-            // Height-only decode keeps the art's aspect ratio (setting both
-            // cache dimensions squashed tall art into a square).
-            cacheHeight:
-                (size * MediaQuery.devicePixelRatioOf(context)).round(),
-            errorBuilder: (_, __, ___) => fallback,
-          ),
+          // The walk frames are cut for her own art at its contained size.
+          child: path == kNeuraBodyArt &&
+                  fit == BoxFit.contain &&
+                  widget.animateBody
+              ? ValueListenableBuilder<bool>(
+                  valueListenable: NeuraMotion.instance.live,
+                  builder: (_, live, __) =>
+                      NeuraWalkView(enabled: live, standing: still),
+                )
+              : still,
         );
     }
   }
