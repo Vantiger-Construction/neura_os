@@ -2,6 +2,7 @@ import '../neura_shell/app_map/neura_app_map.dart';
 import '../neura_shell/neura_activity_draft.dart';
 import '../neura_shell/neura_confirmed_action.dart';
 import '../neura_shell/neura_look_up.dart';
+import '../neura_shell/neura_web_look_up.dart';
 import '../planner/neura_planner_entry.dart';
 import '../planner/neura_planner_request.dart';
 
@@ -47,6 +48,7 @@ class NeuraChatPolicy {
   static const String keepPlanner = 'keep_planner';
   static const String confirmAction = 'confirm_action';
   static const String lookUp = 'look_up';
+  static const String webLookUp = 'web_look_up';
 
   static const List<String> _weekdays = <String>[
     'Monday',
@@ -98,6 +100,7 @@ class NeuraChatPolicy {
             keepPlanner,
             confirmAction,
             lookUp,
+            webLookUp,
           },
         );
       case 'mood_den':
@@ -114,6 +117,7 @@ class NeuraChatPolicy {
             keepPlanner,
             confirmAction,
             lookUp,
+            webLookUp,
           },
         );
       case 'dream_atrium':
@@ -136,6 +140,7 @@ class NeuraChatPolicy {
             keepPlanner,
             confirmAction,
             lookUp,
+            webLookUp,
           },
         );
       case 'legacy_vault':
@@ -167,6 +172,7 @@ class NeuraChatPolicy {
             keepPlanner,
             confirmAction,
             lookUp,
+            webLookUp,
           },
         );
     }
@@ -442,6 +448,28 @@ class NeuraChatPolicy {
               },
             },
             'required': ['source'],
+          },
+        };
+      case webLookUp:
+        return {
+          'name': webLookUp,
+          'description':
+              'Search the web once for current public information that would '
+                  'help with what the user is doing, such as opening hours, '
+                  'news, prices or how to do something. Send only general '
+                  'search words, never names, health or other personal '
+                  'details. The user approves each search; if they decline, '
+                  'carry on without it. Say where the facts came from.',
+          'input_schema': {
+            'type': 'object',
+            'properties': {
+              'query': {
+                'type': 'string',
+                'description': 'The search words, at most '
+                    '${NeuraWebLookUp.maxQueryChars} characters.',
+              },
+            },
+            'required': ['query'],
           },
         };
       case setTone:
