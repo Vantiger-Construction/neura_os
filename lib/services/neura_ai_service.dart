@@ -19,6 +19,11 @@ import '../guardrails/guardrails_rules.dart';
 import '../guardrails/guardrails_types.dart';
 import '../guardrails/support_resources.dart';
 import '../modules/mood/mood_store.dart';
+import '../modules/pay_it_forward/goodwill_controller.dart';
+import '../modules/quests/quest_models.dart';
+import '../modules/quests/quest_store.dart';
+import '../neura_shell/neura_look_up.dart';
+import '../relationships/services/promise_service.dart';
 import '../neura_shell/neura_confirmed_action.dart';
 import '../planner/neura_planner_request.dart';
 import '../planner/neura_planner_store.dart';
@@ -797,7 +802,8 @@ class NeuraAiService {
           final name = block['name']?.toString() ?? '';
           toolResultsArePrivate = toolResultsArePrivate ||
               name == NeuraChatPolicy.getMoodHistory ||
-              name == NeuraChatPolicy.logMoodEntry;
+              name == NeuraChatPolicy.logMoodEntry ||
+              name == NeuraChatPolicy.lookUp;
           final resultText = await _executeTool(
             name,
             (block['input'] as Map<String, dynamic>?) ?? const {},
@@ -1071,6 +1077,47 @@ class NeuraAiService {
           return saved
               ? 'The user confirmed and it was saved locally.'
               : 'The user did not confirm, so nothing was saved.';
+
+        case NeuraChatPolicy.lookUp:
+          final parsed = NeuraLookUp.parse(input);
+          final lookUp = parsed.lookUp;
+          if (lookUp == null) return 'Tool error: ${parsed.error}';
+          if (onToolCommand == null) {
+            return 'Tool unavailable: user confirmation UI is missing.';
+          }
+          final shared = await onToolCommand(
+            NeuraToolCommand(NeuraChatPolicy.lookUp, lookUp.toArguments()),
+          );
+          if (!shared) {
+            return 'The user did not share their ${lookUp.source.label}.';
+          }
+          cancel.throwIfCancelled();
+          _throwIfCloudBlocked();
+          final String text;
+          switch (lookUp.source) {
+            case NeuraLookUpSource.planner:
+              text =
+                  lookUp.formatPlanner(await NeuraPlannerStore.instance.all());
+            case NeuraLookUpSource.quests:
+              final quests = await QuestStore.instance.getQuests();
+              final today = normalizeDay(DateTime.now());
+              final done = {
+                for (final d in await QuestStore.instance.getDone())
+                  if (normalizeDay(d.day) == today) d.questId,
+              };
+              text = lookUp.formatQuests(quests, done);
+            case NeuraLookUpSource.kindActs:
+              await GoodwillController.instance.ensureLoaded();
+              text = lookUp.formatKindActs(
+                GoodwillController.instance.acts.value,
+                GoodwillController.instance.streak.value,
+              );
+            case NeuraLookUpSource.promises:
+              text = lookUp
+                  .formatPromises(await PromiseService.instance.openPromises());
+          }
+          cancel.throwIfCancelled();
+          return text;
 
         case NeuraChatPolicy.setTone:
           final tone = input['tone']?.toString() ?? '';

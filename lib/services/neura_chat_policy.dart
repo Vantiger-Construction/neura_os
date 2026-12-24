@@ -1,6 +1,7 @@
 import '../neura_shell/app_map/neura_app_map.dart';
 import '../neura_shell/neura_activity_draft.dart';
 import '../neura_shell/neura_confirmed_action.dart';
+import '../neura_shell/neura_look_up.dart';
 import '../planner/neura_planner_entry.dart';
 import '../planner/neura_planner_request.dart';
 
@@ -45,6 +46,7 @@ class NeuraChatPolicy {
   static const String startActivity = 'start_activity';
   static const String keepPlanner = 'keep_planner';
   static const String confirmAction = 'confirm_action';
+  static const String lookUp = 'look_up';
 
   static const List<String> _weekdays = <String>[
     'Monday',
@@ -95,6 +97,7 @@ class NeuraChatPolicy {
             startActivity,
             keepPlanner,
             confirmAction,
+            lookUp,
           },
         );
       case 'mood_den':
@@ -110,6 +113,7 @@ class NeuraChatPolicy {
             startActivity,
             keepPlanner,
             confirmAction,
+            lookUp,
           },
         );
       case 'dream_atrium':
@@ -131,6 +135,7 @@ class NeuraChatPolicy {
             startActivity,
             keepPlanner,
             confirmAction,
+            lookUp,
           },
         );
       case 'legacy_vault':
@@ -161,6 +166,7 @@ class NeuraChatPolicy {
             startActivity,
             keepPlanner,
             confirmAction,
+            lookUp,
           },
         );
     }
@@ -409,6 +415,33 @@ class NeuraChatPolicy {
               },
             },
             'required': ['action'],
+          },
+        };
+      case lookUp:
+        return {
+          'name': lookUp,
+          'description':
+              'Look up the user\'s own planner, quests, Pay It Forward kind '
+                  'acts or open promises when it would help with what they '
+                  'are doing, such as what is coming up or what they could '
+                  'do next. The user is asked to share it once for this '
+                  'reply; notes are never shared. Use what you learn kindly '
+                  'and only for this reply.',
+          'input_schema': {
+            'type': 'object',
+            'properties': {
+              'source': {
+                'type': 'string',
+                'enum': [for (final s in NeuraLookUpSource.values) s.id],
+              },
+              'days': {
+                'type': 'integer',
+                'description': 'planner: days ahead from today; kind_acts: '
+                    'days back. 1 to ${NeuraLookUp.maxDays}, default '
+                    '${NeuraLookUp.defaultDays}.',
+              },
+            },
+            'required': ['source'],
           },
         };
       case setTone:
