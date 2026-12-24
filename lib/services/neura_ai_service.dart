@@ -24,6 +24,7 @@ import '../modules/pay_it_forward/goodwill_controller.dart';
 import '../modules/quests/quest_models.dart';
 import '../modules/quests/quest_store.dart';
 import '../neura_shell/neura_look_up.dart';
+import '../neura_shell/neura_web_look_up.dart';
 import '../relationships/services/promise_service.dart';
 import '../neura_shell/neura_confirmed_action.dart';
 import '../planner/neura_planner_request.dart';
@@ -811,6 +812,7 @@ class NeuraAiService {
             policy: policy,
             cancel: cancel,
             onToolCommand: onToolCommand,
+            requestCloudApproval: requestCloudApproval,
           );
           toolResults.add({
             'type': 'tool_result',
@@ -910,6 +912,7 @@ class NeuraAiService {
     required NeuraChatRoomPolicy policy,
     required NeuraGenerationCancel cancel,
     NeuraToolCommandHandler? onToolCommand,
+    NeuraCloudApprovalHandler? requestCloudApproval,
   }) async {
     cancel.throwIfCancelled();
 
@@ -1119,6 +1122,39 @@ class NeuraAiService {
           }
           cancel.throwIfCancelled();
           return text;
+
+        case NeuraChatPolicy.webLookUp:
+          final parsed = NeuraWebLookUp.parse(input);
+          final webLookUp = parsed.lookUp;
+          if (webLookUp == null) return 'Tool error: ${parsed.error}';
+          // Offline replies have no approval handler: a web search would
+          // need the cloud, and there is no automatic cloud fallback.
+          if (requestCloudApproval == null) {
+            return 'Web look-ups need the cloud AI, which is not in use for '
+                'this reply.';
+          }
+          if (LocalProfileService.instance.enabled) {
+            return 'Web look-ups are unavailable in profile mode.';
+          }
+          _throwIfCloudBlocked();
+          final NeuraModelResponse found;
+          try {
+            found = await _modelRouter.complete(
+              NeuraModelRequest(
+                systemPrompt: NeuraWebLookUp.systemPrompt,
+                messages: webLookUp.messages,
+                purpose: 'web look-up',
+                includesPrivateContext: false,
+                maxTokens: 1024,
+                webSearch: true,
+              ),
+              requestApproval: requestCloudApproval,
+            );
+          } on NeuraCloudApprovalDenied {
+            return 'The user did not approve this web search.';
+          }
+          cancel.throwIfCancelled();
+          return webLookUp.formatResult(found.text);
 
         case NeuraChatPolicy.setTone:
           final tone = input['tone']?.toString() ?? '';

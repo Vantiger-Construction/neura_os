@@ -52,6 +52,9 @@ Future<bool> showNeuraCloudRequestPreview(
                 {"p0": ct(preview.includesImage ? "Yes" : "No")})),
             Text(ct('Includes private context: {state}',
                 {'state': ct(preview.includesPrivateContext ? 'Yes' : 'No')})),
+            if (preview.webSearch)
+              Text(ct('Web search: the provider searches the web once with '
+                  'these words. The search service sees them too.')),
             if (preview.textPreview.isNotEmpty)
               ExpansionTile(
                 title: Text(ct("Review text and context")),
