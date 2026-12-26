@@ -681,8 +681,9 @@ class NeuraRig {
       final s = along.round();
       var v = g.y[n] - (437 + 0.135 * along);
       // A painted T-pose deltoid is too bulky once the arm hangs.
-      if (v < 0)
+      if (v < 0) {
         v *= 1 - 0.24 * _smooth(0, 25, along) * _smooth(105, 50, along);
+      }
       final size = 1 + 0.0007 * _armZ[s];
       final angle = _armAngle[s];
       _put(
