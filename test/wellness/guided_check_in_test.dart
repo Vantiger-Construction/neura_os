@@ -1,5 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:neuro_companion/companion_tools/companion_privacy.dart';
+import 'package:neuro_companion/services/neura_generation_cancel.dart';
 import 'package:neuro_companion/reliability/safe_boot.dart';
 import 'package:neuro_companion/wellness/guided_check_in.dart';
 import 'package:neuro_companion/wellness/guided_check_in_screen.dart';
@@ -129,6 +133,67 @@ void main() {
       expect(
           find.text(GuidedCheckIn.fallbackReflection(5, '')), findsOneWidget);
       expect(find.text('Written by Neura’s AI on this device.'), findsNothing);
+    });
+
+    Future<NeuraGenerationCancel> pending(
+      WidgetTester tester,
+      Completer<String?> reply,
+    ) async {
+      tester.view.physicalSize = const Size(900, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      late NeuraGenerationCancel token;
+      await tester.pumpWidget(MaterialApp(
+        home: GuidedCheckInScreen(
+          reflectWithCancel: (_, __, cancel) {
+            token = cancel;
+            return reply.future;
+          },
+        ),
+      ));
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Next'));
+      await tester.pump();
+      return token;
+    }
+
+    testWidgets('45 seconds cancels and ignores a late reply', (tester) async {
+      final reply = Completer<String?>();
+      final token = await pending(tester, reply);
+      await tester.pump(const Duration(seconds: 44));
+      expect(token.isCancelled, isFalse);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(token.isCancelled, isTrue);
+      reply.complete('stale');
+      await tester.pumpAndSettle();
+      expect(find.text('stale'), findsNothing);
+      expect(
+          find.text(GuidedCheckIn.fallbackReflection(5, '')), findsOneWidget);
+    });
+
+    testWidgets('unmount cancels before a late error', (tester) async {
+      final reply = Completer<String?>();
+      final token = await pending(tester, reply);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(token.isCancelled, isTrue);
+      reply.completeError(StateError('late'));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('privacy revokes an in-flight reflection', (tester) async {
+      final reply = Completer<String?>();
+      final token = await pending(tester, reply);
+      addTearDown(CompanionPrivacy.reveal);
+      CompanionPrivacy.hide();
+      expect(token.isCancelled, isTrue);
+      reply.complete('private');
+      await tester.pumpAndSettle();
+      expect(find.text('private'), findsNothing);
+      expect(
+          find.byKey(const ValueKey('guided-check-in-answer')), findsNothing);
     });
 
     testWidgets('a model that throws also falls back', (tester) async {

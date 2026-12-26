@@ -35,6 +35,7 @@ import '../persona/services/neura_audience_service.dart';
 import '../persona/services/neura_prompt_builder.dart';
 import '../persona/services/neura_conversation_mode.dart';
 import '../reliability/safe_boot.dart';
+import '../startup/neura_error_pipeline.dart';
 import '../relationships/services/crisis_text_scan.dart';
 import '../relationships/services/distress_detector.dart';
 import 'crisis_playbook_surface.dart';
@@ -1187,25 +1188,70 @@ class NeuraAiService {
   /// the morning reflection. Both the prompt and the reply pass the chat
   /// guardrails; a block or any failure returns null so nothing is shown.
   /// It does not interrupt a chat reply in progress.
-  Future<String?> offlineNote(String system, String prompt) async {
-    if (LocalProfileService.instance.enabled ||
-        SafeBoot.instance.safeMode.value) {
-      return null;
+  Future<String?> offlineNote(
+    String system,
+    String prompt, {
+    NeuraGenerationCancel? cancellation,
+  }) async {
+    final profiles = LocalProfileService.instance;
+    final epoch = profiles.epoch;
+    final boot = SafeBoot.instance;
+    final privacy = CompanionPrivacy.active;
+    final fatal = NeuraErrorPipeline.instance.fatalError;
+    final cancel = cancellation ?? NeuraGenerationCancel(const Uuid().v4());
+    bool allowed() =>
+        !cancel.isCancelled &&
+        !profiles.enabled &&
+        profiles.epoch == epoch &&
+        !boot.safeMode.value &&
+        !boot.restartRequired.value &&
+        !privacy.value &&
+        fatal.value == null;
+
+    // Reserve before screening. Chat may preempt a note, never the reverse.
+    if (_activeCancel != null || !allowed()) return null;
+    _activeCancel = cancel;
+    void revoke() {
+      if (!allowed()) cancel.cancel();
     }
-    final turn = NeuraChatTurn(isUser: true, text: prompt);
-    if (await _checkGuardrails([turn]) != null) return null;
-    try {
+
+    Future<String?> generate() async {
+      final turn = NeuraChatTurn(isUser: true, text: prompt);
+      if (await _checkGuardrails([turn]) != null || !allowed()) return null;
       final reply = (await (_ollama ??= NeuraOllamaChat()).reply(
         system: system,
         messages: [turn.toJson()],
-        cancel: NeuraGenerationCancel(const Uuid().v4()),
+        cancel: cancel,
       ))
           .trim();
-      if (reply.isEmpty) return null;
+      if (!allowed() || reply.isEmpty) return null;
       final blocked = await _checkOwnText(reply);
-      return blocked == null ? reply : null;
+      return allowed() && blocked == null ? reply : null;
+    }
+
+    profiles.addListener(revoke);
+    boot.safeMode.addListener(revoke);
+    boot.restartRequired.addListener(revoke);
+    privacy.addListener(revoke);
+    fatal.addListener(revoke);
+    try {
+      // A stalled guard or native start must not retain the service slot.
+      // The transport still awaits a late native ID for targeted cleanup.
+      final result = await Future.any<String?>([
+        generate(),
+        cancel.whenCancelled.then<String?>((_) => null),
+      ]);
+      return allowed() && identical(_activeCancel, cancel) ? result : null;
     } catch (_) {
+      cancel.cancel();
       return null;
+    } finally {
+      profiles.removeListener(revoke);
+      boot.safeMode.removeListener(revoke);
+      boot.restartRequired.removeListener(revoke);
+      privacy.removeListener(revoke);
+      fatal.removeListener(revoke);
+      if (identical(_activeCancel, cancel)) _activeCancel = null;
     }
   }
 
@@ -1244,36 +1290,40 @@ class NeuraAiService {
     }
     cancelActiveGeneration();
     _activeCancel = cancel;
-    if (localOllama) {
-      final reply = StringBuffer();
-      await for (final part in _streamOfflineSentences(
-        system: system,
-        messages: messages,
-        cancel: cancel,
-      )) {
-        reply.write(part);
+    try {
+      if (localOllama) {
+        final reply = StringBuffer();
+        await for (final part in _streamOfflineSentences(
+          system: system,
+          messages: messages,
+          cancel: cancel,
+        )) {
+          reply.write(part);
+        }
+        return NeuraRehearsalTurn(reply.toString().trim());
       }
-      return NeuraRehearsalTurn(reply.toString().trim());
+      _throwIfCloudBlocked();
+      if (!isConfigured) {
+        throw StateError('Configure the AI provider key in Settings.');
+      }
+      final response = await _modelRouter.complete(
+        NeuraModelRequest(
+          systemPrompt: system,
+          messages: messages,
+          purpose: 'practice conversation',
+          includesPrivateContext: true,
+        ),
+        requestApproval: requestCloudApproval ?? _denyCloudRequest,
+      );
+      cancel.throwIfCancelled();
+      final postBlocked = await _checkOwnText(response.text);
+      if (postBlocked != null) {
+        return NeuraRehearsalTurn(postBlocked, blocked: true);
+      }
+      return NeuraRehearsalTurn(response.text.trim());
+    } finally {
+      if (identical(_activeCancel, cancel)) _activeCancel = null;
     }
-    _throwIfCloudBlocked();
-    if (!isConfigured) {
-      throw StateError('Configure the AI provider key in Settings.');
-    }
-    final response = await _modelRouter.complete(
-      NeuraModelRequest(
-        systemPrompt: system,
-        messages: messages,
-        purpose: 'practice conversation',
-        includesPrivateContext: true,
-      ),
-      requestApproval: requestCloudApproval ?? _denyCloudRequest,
-    );
-    cancel.throwIfCancelled();
-    final postBlocked = await _checkOwnText(response.text);
-    if (postBlocked != null) {
-      return NeuraRehearsalTurn(postBlocked, blocked: true);
-    }
-    return NeuraRehearsalTurn(response.text.trim());
   }
 
   /// Generated summaries use the same constitution and per-request approval.

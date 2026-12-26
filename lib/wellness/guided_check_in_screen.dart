@@ -1,7 +1,12 @@
 import 'dart:async';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
 
+import '../companion_tools/companion_privacy.dart';
+import '../profiles/local_profile_service.dart';
+import '../services/neura_generation_cancel.dart';
+import '../startup/neura_error_pipeline.dart';
 import '../modules/mood/mood_checkin_screen.dart';
 import '../modules/support/get_help_frame.dart';
 import '../reliability/safe_boot.dart';
@@ -28,12 +33,16 @@ class GuidedCheckInScreen extends StatefulWidget {
   const GuidedCheckInScreen({
     super.key,
     this.reflect,
+    this.reflectWithCancel,
     this.saveBuilder,
     this.practiceBuilder,
   });
 
   /// Test hook; defaults to [NeuraAiService.offlineNote].
   final GuidedCheckInReflector? reflect;
+
+  final Future<String?> Function(String, String, NeuraGenerationCancel)?
+      reflectWithCancel;
 
   /// Test hooks for the screens opened at the end.
   final Widget Function(int mood, String note)? saveBuilder;
@@ -45,7 +54,42 @@ class GuidedCheckInScreen extends StatefulWidget {
 
 enum _Step { mood, followUp, reflecting, done }
 
-class _GuidedCheckInScreenState extends State<GuidedCheckInScreen> {
+class _GuidedCheckInScreenState extends State<GuidedCheckInScreen>
+    with WidgetsBindingObserver {
+  NeuraGenerationCancel? _pending;
+  final _profiles = LocalProfileService.instance;
+  late int _profileEpoch;
+  late bool _profileMode;
+
+  void _checkProfile() {
+    if (_profileEpoch == _profiles.epoch && _profileMode == _profiles.enabled) {
+      return;
+    }
+    _profileEpoch = _profiles.epoch;
+    _profileMode = _profiles.enabled;
+    _restart();
+  }
+
+  void _cancelPending() {
+    _pending?.cancel();
+    _pending = null;
+  }
+
+  @override
+  Future<AppExitResponse> didRequestAppExit() {
+    _cancelPending();
+    return super.didRequestAppExit();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.detached) {
+      _restart();
+    } else if (state != AppLifecycleState.resumed) {
+      _cancelPending();
+    }
+  }
+
   final _answer = TextEditingController();
   _Step _step = _Step.mood;
   int _mood = 5;
@@ -57,6 +101,12 @@ class _GuidedCheckInScreenState extends State<GuidedCheckInScreen> {
   @override
   void initState() {
     super.initState();
+    _profileEpoch = _profiles.epoch;
+    _profileMode = _profiles.enabled;
+    WidgetsBinding.instance.addObserver(this);
+    _profiles.addListener(_checkProfile);
+    CompanionPrivacy.active.addListener(_restart);
+    NeuraErrorPipeline.instance.fatalError.addListener(_restart);
     SafeBoot.instance.safeMode.addListener(_restart);
     SafeBoot.instance.restartRequired.addListener(_restart);
   }
@@ -64,6 +114,11 @@ class _GuidedCheckInScreenState extends State<GuidedCheckInScreen> {
   @override
   void dispose() {
     _epoch++;
+    _cancelPending();
+    WidgetsBinding.instance.removeObserver(this);
+    _profiles.removeListener(_checkProfile);
+    CompanionPrivacy.active.removeListener(_restart);
+    NeuraErrorPipeline.instance.fatalError.removeListener(_restart);
     SafeBoot.instance.safeMode.removeListener(_restart);
     SafeBoot.instance.restartRequired.removeListener(_restart);
     _answer.dispose();
@@ -74,8 +129,10 @@ class _GuidedCheckInScreenState extends State<GuidedCheckInScreen> {
   void _restart() {
     if (!mounted) return;
     _epoch++;
+    _cancelPending();
     setState(() {
       _answer.clear();
+      _mood = 5;
       _step = _Step.mood;
       _reflection = '';
       _crisis = false;
@@ -86,6 +143,7 @@ class _GuidedCheckInScreenState extends State<GuidedCheckInScreen> {
   String get _words => _answer.text.trim();
 
   Future<void> _reflect() async {
+    if (_step != _Step.followUp || _pending != null) return;
     final epoch = ++_epoch;
     final mood = _mood;
     final words = _words;
@@ -99,17 +157,30 @@ class _GuidedCheckInScreenState extends State<GuidedCheckInScreen> {
       return;
     }
     setState(() => _step = _Step.reflecting);
+    final cancel = _pending = NeuraGenerationCancel('guided-$epoch');
     String? written;
+    final timer = Timer(const Duration(seconds: 45), cancel.cancel);
     try {
-      written = await (widget.reflect ?? NeuraAiService.instance.offlineNote)(
-        GuidedCheckIn.reflectionSystem,
-        GuidedCheckIn.reflectionPrompt(mood, words),
-      ).timeout(const Duration(seconds: 45));
+      const system = GuidedCheckIn.reflectionSystem;
+      final prompt = GuidedCheckIn.reflectionPrompt(mood, words);
+      written = await Future.any<String?>([
+        widget.reflectWithCancel?.call(system, prompt, cancel) ??
+            widget.reflect?.call(system, prompt) ??
+            NeuraAiService.instance.offlineNote(
+              system,
+              prompt,
+              cancellation: cancel,
+            ),
+        cancel.whenCancelled.then<String?>((_) => null),
+      ]);
     } catch (_) {
-      written = null;
+      cancel.cancel();
+    } finally {
+      timer.cancel();
+      if (identical(_pending, cancel)) _pending = null;
     }
     if (!mounted || epoch != _epoch) return;
-    final text = written?.trim() ?? '';
+    final text = cancel.isCancelled ? '' : (written?.trim() ?? '');
     setState(() {
       _crisis = false;
       _fromNeura = text.isNotEmpty;
