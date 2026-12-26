@@ -7,6 +7,7 @@ import '../../avatar/avatar_globals.dart';
 import '../../avatar/avatar_registry.dart';
 import '../../avatar/avatar_view.dart';
 import '../../avatar/renderers/nebula_avatar_view.dart';
+import '../../avatar/renderers/neura_live_view.dart';
 import '../../avatar/renderers/realistic_nebula_view.dart';
 import '../../services/neura_companion_presence.dart';
 import '../../src/shell/shell_prefs.dart';
@@ -152,9 +153,12 @@ class _NeuraRoomPresenceAvatarState extends State<NeuraRoomPresenceAvatar>
             // Mode, the Still preference and OS reduced-motion.
             child: KeyedSubtree(
               key: ValueKey<String>(widget.room.id),
-              child: ValueListenableBuilder<String>(
-                valueListenable: selectedId,
-                builder: (_, id, __) => avatarFor(id),
+              child: NeuraRoomLight(
+                color: widget.room.gradient.last,
+                child: ValueListenableBuilder<String>(
+                  valueListenable: selectedId,
+                  builder: (_, id, __) => avatarFor(id),
+                ),
               ),
             ),
           ),
