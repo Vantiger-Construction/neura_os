@@ -36,7 +36,7 @@ enum NeuraGesture {
   /// Gentle side-to-side "no" / something went wrong.
   shake,
 
-  /// Friendly greeting: hop + tilt (a single 2D figure has no arm rig).
+  /// Friendly greeting: hop + tilt, and a raised hand on her full-body rig.
   wave,
 
   /// Slow deep breath — calming, grounding.

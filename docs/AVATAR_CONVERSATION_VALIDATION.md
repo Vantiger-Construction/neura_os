@@ -78,9 +78,9 @@ prototype from #158 has synthetic renderer coverage; see
 physical playback or lip timing, or change the default artwork's limitations:
 
 - `lib/avatar/renderers/rive_avatar_view.dart` is a fallback stub.
-- The default rendering is a pre-rendered walk cycle, or the standing
-  `neura_fullbody.png` when motion is off, wrapped in procedural body
-  transforms. Neither deforms a mouth.
+- The default rendering is her live rig (`NeuraLiveView`), which swaps painted
+  mouth shapes from the shared viseme inputs. When motion is off it is the
+  standing `neura_fullbody.png`, which does not deform a mouth.
 - The mascot also renders that image. Its `mouth` event drives body motion,
   not an independently animated lip rig.
 

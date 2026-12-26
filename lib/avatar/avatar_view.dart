@@ -10,14 +10,14 @@ import 'motion/neura_motion.dart';
 import 'renderers/flutter_mouth_avatar_view.dart';
 import 'renderers/lottie_avatar_view.dart';
 import 'renderers/nebula_avatar_view.dart';
-import 'renderers/neura_walk_view.dart';
+import 'renderers/neura_live_view.dart';
 import 'renderers/realistic_nebula_view.dart';
 import 'renderers/rive_avatar_view.dart';
 import 'renderers/sprite_avatar_view.dart';
 
 /// Neura's full-body artwork. Used whenever no animated asset (Rive/Lottie)
 /// is installed, so she always renders as herself — never a generic icon.
-/// This is her standing pose; [NeuraWalkView] walks her while motion is on.
+/// This is her standing pose; [NeuraLiveView] moves her while motion is on.
 const String kNeuraBodyArt = 'assets/images/neura_fullbody.png';
 
 class AvatarView extends StatefulWidget {
@@ -277,14 +277,17 @@ class _AvatarViewState extends State<AvatarView> {
         return SizedBox(
           width: size,
           height: size,
-          // The walk frames are cut for her own art at its contained size.
+          // Her rig is cut from this art and drawn at its contained size.
           child: path == kNeuraBodyArt &&
                   fit == BoxFit.contain &&
                   widget.animateBody
               ? ValueListenableBuilder<bool>(
                   valueListenable: NeuraMotion.instance.live,
-                  builder: (_, live, __) =>
-                      NeuraWalkView(enabled: live, standing: still),
+                  builder: (_, live, __) => NeuraLiveView(
+                    controller: controller,
+                    enabled: live,
+                    standing: still,
+                  ),
                 )
               : still,
         );
