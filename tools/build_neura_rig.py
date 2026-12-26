@@ -158,7 +158,6 @@ def eyes(kind):
         yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
         for cx, cy in EYE_CENTRES:
             rx, ry = EYE_RADII
-            eye = blob(tile.shape, (cx, cy), (rx, ry), 2.0)
             if kind in ('half', 'closed'):
                 fall = 0.95 if kind == 'closed' else 0.05
                 # The lid is a parabola that has dropped `fall` of the way.
