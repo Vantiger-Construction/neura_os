@@ -23,12 +23,12 @@ if this drifts again.
 
 3. **Ritual & Usage Analytics**
    - Hive local storage
-   - CSV & PDF export (`csv_export_service`, `pdf_report_service`)
+   - CSV & PDF export of the weekly snapshot and recap (`weekly_snapshot_export_service`, `neura_recap_export_service`)
    - Charts via `fl_chart` (weekly snapshot mood trends)
 
 4. **Dream & Sleep Features**
    - Audio recording, transcription
-   - AI-driven dream interpretation
+   - Recurring dream themes from your own tags (no interpretation)
    - Calendar & visualizer UI
 
 5. **Voice & Journaling**

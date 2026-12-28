@@ -58,7 +58,16 @@ void main() {
     binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
       call,
     ) async {
-      if (call.method == 'getVoices') return <dynamic>[];
+      if (call.method == 'getVoices') {
+        return <dynamic>[
+          {
+            'name': 'Synthetic',
+            'locale': 'en-US',
+            'gender': 'female',
+            'network_required': '0'
+          }
+        ];
+      }
       if (call.method == 'speak') {
         id = (call.arguments as Map)['id'] as int;
         if (acknowledgement != null) return acknowledgement!.future;
@@ -196,8 +205,13 @@ void main() {
     native.progressHandler
         ?.call('Synthetic private transcript.', 0, 9, 'Synthetic');
     expect(events, isEmpty, reason: 'Windows must use owned SAPI visemes only');
-    native.errorHandler
-        ?.call('Synthetic private transcript and persistent note');
+    // Drive the failure through the native poll so its timer and stream ID
+    // are revoked exactly as they are on Windows.
+    pendingPoll = Completer<Object?>();
+    await tester.pump(const Duration(milliseconds: 10));
+    pendingPoll!.completeError(PlatformException(
+        code: 'synthetic',
+        message: 'Synthetic private transcript and persistent note'));
     await tester.pump();
     await failure;
     final error = events.whereType<NeuraErrorEvent>().single;

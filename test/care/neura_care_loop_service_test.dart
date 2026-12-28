@@ -23,6 +23,33 @@ void main() {
     );
   });
 
+  test('safety plan names the regional crisis line when the region is known',
+      () {
+    const unsafe = NeuraCareCheckIn(
+      mood0to10: 2,
+      energy0to10: 3,
+      overwhelm0to10: 9,
+      need: NeuraCareNeed.settle,
+      feelsUnsafe: true,
+    );
+    final au = service.buildPlan(unsafe, localeName: 'en-AU');
+    expect(au.requiresImmediateSupport, isTrue);
+    expect(au.primaryAction.guidance, contains('13 11 14'));
+    expect(au.primaryAction.guidance, contains('000'));
+    expect(au.primaryAction.guidance, isNot(contains('988')));
+    expect(
+        service.buildPlan(unsafe, localeName: 'en-GB').primaryAction.guidance,
+        contains('116 123'));
+
+    final general = service.buildPlan(unsafe).primaryAction.guidance;
+    expect(general, contains('local emergency services'));
+    // Without a known region, no single country's line is guessed.
+    expect(general, isNot(contains('988')));
+    expect(
+        service.buildPlan(unsafe, localeName: 'de-AT').primaryAction.guidance,
+        general);
+  });
+
   test('high overwhelm stabilizes before the requested task', () {
     final plan = service.buildPlan(
       const NeuraCareCheckIn(

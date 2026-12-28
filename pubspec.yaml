@@ -7,6 +7,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
   audioplayers: ^6.8.1
   permission_handler: ^13.0.2
   shared_preferences: ^2.5.6
@@ -38,7 +40,7 @@ dependencies:
   screen_retriever: ^0.2.2
   http: ^1.6.0
   url_launcher: ^6.3.3
-  flutter_local_notifications: ^22.3.3
+  flutter_local_notifications: ^23.0.0
   timezone: ^0.11.2
   flutter_rust_bridge: 2.13.0
   freezed_annotation: ^3.1.0
@@ -64,3 +66,4 @@ flutter:
     - assets/sounds/
     - assets/lottie/
     - assets/rive/
+    - assets/preview/lounge/lounge.png

@@ -2,10 +2,12 @@ import 'dart:async';
 import '../profiles/local_profile_service.dart';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
-import '../mascot/mascot_event_bridge.dart';
+import '../day_companion/day_companion_cues.dart';
 import '../mascot/mascot_window_service.dart';
+import '../mood/services/neura_mood_weather.dart';
 import '../neura_runtime/neura_bus.dart';
 import '../reliability/safe_boot.dart';
 import '../startup/neura_prefs_cache.dart';
@@ -13,12 +15,14 @@ import '../startup/neura_startup_coordinator.dart';
 import 'models/neura_room.dart';
 import 'services/neura_ambient_audio_service.dart';
 
+/// Neura appears only in the main menu's corner. The separate floating
+/// desktop window is retired on every platform.
 @visibleForTesting
 bool supportsNeuraMascot({
   required TargetPlatform platform,
   required bool isWeb,
 }) =>
-    !isWeb && platform == TargetPlatform.windows;
+    false;
 
 /// Concrete [InheritedNotifier] subclass so [NeuraShell.of] can look it up
 /// with `dependOnInheritedWidgetOfExactType`, which matches by exact runtime
@@ -43,11 +47,39 @@ class NeuraShellState extends ChangeNotifier {
     SafeBoot.instance.safeMode.addListener(_onSafeModeChanged);
     LocalProfileService.instance.addListener(_onSafeModeChanged);
     NeuraStartupCoordinator.instance.ready.addListener(_onStartupReady);
+    NeuraMoodWeatherService.instance.weather.addListener(_onWeatherChanged);
+  }
+
+  /// Soft rain in place of the room's own sound when the week's mood
+  /// weather is rain; otherwise the room's sound.
+  static const rainSoundAsset = 'assets/sounds/rain.mp3';
+
+  static String? ambientAssetFor(NeuraRoom room, NeuraMoodWeather weather) =>
+      weather == NeuraMoodWeather.rain && room.ambientSoundAsset != null
+          ? rainSoundAsset
+          : room.ambientSoundAsset;
+
+  String? get _ambientAsset => ambientAssetFor(
+        _room,
+        NeuraMoodWeatherService.instance.weather.value,
+      );
+
+  void _onWeatherChanged() {
+    final asset = _ambientAsset;
+    if (_disposed ||
+        !_ambientEnabled ||
+        !_optionalShellServicesActive ||
+        _suppressed ||
+        asset == null) {
+      return;
+    }
+    unawaited(_audio?.playLoop(asset).catchError((_) {}));
   }
 
   NeuraRoom _room = NeuraRoom.penthouse;
   bool _showAvatar = true;
   bool _avatarDockedInApp = false;
+  bool _avatarDockNotificationScheduled = false;
   bool _ambientEnabled = false;
   double _ambientVolume = 0.35;
   bool _autoRoomSync = true;
@@ -60,12 +92,51 @@ class NeuraShellState extends ChangeNotifier {
   bool _disposed = false;
   bool _optionalShellServicesActive = false;
   bool _mascotStarted = false;
-  bool _mascotBridgeStarted = false;
   Future<void>? _loadInFlight;
   Future<void>? _optionalActivationInFlight;
 
   bool get _suppressed =>
       SafeBoot.instance.safeMode.value || LocalProfileService.instance.enabled;
+
+  // Visual state belongs to this shell session. Only the penthouse uses it.
+  ({bool lampOn, bool curtainsClosed}) _penthouse =
+      (lampOn: true, curtainsClosed: false);
+  ({bool lampOn, bool curtainsClosed}) get penthouse => _penthouse;
+
+  void arrangePenthouse(PenthouseCue cue) {
+    final next = switch (cue) {
+      PenthouseCue.lightOn => (
+          lampOn: true,
+          curtainsClosed: _penthouse.curtainsClosed
+        ),
+      PenthouseCue.lightOff => (
+          lampOn: false,
+          curtainsClosed: _penthouse.curtainsClosed
+        ),
+      PenthouseCue.openCurtains => (
+          lampOn: _penthouse.lampOn,
+          curtainsClosed: false
+        ),
+      PenthouseCue.closeCurtains => (
+          lampOn: _penthouse.lampOn,
+          curtainsClosed: true
+        ),
+      PenthouseCue.windDown => (lampOn: false, curtainsClosed: true),
+      PenthouseCue.focus => (lampOn: true, curtainsClosed: true),
+    };
+    setPenthouse(next);
+  }
+
+  void setPenthouse(({bool lampOn, bool curtainsClosed}) next) {
+    if (_disposed ||
+        _suppressed ||
+        SafeBoot.instance.restartRequired.value ||
+        next == _penthouse) {
+      return;
+    }
+    _penthouse = next;
+    notifyListeners();
+  }
 
   bool get isLoaded => _loaded;
   NeuraRoom get room => _room;
@@ -162,7 +233,7 @@ class NeuraShellState extends ChangeNotifier {
         await audio.setEnabled(false);
         return;
       }
-      final asset = _room.ambientSoundAsset;
+      final asset = _ambientAsset;
       if (_ambientEnabled && asset != null) {
         await audio.playLoop(asset);
       }
@@ -191,8 +262,6 @@ class NeuraShellState extends ChangeNotifier {
         await MascotWindowService.I.setVisible(false);
         return;
       }
-      MascotEventBridge.instance.start();
-      _mascotBridgeStarted = true;
     } catch (_) {
       // The companion window is optional; the main app remains usable.
     }
@@ -215,10 +284,6 @@ class NeuraShellState extends ChangeNotifier {
       } catch (_) {}
       _optionalShellServicesActive = false;
     }
-    if (_mascotBridgeStarted) {
-      MascotEventBridge.instance.stop();
-      _mascotBridgeStarted = false;
-    }
     if (_mascotStarted) {
       try {
         await MascotWindowService.I.setVisible(false);
@@ -226,14 +291,22 @@ class NeuraShellState extends ChangeNotifier {
     }
   }
 
-  Future<void> setRoom(NeuraRoom room) async {
+  /// Moves Neura to [room]. With [persist] false the move is a visit (Her
+  /// Suite): the saved room is left alone, so a restart opens where the user
+  /// actually lives rather than in the room they were visiting.
+  Future<void> setRoom(NeuraRoom room, {bool persist = true}) async {
     _room = room;
     notifyListeners();
 
-    final prefs = NeuraPrefsCache.prefs;
-    await prefs.setString(_kRoomId, room.id);
+    if (persist) {
+      final prefs = NeuraPrefsCache.prefs;
+      await prefs.setString(_kRoomId, room.id);
+    }
 
-    final asset = room.ambientSoundAsset;
+    final asset = ambientAssetFor(
+      room,
+      NeuraMoodWeatherService.instance.weather.value,
+    );
     if (_ambientEnabled &&
         _optionalShellServicesActive &&
         !_suppressed &&
@@ -264,6 +337,8 @@ class NeuraShellState extends ChangeNotifier {
         return NeuraRoomKey.dreamAtrium;
       case 'legacy_vault':
         return NeuraRoomKey.legacyVault;
+      case 'her_suite':
+        return NeuraRoomKey.herSuite;
       case 'settings':
         return NeuraRoomKey.settings;
       default:
@@ -295,7 +370,20 @@ class NeuraShellState extends ChangeNotifier {
   Future<void> setAvatarDockedInApp(bool value) async {
     if (_disposed || _avatarDockedInApp == value) return;
     _avatarDockedInApp = value;
-    notifyListeners();
+    // Navigation acquires/releases the dock while mounting or unmounting.
+    // Update ownership immediately, but notify ancestor widgets after build.
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      if (!_avatarDockNotificationScheduled) {
+        _avatarDockNotificationScheduled = true;
+        SchedulerBinding.instance.addPostFrameCallback((_) {
+          _avatarDockNotificationScheduled = false;
+          if (!_disposed) notifyListeners();
+        });
+      }
+    } else {
+      notifyListeners();
+    }
 
     if (_suppressed) {
       return;
@@ -332,7 +420,7 @@ class NeuraShellState extends ChangeNotifier {
       return;
     }
     _optionalShellServicesActive = true;
-    final asset = _room.ambientSoundAsset;
+    final asset = _ambientAsset;
     if (enabled && asset != null) {
       await audio.playLoop(asset);
     }
@@ -363,7 +451,7 @@ class NeuraShellState extends ChangeNotifier {
     SafeBoot.instance.safeMode.removeListener(_onSafeModeChanged);
     LocalProfileService.instance.removeListener(_onSafeModeChanged);
     NeuraStartupCoordinator.instance.ready.removeListener(_onStartupReady);
-    if (_mascotBridgeStarted) MascotEventBridge.instance.stop();
+    NeuraMoodWeatherService.instance.weather.removeListener(_onWeatherChanged);
     final audio = _audio;
     if (audio != null) unawaited(audio.dispose());
     super.dispose();

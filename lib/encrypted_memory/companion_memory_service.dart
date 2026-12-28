@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../companion_tools/companion_privacy.dart';
 import '../profiles/local_profile_service.dart';
 import 'dart:convert';
 
@@ -70,6 +71,7 @@ final class CompanionMemoryService extends ChangeNotifier
     _owners.add(this);
     WidgetsBinding.instance.addObserver(this);
     SafeBoot.instance.safeMode.addListener(_onSafeMode);
+    CompanionPrivacy.active.addListener(_onSafeMode);
     SafeBoot.instance.restartRequired.addListener(_onSafeMode);
   }
 
@@ -83,6 +85,7 @@ final class CompanionMemoryService extends ChangeNotifier
   static Future<CompanionMemoryService> local() {
     if (LocalProfileService.instance.enabled ||
         SafeBoot.instance.safeMode.value ||
+        CompanionPrivacy.active.value ||
         SafeBoot.instance.restartRequired.value) {
       throw const EncryptedMemoryPolicyViolation('memory_unavailable');
     }
@@ -212,8 +215,13 @@ final class CompanionMemoryService extends ChangeNotifier
       nowUtc: _utcNow(),
     );
     _validate(permission, use, unused: false);
-    return records;
+    return use == CompanionMemoryUse.prompt
+        ? List.unmodifiable(records.where((r) => !isOutdated(r)))
+        : records;
   }
+
+  static bool isOutdated(EncryptedMemorySessionRecord record) =>
+      record.provenance.reason == 'user_marked_companion_note_outdated';
 
   Future<void> remember(
     CompanionMemoryPermission? permission,
@@ -310,7 +318,9 @@ final class CompanionMemoryService extends ChangeNotifier
   /// A separate direct gesture authorizes changing exactly one reviewed note.
   /// Invalidate recalled copies before mutation, including in-flight replies.
   Future<bool> changeNote(CompanionMemoryPermission permission,
-      {required String recordId, String? replacement}) async {
+      {required String recordId,
+      String? replacement,
+      bool outdated = false}) async {
     final use = replacement == null
         ? CompanionMemoryUse.forget
         : CompanionMemoryUse.correct;
@@ -360,7 +370,9 @@ final class CompanionMemoryService extends ChangeNotifier
                 source: scope.sources.single,
                 sourceId: permission.lease.id,
                 authorId: scope.ownerId,
-                reason: 'user_corrected_companion_note',
+                reason: outdated
+                    ? 'user_marked_companion_note_outdated'
+                    : 'user_corrected_companion_note',
                 trustTier: EncryptedMemoryTrustTier.userReviewed,
                 integrityState: EncryptedMemoryIntegrityState.verified,
                 integrityTag: base64UrlEncode(
@@ -415,6 +427,7 @@ final class CompanionMemoryService extends ChangeNotifier
         _disposed ||
         _wiped ||
         !_foreground ||
+        CompanionPrivacy.active.value ||
         safetyPolicy.safeModeActive ||
         _recoveryMode()) {
       throw const EncryptedMemoryPolicyViolation('memory_unavailable');
@@ -434,7 +447,11 @@ final class CompanionMemoryService extends ChangeNotifier
   }
 
   void _onSafeMode() {
-    if (safetyPolicy.safeModeActive || _recoveryMode()) revokePermissions();
+    if (CompanionPrivacy.active.value ||
+        safetyPolicy.safeModeActive ||
+        _recoveryMode()) {
+      revokePermissions();
+    }
   }
 
   @override
@@ -450,6 +467,7 @@ final class CompanionMemoryService extends ChangeNotifier
     _owners.remove(this);
     WidgetsBinding.instance.removeObserver(this);
     SafeBoot.instance.safeMode.removeListener(_onSafeMode);
+    CompanionPrivacy.active.removeListener(_onSafeMode);
     SafeBoot.instance.restartRequired.removeListener(_onSafeMode);
     super.dispose();
   }

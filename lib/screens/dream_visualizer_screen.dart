@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+
+import '../widgets/owner_record_view.dart';
 import '../dreams/models/dream_entry.dart';
 import '../dreams/services/dream_service.dart';
 
@@ -9,7 +11,8 @@ class DreamVisualizerScreen extends StatefulWidget {
   State<DreamVisualizerScreen> createState() => _DreamVisualizerScreenState();
 }
 
-class _DreamVisualizerScreenState extends State<DreamVisualizerScreen> {
+class _DreamVisualizerScreenState extends State<DreamVisualizerScreen>
+    with OwnerRecordView<DreamVisualizerScreen> {
   List<DreamEntry> _dreams = [];
   bool _loading = true;
 
@@ -19,9 +22,11 @@ class _DreamVisualizerScreenState extends State<DreamVisualizerScreen> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load() => loadOwnerRecords(_readRecords);
+
+  Future<void> _readRecords() async {
     final dreams = await DreamService.instance.loadDreams();
-    if (mounted) {
+    if (recordsAccessible) {
       setState(() {
         _dreams = dreams;
         _loading = false;
@@ -75,6 +80,7 @@ class _DreamVisualizerScreenState extends State<DreamVisualizerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (!recordsAccessible) return recordsUnavailableView('Dream Visualizer');
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
 

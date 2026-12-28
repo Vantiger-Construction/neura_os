@@ -1,6 +1,9 @@
+import '../modules/support/crisis_support_prompt.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
+import '../widgets/owner_record_view.dart';
 
 import '../models/journal_entry.dart';
 import '../reliability/safe_boot.dart';
@@ -23,7 +26,8 @@ class VoiceJournalScreen extends StatefulWidget {
   State<VoiceJournalScreen> createState() => _VoiceJournalScreenState();
 }
 
-class _VoiceJournalScreenState extends State<VoiceJournalScreen> {
+class _VoiceJournalScreenState extends State<VoiceJournalScreen>
+    with OwnerRecordView<VoiceJournalScreen> {
   late final VoiceJournalService _service =
       widget._service ?? VoiceJournalService();
   late final LocalJournalStore _journalStore =
@@ -34,6 +38,12 @@ class _VoiceJournalScreenState extends State<VoiceJournalScreen> {
 
   bool _recording = false;
   String _transcript = '';
+
+  /// Unsaved words from earlier takes, which a new take is added after.
+  String _earlierTakes = '';
+
+  String _withEarlier(String text) =>
+      _earlierTakes.isEmpty ? text : '$_earlierTakes $text';
   String _draftId = LocalJournalStore.newEntryId('voice_journal');
   String _savedTranscript = '';
   List<JournalEntry> _history = const [];
@@ -54,13 +64,13 @@ class _VoiceJournalScreenState extends State<VoiceJournalScreen> {
     _service.recording.addListener(_onRecordingChanged);
     SafeBoot.instance.safeMode.addListener(_onSafeModeChanged);
     _sub = _service.transcriptStream.listen((text) {
-      if (!mounted) return;
+      if (!recordsAccessible) return;
       if (!_recording || _captureBusy || !_service.recording.value) {
         return;
       }
       setState(() {
-        _transcript = text;
-        _controller.text = text;
+        _transcript = _withEarlier(text);
+        _controller.text = _transcript;
         _draftRevision++;
         _saveStatus = null;
       });
@@ -69,8 +79,16 @@ class _VoiceJournalScreenState extends State<VoiceJournalScreen> {
     unawaited(_refreshHistory());
   }
 
+  @override
+  void onRecordsUnavailable() {
+    _captureGeneration++;
+    if (_captureLocked || _service.isListening) {
+      unawaited(_service.stopRecording().then<void>((_) {}, onError: (_) {}));
+    }
+  }
+
   void _handleVoiceStatus(String status) {
-    if (!mounted) return;
+    if (!recordsAccessible) return;
     setState(() {
       _saveStatus = status;
       if (!_service.isListening) {
@@ -83,12 +101,12 @@ class _VoiceJournalScreenState extends State<VoiceJournalScreen> {
   }
 
   void _onRecordingChanged() {
-    if (!mounted) return;
+    if (!recordsAccessible) return;
     setState(() => _recording = _service.recording.value);
   }
 
   void _onSafeModeChanged() {
-    if (!mounted) return;
+    if (!recordsAccessible) return;
     setState(() {
       if (SafeBoot.instance.safeMode.value) {
         _recording = false;
@@ -112,12 +130,18 @@ class _VoiceJournalScreenState extends State<VoiceJournalScreen> {
   }
 
   Future<void> _toggleRecording() async {
-    if (SafeBoot.instance.safeMode.value || _captureBusy) return;
+    if (!recordsAccessible ||
+        SafeBoot.instance.safeMode.value ||
+        _captureBusy) {
+      return;
+    }
     final generation = ++_captureGeneration;
     if (!_recording) {
       setState(() {
         _captureBusy = true;
         _stoppingCapture = false;
+        _earlierTakes =
+            _controller.text == _savedTranscript ? '' : _controller.text.trim();
         if (_controller.text.trim().isEmpty || _saveStatus != null) {
           _draftId = LocalJournalStore.newEntryId('voice_journal');
           _savedTranscript = '';
@@ -160,8 +184,8 @@ class _VoiceJournalScreenState extends State<VoiceJournalScreen> {
             _recording = false;
             final transcript = text?.trim();
             if (transcript != null && transcript.isNotEmpty) {
-              _transcript = text!;
-              _controller.text = text;
+              _transcript = _withEarlier(text!);
+              _controller.text = _transcript;
               _draftRevision++;
             }
             if (failed) {
@@ -174,15 +198,17 @@ class _VoiceJournalScreenState extends State<VoiceJournalScreen> {
     }
   }
 
-  Future<void> _refreshHistory() async {
+  Future<void> _refreshHistory() => loadOwnerRecords(_readRecords);
+
+  Future<void> _readRecords() async {
     final history = await _journalStore.findAll(isVoice: true);
-    if (!mounted) return;
+    if (!recordsAccessible) return;
     setState(() => _history = history);
   }
 
   Future<void> _saveTranscript() async {
     final text = _controller.text.trim();
-    if (text.isEmpty || _saving || _captureLocked) return;
+    if (!recordsAccessible || text.isEmpty || _saving || _captureLocked) return;
     final savedRevision = _draftRevision;
     final draftId = _draftId;
     setState(() {
@@ -195,9 +221,9 @@ class _VoiceJournalScreenState extends State<VoiceJournalScreen> {
         content: text,
         isVoice: true,
       );
-      if (!mounted) return;
+      if (!recordsAccessible) return;
       final history = await _journalStore.findAll(isVoice: true);
-      if (!mounted) return;
+      if (!recordsAccessible) return;
       setState(() {
         _history = history;
         if (_draftRevision == savedRevision &&
@@ -208,8 +234,9 @@ class _VoiceJournalScreenState extends State<VoiceJournalScreen> {
           _saveStatus = 'Saved earlier transcript. Unsaved edits remain.';
         }
       });
+      unawaited(CrisisSupportPrompt.afterSave(context, text));
     } catch (_) {
-      if (!mounted) return;
+      if (!recordsAccessible) return;
       setState(
         () => _saveStatus = 'Could not save. Your transcript is still here.',
       );
@@ -221,8 +248,8 @@ class _VoiceJournalScreenState extends State<VoiceJournalScreen> {
   Future<void> _openSavedTranscript(JournalEntry entry) async {
     if (_captureLocked) return;
     if (_hasUnsavedDraft && !await _confirmDiscardDraft()) return;
+    if (!recordsAccessible) return;
     _controller.text = entry.content;
-    if (!mounted) return;
     setState(() {
       _draftId = entry.id;
       _transcript = entry.content;
@@ -234,7 +261,7 @@ class _VoiceJournalScreenState extends State<VoiceJournalScreen> {
 
   Future<void> _showAllSavedTranscripts() async {
     if (_captureLocked) return;
-    final selected = await showModalBottomSheet<JournalEntry>(
+    final selected = await showRecordSheet<JournalEntry>(
       context: context,
       builder: (context) => SafeArea(
         child: ListView.builder(
@@ -288,6 +315,7 @@ class _VoiceJournalScreenState extends State<VoiceJournalScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (!recordsAccessible) return recordsUnavailableView('Voice Journal');
     final safeMode = SafeBoot.instance.safeMode.value;
     final colors = Theme.of(context).colorScheme;
 

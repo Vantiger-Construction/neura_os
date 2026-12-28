@@ -1,3 +1,4 @@
+import '../companion_tools/companion_privacy.dart';
 import 'dart:async';
 import '../profiles/local_profile_service.dart';
 
@@ -24,6 +25,7 @@ import 'wake_word_prefs.dart';
 class WakeWordListenerService {
   WakeWordListenerService._() {
     SafeBoot.instance.safeMode.addListener(_onSafeModeChanged);
+    CompanionPrivacy.active.addListener(_onSafeModeChanged);
   }
   static final WakeWordListenerService instance = WakeWordListenerService._();
 
@@ -41,6 +43,7 @@ class WakeWordListenerService {
   Future<void>? _activeTurn;
   bool get listeningAllowed =>
       !SafeBoot.instance.safeMode.value &&
+      !CompanionPrivacy.active.value &&
       !LocalProfileService.instance.enabled;
 
   /// Begins listening if the feature is enabled. Safe to call more than

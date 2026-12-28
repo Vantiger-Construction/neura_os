@@ -90,10 +90,32 @@ class _StreamTransport extends NeuraModelStreamTransport {
     required NeuraGenerationCancel cancel,
     required NeuraCloudTransactionEnvelope transaction,
     int maxTokens = 2048,
+    int cacheablePrefixChars = 0,
   }) {
     calls++;
     transactions.add(transaction);
     return events();
+  }
+}
+
+class _PrefixTransport extends NeuraModelStreamTransport {
+  _PrefixTransport(this.seen) : super(NeuraModelProvider.anthropic);
+  final List<int> seen;
+  @override
+  Stream<NeuraStreamEvent> stream({
+    required String apiKey,
+    required String systemPrompt,
+    required List<Map<String, dynamic>> messages,
+    required List<Map<String, dynamic>> tools,
+    required NeuraGenerationCancel cancel,
+    required NeuraCloudTransactionEnvelope transaction,
+    int maxTokens = 2048,
+    int cacheablePrefixChars = 0,
+  }) {
+    seen.add(cacheablePrefixChars);
+    return Stream.value(
+      const NeuraTextDelta(NeuraModelProvider.anthropic, 'ok'),
+    );
   }
 }
 
@@ -408,22 +430,22 @@ void main() {
     );
     var approvals = 0;
 
-    for (var index = 0; index < 2; index++) {
-      await expectLater(
-        router.stream(
-          request,
-          tools: const [],
-          cancel: NeuraGenerationCancel('circuit-$index'),
-          requestApproval: (_) async {
-            approvals++;
-            return true;
-          },
-        ).toList(),
-        throwsA(isA<NeuraStreamFailure>()),
-      );
-    }
-    expect(transport.calls, 4);
-    expect(approvals, 4);
+    // One request makes every allowed attempt; that is enough consecutive
+    // transient failures to open the circuit.
+    await expectLater(
+      router.stream(
+        request,
+        tools: const [],
+        cancel: NeuraGenerationCancel('circuit-0'),
+        requestApproval: (_) async {
+          approvals++;
+          return true;
+        },
+      ).toList(),
+      throwsA(isA<NeuraStreamFailure>()),
+    );
+    expect(transport.calls, kNeuraMaxModelAttempts);
+    expect(approvals, kNeuraMaxModelAttempts);
     expect((router.providerHealthSnapshot['openAi'] as Map)['state'], 'open');
 
     await expectLater(
@@ -438,8 +460,87 @@ void main() {
       ).toList(),
       throwsA(isA<NeuraProviderCircuitOpen>()),
     );
-    expect(transport.calls, 4);
-    expect(approvals, 4);
+    expect(transport.calls, kNeuraMaxModelAttempts);
+    expect(approvals, kNeuraMaxModelAttempts);
+  });
+
+  test(
+    'transient failures retry up to the attempt limit with growing backoff',
+    () async {
+      final credentials = NeuraModelCredentials.forTesting(_MemoryStorage());
+      await credentials.save(NeuraModelProvider.anthropic, anthropicKey);
+      var attempts = 0;
+      final transport = _StreamTransport(NeuraModelProvider.anthropic, () {
+        attempts++;
+        if (attempts < kNeuraMaxModelAttempts) {
+          // An in-stream overloaded error before any text is retryable.
+          return Stream.error(
+            NeuraStreamFailure(
+              'overloaded',
+              kind: neuraFailureKindForErrorType('overloaded_error'),
+              errorType: 'overloaded_error',
+            ),
+          );
+        }
+        return Stream.value(
+          const NeuraTextDelta(NeuraModelProvider.anthropic, 'back'),
+        );
+      });
+      final delays = <Duration>[];
+      final retryCounts = <int>[];
+      final router = NeuraSecureModelRouter(
+        credentials: credentials,
+        streamTransports: [transport],
+        sleep: (delay, _) async => delays.add(delay),
+      );
+
+      final events = await router.stream(
+        request,
+        tools: const [],
+        cancel: NeuraGenerationCancel('backoff'),
+        requestApproval: (preview) async {
+          retryCounts.add(preview.retryCount);
+          return true;
+        },
+      ).toList();
+
+      expect((events.single as NeuraTextDelta).text, 'back');
+      expect(transport.calls, kNeuraMaxModelAttempts);
+      expect(retryCounts, [0, 1, 2]);
+      expect(delays, hasLength(2));
+      // Full jitter in [base*2^n / 2, base*2^n].
+      expect(delays[0].inMilliseconds, inInclusiveRange(250, 500));
+      expect(delays[1].inMilliseconds, inInclusiveRange(500, 1000));
+    },
+  );
+
+  test('stream passes the cacheable prefix through to the transport', () async {
+    final credentials = NeuraModelCredentials.forTesting(_MemoryStorage());
+    await credentials.save(NeuraModelProvider.anthropic, anthropicKey);
+    final seen = <int>[];
+    final transport = _PrefixTransport(seen);
+    final router = NeuraSecureModelRouter(
+      credentials: credentials,
+      streamTransports: [transport],
+      sleep: (_, __) async {},
+    );
+    await router
+        .stream(
+          const NeuraModelRequest(
+            systemPrompt: 'Stable charter.\n\nMood: calm.',
+            cacheablePrefixChars: 17,
+            messages: [
+              {'role': 'user', 'content': 'Hi'},
+            ],
+            purpose: 'chat reply',
+            includesPrivateContext: false,
+          ),
+          tools: const [],
+          cancel: NeuraGenerationCancel('prefix'),
+          requestApproval: (_) async => true,
+        )
+        .toList();
+    expect(seen, [17]);
   });
 
   test('cancellation while approval is open prevents transport call', () async {

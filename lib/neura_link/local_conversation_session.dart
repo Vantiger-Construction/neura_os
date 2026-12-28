@@ -1,3 +1,4 @@
+import '../companion_tools/companion_privacy.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -38,6 +39,7 @@ class LocalConversationSession extends ChangeNotifier
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
     _safeMode.addListener(_onSafety);
+    CompanionPrivacy.active.addListener(_onPrivacyChanged);
     _recovery.addListener(_onSafety);
     _onSafety();
   }
@@ -62,6 +64,7 @@ class LocalConversationSession extends ChangeNotifier
       supported &&
       !_disposed &&
       !_blocked &&
+      !CompanionPrivacy.active.value &&
       _stopConfirmed &&
       _foreground &&
       (_state == LocalConversationState.disabled ||
@@ -71,11 +74,16 @@ class LocalConversationSession extends ChangeNotifier
       supported &&
       !_disposed &&
       !_blocked &&
+      !CompanionPrivacy.active.value &&
       _foreground &&
       _state == LocalConversationState.idle &&
       _reply == null;
   bool _current(int epoch) =>
-      !_disposed && !_blocked && _foreground && epoch == _epoch;
+      !_disposed &&
+      !_blocked &&
+      !CompanionPrivacy.active.value &&
+      _foreground &&
+      epoch == _epoch;
 
   // Serialize polls, submissions and teardown. A delayed idle poll cannot
   // consume a replacement turn, and Start cannot overtake a pending Stop.
@@ -271,6 +279,10 @@ class LocalConversationSession extends ChangeNotifier
     }
   }
 
+  void _onPrivacyChanged() {
+    if (CompanionPrivacy.active.value) unawaited(stop().catchError((_) {}));
+  }
+
   void _onSafety() {
     if (_safeMode.value || _recovery.value != null) {
       _blocked = true;
@@ -288,6 +300,7 @@ class LocalConversationSession extends ChangeNotifier
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _safeMode.removeListener(_onSafety);
+    CompanionPrivacy.active.removeListener(_onPrivacyChanged);
     _recovery.removeListener(_onSafety);
     _disposed = true;
     unawaited(stop());

@@ -1,3 +1,4 @@
+import '../core/memory/record_migration_revocation.dart';
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
@@ -140,6 +141,7 @@ class LocalProfileService extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Revocation is synchronous; platform shutdown completes before activation.
   Future<void> lock() {
+    RecordMigrationRevocation.revoke();
     _epoch++;
     _active = null;
     for (final revoke in _sessionRevokers.toList()) {
@@ -150,6 +152,7 @@ class LocalProfileService extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<bool> _run(Future<void> Function(int generation) body) {
+    RecordMigrationRevocation.revoke();
     final generation = _storageGeneration;
     final operation = _tail.then((_) async {
       if (generation != _storageGeneration || _wiped) return false;

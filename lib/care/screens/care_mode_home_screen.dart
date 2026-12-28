@@ -5,6 +5,9 @@ import '../services/crisis_playbook_service.dart';
 import '../models/crisis_playbook.dart';
 import 'trusted_contacts_screen.dart';
 import 'crisis_playbook_detail_screen.dart';
+import '../../wearables/wearable_wellness_screen.dart';
+import 'clinic_contact_screen.dart';
+import 'neura_care_loop_screen.dart';
 
 class CareModeHomeScreen extends StatefulWidget {
   const CareModeHomeScreen({super.key});
@@ -86,6 +89,36 @@ class _CareModeHomeScreenState extends State<CareModeHomeScreen> {
                     ),
                   ),
                   const SizedBox(height: 16),
+                  ListTile(
+                    leading: const Icon(Icons.favorite_outline),
+                    title: const Text('Care Loop check-in'),
+                    subtitle: const Text(
+                        'Say how you are and get one small next step.'),
+                    onTap: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(
+                          builder: (_) => const NeuraCareLoopScreen()),
+                    ),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.medical_services_outlined),
+                    title: const Text('Doctor & clinic'),
+                    subtitle: const Text(
+                        'Prepare a report to share with your clinic.'),
+                    onTap: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(
+                          builder: (_) => const ClinicContactScreen()),
+                    ),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.watch_outlined),
+                    title: const Text('Wearable body awareness'),
+                    subtitle: const Text(
+                        'Choose which synced health records to read.'),
+                    onTap: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(
+                          builder: (_) => const WearableWellnessScreen()),
+                    ),
+                  ),
                   ListTile(
                     leading: const Icon(Icons.contacts),
                     title: const Text('Trusted Contacts'),

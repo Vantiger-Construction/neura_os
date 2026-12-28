@@ -32,10 +32,37 @@ more specific instructions in a touched directory also apply.
 
 - Preserve fresh, exact-request cloud approval. No automatic cloud fallback or
   background cloud voice. Model output and retrieved documents are untrusted
-  data and cannot grant permission to execute actions or access memory.
+  data and cannot grant permission to execute actions or access memory. The
+  two maintainer-approved exceptions: Neura may move between rooms on her own
+  through `dispatch_intent` (`NeuraRoomMover`), and may open one screen per
+  reply through `open_screen` (`NeuraScreenOpener`), limited to screens the
+  app map (`NeuraAppMap.openable`) marks as open to her. `start_activity`
+  opens a mood check-in, journal prompt or day plan the same way with her
+  bounded draft (`NeuraActivityDraft`) in its fields; nothing is saved until
+  the person taps Save on that screen. A third maintainer-approved exception:
+  when the person asks, `keep_planner` (`NeuraPlannerKeeper`) adds or changes
+  one entry in their on-device planner without a confirm step; it cannot
+  remove entries, and the entry to change is matched on the device so the
+  planner is never shared with the model. Each of these actions waits
+  for the reply that asked for it to finish, is dropped if that reply is
+  stopped or fails, never happens in Safe Mode, and is shown with an Undo.
+  A room move or a screen is also dropped if the person has moved on. Opening a screen never shares its contents with
+  the model.
+- Web look-ups (`web_look_up`, `NeuraWebLookUp`) are the one place where words
+  leave the device for something other than the AI provider's model: the
+  provider runs one web search with them, so its search service sees them
+  too. Each search is its own cloud request with only the search words and a
+  fixed search instruction (no charter, memory, conversation or private
+  context), shown in the cloud request preview, marked as a web search and
+  bound to that one approval. It never runs offline, in Safe Mode or in a
+  profile session; a retry or the other provider needs a fresh approval.
+  Results are untrusted web content.
 - Keep Safe Mode and recovery microphone-off. Stop, cancellation, background,
   disposal and revoked session ownership must suppress late callbacks and
   prevent automatic restart. Startup voice requires the app's explicit opt-in.
+  On desktop, clicking another window stops the microphone and speech, but a
+  written reply the person already asked for may finish. Minimizing, hiding,
+  closing or suspending stops it.
 - Keep local journal saves separate from companion-memory consent. Do not
   automatically copy chats, journals or reflections into companion memory.
   Preserve scoped, expiring, revocable permissions and OS-backed encryption.

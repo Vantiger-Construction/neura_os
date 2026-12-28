@@ -1,3 +1,10 @@
+import '../../modules/chat/neura_unanswered_question.dart';
+import '../../core/memory/record_migration_revocation.dart';
+import '../../companion_tools/companion_followup_notifications.dart';
+import '../../companion_tools/companion_locale.dart';
+import '../../teaching/neura_teaching_service.dart';
+import '../../companion_tools/companion_tools_service.dart';
+import '../../companion_tools/companion_performance.dart';
 import 'dart:io';
 import '../../profiles/local_profile_service.dart';
 
@@ -19,10 +26,14 @@ import '../../services/portable_vault_backup_service.dart';
 import '../../services/sync_conflict_log.dart';
 import '../../care/services/trusted_contacts_service.dart';
 import '../../dashboard/proactive_banner_service.dart';
+import '../../dreams/services/dream_service.dart';
 import '../../dreams/services/dream_theme_service.dart';
+import '../../services/neura_chat_history.dart';
+import '../../services/local_journal_store.dart';
 import '../../intelligence/action_loom.dart';
 import '../../intelligence/neura_intelligence_controller.dart';
 import '../../insights/services/weekly_summarist_service.dart';
+import '../../insights/services/wellbeing_check_service.dart';
 import '../../memory/space_memory_engine.dart';
 import '../../mascot/neura_window_role.dart';
 import '../../neura_runtime/neura_runtime_controller.dart';
@@ -37,6 +48,8 @@ import '../../modules/mood/mood_store.dart';
 import '../../modules/support/guided_support_store.dart';
 import '../../modules/pay_it_forward/goodwill_controller.dart';
 import '../../modules/therapy/therapy_response_store.dart';
+import '../../care/services/care_check_in_later_store.dart';
+import '../../care/services/personal_safety_plan_store.dart';
 import '../../notifications/neura_notifications_prefs.dart';
 import '../../notifications/neura_notifications_service.dart';
 import '../../persona/services/agent_selection_service.dart';
@@ -47,6 +60,8 @@ import '../../reliability/safe_boot.dart';
 import '../../reliability/timeline_vault.dart';
 import '../../relationships/services/feedback_service.dart';
 import '../../relationships/services/interaction_service.dart';
+import '../../relationships/services/promise_garden.dart';
+import '../../planner/neura_planner_store.dart';
 import '../../relationships/services/promise_service.dart';
 import '../../relationships/services/relationship_profile_service.dart';
 import '../../shared/services/self_heal_service.dart';
@@ -56,6 +71,7 @@ import '../../services/app_lock_prefs.dart';
 import '../../services/neura_startup_voice_prefs.dart';
 import '../../services/neura_local_speech_input.dart';
 import '../../services/auth_service.dart';
+import '../../services/local_owner_login.dart';
 import '../../services/avatar_service.dart';
 import '../../services/neura_model_credentials.dart';
 import '../../services/neura_provider_credentials.dart';
@@ -66,9 +82,14 @@ import '../../services/neura_swarm_service.dart';
 import '../../services/neura_tone_runtime.dart';
 import '../../services/wake_word_listener_service.dart';
 import '../../services/wake_word_prefs.dart';
+import '../../services/neura_language_prefs.dart';
+import '../../services/neura_quick_notes.dart';
+import '../../services/neura_spoken_lexicon_store.dart';
+import '../../services/neura_voice_input_router.dart';
 import '../../startup/neura_bootstrap_log.dart';
 import '../../mood/services/mood_state_service.dart';
 import '../modules/focus/focus_controller.dart';
+import '../modules/legacy/legacy_vault_service.dart';
 
 /// Raised when a writer cannot drain or a deletion cannot be verified.
 ///
@@ -88,6 +109,8 @@ class NeuraDataWipeService {
   static const _documentDirectoryNames = <String>[
     'neura_memory',
     'neura_therapy',
+    'neura_safety_plan',
+    'neura_care_check_in',
     'neura_ambient_audio',
     'neura_legacy_vault',
   ];
@@ -104,8 +127,8 @@ class NeuraDataWipeService {
     RegExp(r'^usage_report_[0-9]+\.pdf$'),
     RegExp(r'^neura_weekly_snapshot_[0-9]+\.(?:csv|pdf)$'),
     RegExp(r'^neura_recap_[0-9]+\.pdf$'),
-    RegExp(r'^neura_legacy_vault_export_[0-9]+\.zip$'),
-    RegExp(r'^legacy_packet_.+_[0-9]+\.zip$'),
+    RegExp(r'^neura_legacy_vault_export_[0-9]+\.zip(?:\.partial)?$'),
+    RegExp(r'^legacy_packet_.+_[0-9]+\.zip(?:\.partial)?$'),
     RegExp(r'^legacy_.+_[0-9]+\.pdf$'),
     RegExp(r'^neura_life_timeline_.+\.json$'),
     RegExp(r'^amb_playback_[0-9]+\.wav$'),
@@ -119,15 +142,33 @@ class NeuraDataWipeService {
   /// fails; any unverified deletion is reported at the end instead of being
   /// hidden behind a false success message.
   static Future<void> wipeAllLocalData() async {
+    RecordMigrationRevocation.revokeForWipe();
     final failures = <String>[];
 
     // Disable opt-in producers synchronously before awaiting their shutdown.
     // Keep the live gate closed for the rest of this process; the next launch
     // starts clean after the persisted Safe Boot marker is deleted.
     SafeBoot.instance.safeMode.value = true;
+    WellbeingCheckService.suspendAllForDataWipe();
+    PromiseService.instance.suspendForDataWipe();
+    NeuraPlannerStore.instance.suspendForDataWipe();
+    WeeklySummaristService.instance.suspendForDataWipe();
+    NeuraSpokenLexiconStore.instance.suspendForDataWipe();
+    NeuraQuickNotes.suspendAllForDataWipe();
+    LocalJournalStore.suspendForDataWipe();
+    NeuraChatHistory.suspendForDataWipe();
+    DreamService.instance.suspendForDataWipe();
+    DreamThemeService.instance.suspendForDataWipe();
+    NeuraNoteSession.instance.resetAfterDataWipe();
+    NeuraUnansweredQuestion.instance.clear();
     final profileDrain = LocalProfileService.suspendAllForDataWipe();
+    NeuraTeachingService.suspendAllForDataWipe();
+    CompanionToolsService.suspendAllForDataWipe();
+    CompanionFollowupNotifications.suspendForDataWipe();
+    CompanionLocale.suspendForDataWipe();
     MemoryVaultStore.instance.suspendForDataWipe();
     PortableVaultBackupService.suspendForDataWipe();
+    LegacyVaultService.suspendForDataWipe();
     ScheduledBackupSettings.suspendForDataWipe();
     CompanionMemoryService.suspendAllForDataWipe();
     EncryptedMemoryDurableScopedAdapter.suspendAllForDataWipe();
@@ -140,6 +181,8 @@ class NeuraDataWipeService {
         failures, 'local profile writer shutdown', () => profileDrain);
     await _attempt(failures, 'startup microphone shutdown',
         NeuraLocalSpeechInput.instance.shutdownForDataWipe);
+    await _attempt(failures, 'offline recognizer shutdown',
+        NeuraVoiceInputRouter.instance.shutdownOnDeviceForDataWipe);
     await _attempt(
       failures,
       'native crash-log writer shutdown',
@@ -170,10 +213,70 @@ class NeuraDataWipeService {
       'sleep recording shutdown',
       SleepListenerService.resetAllAfterDataWipe,
     );
+    // Confirm record writers have drained before deleting other stored data.
+    final recordDrainStart = failures.length;
+    await _attempt(failures, 'journal writer shutdown',
+        LocalJournalStore.resetAfterDataWipe);
+    await _attempt(failures, 'dream journal writer shutdown',
+        DreamService.instance.resetAfterDataWipe);
+    await _attempt(failures, 'dream theme writer shutdown',
+        DreamThemeService.instance.resetAfterDataWipe);
+    await _attempt(failures, 'saved chat writer shutdown',
+        NeuraChatHistory.instance.resetAfterDataWipe);
+    if (failures.length != recordDrainStart) {
+      throw NeuraDataWipeException(List<String>.unmodifiable(failures));
+    }
+    var toolsDrained = false;
+    await _attempt(failures, 'companion tools writer drain', () async {
+      await CompanionToolsService.drainAllForDataWipe();
+      toolsDrained = true;
+    });
+    if (!toolsDrained) {
+      throw NeuraDataWipeException(List<String>.unmodifiable(failures));
+    }
+    CompanionPerformance.instance.resetAfterDataWipe();
+    try {
+      await NeuraSpokenLexiconStore.instance.drain();
+    } catch (_) {
+      throw NeuraDataWipeException(
+          [...failures, 'spoken correction storage drain']);
+    }
+    var notesDrained = false;
+    await _attempt(failures, 'quick-note storage drain', () async {
+      await NeuraQuickNotes.drainAllForDataWipe();
+      notesDrained = true;
+    });
+    if (!notesDrained) {
+      // A submitted preference write cannot be cancelled. Do not remove
+      // preferences or keys while it can still recreate a note blob.
+      throw NeuraDataWipeException(List<String>.unmodifiable(failures));
+    }
+    var teachingDrained = false;
+    await _attempt(failures, 'teaching preference storage drain', () async {
+      await NeuraTeachingService.drainAllForDataWipe();
+      teachingDrained = true;
+    });
+    if (!teachingDrained) {
+      // An admitted native write (or key load) must finish before deleting
+      // preferences/keys. Timeout is incomplete deletion, never success.
+      throw NeuraDataWipeException(List<String>.unmodifiable(failures));
+    }
+    var wellbeingWritersDrained = false;
+    await _attempt(failures, 'wellbeing and commitment writer drain', () async {
+      await WellbeingCheckService.drainAllForDataWipe();
+      await PromiseService.instance.drainForDataWipe();
+      await NeuraPlannerStore.instance.drainForDataWipe();
+      await WeeklySummaristService.instance.drainForDataWipe();
+      wellbeingWritersDrained = true;
+    });
+    if (!wellbeingWritersDrained) {
+      throw NeuraDataWipeException(List<String>.unmodifiable(failures));
+    }
     var backupWritersDrained = false;
     await _attempt(failures, 'backup writer drain', () async {
       await PortableVaultBackupService.drainForDataWipe();
       await ScheduledBackupSettings.drainForDataWipe();
+      await LegacyVaultService.drainForDataWipe();
       backupWritersDrained = true;
     });
     if (!backupWritersDrained) {
@@ -190,6 +293,25 @@ class NeuraDataWipeService {
     if (!vaultWritesDrained) {
       throw NeuraDataWipeException(List<String>.unmodifiable(failures));
     }
+    var careWritersDrained = false;
+    await _attempt(failures, 'companion-care writer drain', () async {
+      await CompanionLocale.drainForDataWipe();
+      await CompanionFollowupNotifications.drainForDataWipe();
+      careWritersDrained = true;
+    });
+    if (!careWritersDrained) {
+      throw NeuraDataWipeException(List<String>.unmodifiable(failures));
+    }
+    var followupsRemoved = false;
+    await _attempt(failures, 'follow-up notification removal', () async {
+      await CompanionFollowupNotifications.instance.cancelAll();
+      followupsRemoved = true;
+    });
+    if (!followupsRemoved) {
+      // Preserve both the cleanup marker and encrypted records for retry.
+      throw NeuraDataWipeException(List<String>.unmodifiable(failures));
+    }
+    CompanionLocale.resetAfterDataWipe();
     await _attempt(
       failures,
       'scheduled notification removal',
@@ -239,6 +361,16 @@ class NeuraDataWipeService {
       failures,
       'therapy journal writer shutdown',
       TherapyResponseStore.I.resetAfterDataWipe,
+    );
+    await _attempt(
+      failures,
+      'safety plan writer shutdown',
+      PersonalSafetyPlanStore.instance.resetAfterDataWipe,
+    );
+    await _attempt(
+      failures,
+      'care check-in writer shutdown',
+      CareCheckInLaterStore.instance.resetAfterDataWipe,
     );
     await _attempt(
       failures,
@@ -302,6 +434,8 @@ class NeuraDataWipeService {
     // This closes the window where a live controller could write an old cache
     // back after SharedPreferences.clear() but before its own reset.
     FocusController.instance.resetAfterDataWipe();
+    NeuraSpokenLexiconStore.instance.resetAfterDataWipe();
+    NeuraLanguagePrefs.instance.resetAfterDataWipe();
     HumanPrefsController.instance.resetAfterDataWipe();
     AppLockPrefsController.instance.resetAfterDataWipe();
     JokePrefsController.instance.resetAfterDataWipe();
@@ -309,9 +443,10 @@ class NeuraDataWipeService {
     TrustedContactsService.instance.resetAfterDataWipe();
     ContactShareService.instance.resetAfterDataWipe();
     SyncConflictLog.instance.resetAfterDataWipe();
-    DreamThemeService.instance.resetAfterDataWipe();
     RelationshipProfileService.instance.resetAfterDataWipe();
     PromiseService.instance.resetAfterDataWipe();
+    NeuraPlannerStore.instance.resetAfterDataWipe();
+    PromiseGardenService.instance.reset();
     NeuraPersonaService.instance.resetAfterDataWipe();
     NeuraAudienceService.instance.resetAfterDataWipe();
     AgentSelectionService.instance.resetAfterDataWipe();
@@ -358,6 +493,8 @@ class NeuraDataWipeService {
       'scheduled backup settings deletion',
       ScheduledBackupSettings.instance.clearForDataWipe,
     );
+    await _attempt(failures, 'owner login deletion',
+        LocalOwnerLogin.instance.clearForDataWipe);
     await _attempt(
       failures,
       'local sign-in session removal',
@@ -394,6 +531,10 @@ class NeuraDataWipeService {
       throw NeuraDataWipeException(List<String>.unmodifiable(failures));
     }
     MemoryCrypto.resumeAfterDataWipe();
+    LocalJournalStore.resumeAfterDataWipe();
+    DreamService.instance.resumeAfterDataWipe();
+    DreamThemeService.instance.resumeAfterDataWipe();
+    NeuraChatHistory.instance.resumeAfterDataWipe();
     NeuraAdaptiveIntentRuntime.instance.resumeAfterDataWipe();
     ProactiveBannerService.instance.resumeAfterDataWipe();
     NeuraActionLoom.instance.resumeAfterDataWipe();
@@ -401,22 +542,23 @@ class NeuraDataWipeService {
   }
 
   /// Deletes only the exact Legacy Vault directory in application documents.
-  static Future<void> wipeLegacyVault() async {
-    final failures = <String>[];
-    await _withDirectory(
-      failures,
-      'application documents lookup',
-      getApplicationDocumentsDirectory,
-      (documents) => _deleteExact(
-        failures,
-        '${documents.path}${Platform.pathSeparator}neura_legacy_vault',
-        'Legacy Vault deletion',
-      ),
-    );
-    if (failures.isNotEmpty) {
-      throw NeuraDataWipeException(List<String>.unmodifiable(failures));
-    }
-  }
+  static Future<void> wipeLegacyVault() =>
+      LegacyVaultService.withDataWipe(() async {
+        final failures = <String>[];
+        await _withDirectory(
+          failures,
+          'application documents lookup',
+          getApplicationDocumentsDirectory,
+          (documents) => _deleteExact(
+            failures,
+            '${documents.path}${Platform.pathSeparator}neura_legacy_vault',
+            'Legacy Vault deletion',
+          ),
+        );
+        if (failures.isNotEmpty) {
+          throw NeuraDataWipeException(List<String>.unmodifiable(failures));
+        }
+      });
 
   static Future<void> _wipeApplicationDocuments(List<String> failures) {
     return _withDirectory(

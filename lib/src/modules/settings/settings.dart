@@ -1,3 +1,4 @@
+import '../../../core/neura_offline_only.dart';
 import 'package:flutter/material.dart';
 
 import '../../../config/supabase_config.dart';
@@ -27,6 +28,7 @@ import '../../../modules/feedback/feedback_screen.dart';
 import '../../../intelligence/intelligence_center_screen.dart';
 import '../../../notifications/notifications_settings_screen.dart';
 import '../../../reliability/safe_boot.dart';
+import '../../../widgets/neura_safe_mode_switch.dart';
 
 @visibleForTesting
 bool cloudSettingsRoutesAllowed({
@@ -45,6 +47,8 @@ class SettingsScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(12),
         children: [
+          const NeuraSafeModeSwitch(),
+          const Divider(),
           ListTile(
             leading: const Icon(Icons.api),
             title: const Text('Local app API'),
@@ -123,21 +127,23 @@ class SettingsScreen extends StatelessWidget {
                 );
               },
             ),
-          ListTile(
-            leading: const Icon(Icons.smart_toy_outlined),
-            title: const Text('AI Provider'),
-            subtitle: const Text(
-              'Securely connect, replace, or remove the model key.',
+          if (!NeuraOfflineOnly.enforced) ...[
+            ListTile(
+              leading: const Icon(Icons.smart_toy_outlined),
+              title: const Text('AI Provider'),
+              subtitle: const Text(
+                'Securely connect, replace, or remove the model key.',
+              ),
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const AiProviderSettingsScreen(),
+                  ),
+                );
+              },
             ),
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => const AiProviderSettingsScreen(),
-                ),
-              );
-            },
-          ),
-          const Divider(),
+            const Divider(),
+          ],
           ListTile(
             leading: const Icon(Icons.hub_outlined),
             title: const Text('Neura Intelligence'),
@@ -349,19 +355,21 @@ class SettingsScreen extends StatelessWidget {
             },
           ),
           const Divider(),
-          ListTile(
-            leading: const Icon(Icons.workspace_premium_outlined),
-            title: const Text('Premium'),
-            subtitle: const Text(
-              'Unlock Neura Premium with a one-time purchase.',
+          if (!NeuraOfflineOnly.enforced) ...[
+            ListTile(
+              leading: const Icon(Icons.workspace_premium_outlined),
+              title: const Text('Premium'),
+              subtitle: const Text(
+                'Unlock Neura Premium with a one-time purchase.',
+              ),
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const SubscriptionScreen()),
+                );
+              },
             ),
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const SubscriptionScreen()),
-              );
-            },
-          ),
-          const Divider(),
+            const Divider(),
+          ],
           ListTile(
             leading: const Icon(Icons.notifications_outlined),
             title: const Text('Notifications'),

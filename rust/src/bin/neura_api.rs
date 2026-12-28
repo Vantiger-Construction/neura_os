@@ -519,6 +519,7 @@ fn spawn_local(
             max_line: MAX_MODEL_LINE,
             max_output: MAX_MODEL_OUTPUT,
             max_response: MAX_MODEL_RESPONSE,
+            idle: None,
         };
         let mut pending = String::new();
         // None until the first delta, which is always delivered immediately.

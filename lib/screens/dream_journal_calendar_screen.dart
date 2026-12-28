@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+
+import '../widgets/owner_record_view.dart';
 import '../dreams/models/dream_entry.dart';
 import '../dreams/services/dream_service.dart';
 
@@ -10,8 +12,8 @@ class DreamJournalCalendarScreen extends StatefulWidget {
       _DreamJournalCalendarScreenState();
 }
 
-class _DreamJournalCalendarScreenState
-    extends State<DreamJournalCalendarScreen> {
+class _DreamJournalCalendarScreenState extends State<DreamJournalCalendarScreen>
+    with OwnerRecordView<DreamJournalCalendarScreen> {
   DateTime _focusMonth = DateTime(DateTime.now().year, DateTime.now().month);
   List<DreamEntry> _dreams = [];
   bool _loading = true;
@@ -22,9 +24,11 @@ class _DreamJournalCalendarScreenState
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load() => loadOwnerRecords(_readRecords);
+
+  Future<void> _readRecords() async {
     final dreams = await DreamService.instance.loadDreams();
-    if (mounted) {
+    if (recordsAccessible) {
       setState(() {
         _dreams = dreams;
         _loading = false;
@@ -50,6 +54,7 @@ class _DreamJournalCalendarScreenState
 
   @override
   Widget build(BuildContext context) {
+    if (!recordsAccessible) return recordsUnavailableView('Dream Journal');
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final byDay = _byDay;
@@ -150,7 +155,7 @@ class _DreamJournalCalendarScreenState
   }
 
   void _showEntries(BuildContext ctx, int day, List<DreamEntry> entries) {
-    showModalBottomSheet<void>(
+    showRecordSheet<void>(
       context: ctx,
       builder: (_) => ListView(
         padding: const EdgeInsets.all(16),

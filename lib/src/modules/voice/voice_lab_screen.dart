@@ -5,7 +5,11 @@ import 'package:flutter/material.dart';
 import '../../../services/neura_voice_pack.dart';
 
 class VoiceLabScreen extends StatefulWidget {
-  const VoiceLabScreen({super.key});
+  const VoiceLabScreen({super.key}) : _testVoice = null;
+  @visibleForTesting
+  const VoiceLabScreen.forTesting(NeuraVoicePack voice, {super.key})
+      : _testVoice = voice;
+  final NeuraVoicePack? _testVoice;
 
   @override
   State<VoiceLabScreen> createState() => _VoiceLabScreenState();
@@ -23,46 +27,77 @@ class _VoiceLabScreenState extends State<VoiceLabScreen> {
     mm: 0,
   );
 
-  bool _micOn = false;
+  late final _voice = widget._testVoice ?? NeuraVoicePack.I;
+  bool _ownsMic = false;
+  bool _ownsClip = false;
+  int _request = 0;
+  bool get _micOn => _ownsMic && _voice.microphoneActive;
 
   @override
   void initState() {
     super.initState();
-    _sub = NeuraVoicePack.I.stream.listen((f) {
+    _sub = _voice.stream.listen((f) {
+      if (!mounted) return;
       setState(() => _last = f);
     });
   }
 
   @override
   void dispose() {
-    _sub?.cancel();
+    unawaited(_sub?.cancel());
+    unawaited(_stopAudio(report: false));
     super.dispose();
   }
 
-  Future<void> _toggleMic() async {
+  void _notice(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _stopAudio({bool report = true}) async {
+    ++_request;
+    final mic = _ownsMic;
+    final clip = _ownsClip;
+    _ownsMic = false;
+    _ownsClip = false;
+    if (report && mounted) setState(() => _last = NeuraVoiceFrame.idle);
     try {
-      if (!_micOn) {
-        await NeuraVoicePack.I.startMic();
-      } else {
-        await NeuraVoicePack.I.stopMic();
+      await Future.wait([
+        if (mic) _voice.stopMic(),
+        if (clip) _voice.stop(),
+      ]);
+    } catch (_) {
+      if (report) {
+        _notice(
+            'Audio shutdown was not confirmed. Close Neura before retrying.');
       }
-      setState(() => _micOn = !_micOn);
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Mic error: $e')),
-      );
+    }
+  }
+
+  Future<void> _toggleMic() async {
+    if (_ownsMic) return _stopAudio();
+    final request = ++_request;
+    setState(() => _ownsMic = true);
+    try {
+      await _voice.startMic();
+    } catch (_) {
+      if (request == _request) _notice('Microphone unavailable.');
+    } finally {
+      if (mounted && request == _request) {
+        setState(() => _ownsMic = _voice.microphoneActive);
+      }
     }
   }
 
   Future<void> _play(String asset) async {
+    _ownsClip = true;
     try {
-      await NeuraVoicePack.I.playAsset(asset);
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Play error: $e')),
-      );
+      await _voice.playAsset(asset);
+    } catch (_) {
+      if (_ownsClip) {
+        _notice('Playback unavailable. Check audio shutdown before retrying.');
+      }
     }
   }
 
@@ -73,6 +108,11 @@ class _VoiceLabScreenState extends State<VoiceLabScreen> {
       appBar: AppBar(
         title: const Text('Neura Voice Lab'),
         actions: [
+          IconButton(
+            tooltip: 'Stop audio',
+            icon: const Icon(Icons.stop),
+            onPressed: _stopAudio,
+          ),
           IconButton(
             tooltip: _micOn ? 'Stop mic' : 'Start mic',
             icon: Icon(_micOn ? Icons.mic_off : Icons.mic_none),

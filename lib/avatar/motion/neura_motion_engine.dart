@@ -215,6 +215,11 @@ class NeuraMotionEngine {
   double _nextIdleAt = 3.0;
   double _lastGestureAt = -100;
 
+  int _waves = 0;
+
+  /// Counts waves, so a body with arms can raise a hand for each one.
+  int get waves => _waves;
+
   NeuraPose _pose = NeuraPose.neutral;
   NeuraPose get pose => _pose;
 
@@ -559,6 +564,7 @@ class NeuraMotionEngine {
       _lastGestureAt = _clock;
       return true;
     }
+    if (g == NeuraGesture.wave) _waves++;
     // Same gesture restarts rather than stacking.
     _gestures.removeWhere((a) => a.gesture == g);
     if (_gestures.length >= 3) _gestures.removeAt(0);

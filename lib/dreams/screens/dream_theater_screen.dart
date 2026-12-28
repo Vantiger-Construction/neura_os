@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../widgets/owner_record_view.dart';
+
 import '../services/dream_service.dart';
 import '../services/dream_theme_service.dart';
 import '../models/dream_entry.dart';
@@ -13,7 +15,8 @@ class DreamTheaterScreen extends StatefulWidget {
   State<DreamTheaterScreen> createState() => _DreamTheaterScreenState();
 }
 
-class _DreamTheaterScreenState extends State<DreamTheaterScreen> {
+class _DreamTheaterScreenState extends State<DreamTheaterScreen>
+    with OwnerRecordView<DreamTheaterScreen> {
   final _dreams = DreamService.instance;
   final _themes = DreamThemeService.instance;
 
@@ -33,13 +36,16 @@ class _DreamTheaterScreenState extends State<DreamTheaterScreen> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load() => loadOwnerRecords(_readRecords);
+
+  Future<void> _readRecords() async {
     setState(() {
       _loading = true;
     });
     final dreams = await _dreams.loadDreams();
+    if (!recordsAccessible) return;
     final summary = await _themes.computeSummary(days: 30);
-    if (!mounted) return;
+    if (!recordsAccessible) return;
     setState(() {
       _entries = dreams;
       _summary = summary;
@@ -68,7 +74,19 @@ class _DreamTheaterScreenState extends State<DreamTheaterScreen> {
       mood: _mood,
     );
 
-    await _dreams.addOrUpdateDream(entry);
+    if (!recordsAccessible) return;
+    try {
+      await _dreams.addOrUpdateDream(entry);
+    } catch (_) {
+      if (!recordsAccessible) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text(
+                'Saving could not be confirmed. Your draft is still here.')),
+      );
+      return;
+    }
+    if (!recordsAccessible) return;
     _titleController.clear();
     _descController.clear();
     _tagsController.clear();
@@ -77,7 +95,7 @@ class _DreamTheaterScreenState extends State<DreamTheaterScreen> {
 
     await _load();
 
-    if (!mounted) return;
+    if (!recordsAccessible) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Dream added to the show.')),
     );
@@ -93,6 +111,7 @@ class _DreamTheaterScreenState extends State<DreamTheaterScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (!recordsAccessible) return recordsUnavailableView('Dream Show');
     final summary = _summary;
 
     return Scaffold(

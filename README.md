@@ -18,6 +18,14 @@ boundaries and validation commands are in [AGENTS.md](AGENTS.md).
 - Dream Visualizer + Dream Calendar + Monthly Dream Show
 - Settings + Diagnostics
 - **Voice Lab** (offline voice clips + live microphone visemes)
+- **[Companion Tools](docs/COMPANION_TOOLS.md)**: personal routines, speech repair,
+  practice, document checklists, decision comparisons, restart bookmarks,
+  memory receipts, a manual privacy curtain, home-scene rehearsal and
+  optional animation performance controls.
+- **[Everyday Companion](docs/EVERYDAY_COMPANION.md)**: understanding and support
+  choices, temporary life chapters, energy-aware plans, private follow-ups,
+  helpfulness feedback, reflection, low-demand chat, memory comparisons and
+  five-language companion tools.
 
 ## Neura Engine direction
 
@@ -38,6 +46,8 @@ are incomplete, and reflection and personal sources are not enabled.
    Windows native build prerequisites for this branch.
 2. Run `Neura.bat` from the repository root. It repairs shortcuts, verifies or
    builds the payload, and starts Neura through `tools/Start-Neura.ps1`.
+
+For spoken replies on every launch, use the [Windows spoken replies launcher](tools/windows_spoken_replies/README.md).
 
 For configured packages, see [build configuration](docs/CONFIGURED_BUILDS.md).
 An Actions artifact is a development candidate until its identity and relevant

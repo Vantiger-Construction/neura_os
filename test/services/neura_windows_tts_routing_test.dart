@@ -55,12 +55,16 @@ void main() {
       await tester.pump(const Duration(milliseconds: 40));
       await speech;
       expect(calls, contains('poll'));
-      expect(selections, ['Old WinRT voice', 'Synthetic']);
+      expect(selections, ['Synthetic']);
       expect(service.selectedVoiceName, 'Synthetic');
       const unavailable = NeuraVoiceOption(
           name: 'Unavailable voice', locale: 'en-US', gender: 'female');
       await service.setVoice(unavailable);
-      await service.previewVoice(unavailable, 'Synthetic rejected preview.');
+      final rejected = expectLater(
+          service.previewVoice(unavailable, 'Synthetic rejected preview.'),
+          throwsStateError);
+      await tester.pump();
+      await rejected;
       expect(service.selectedVoiceName, 'Synthetic');
       expect(NeuraPrefsCache.prefs.getString('neura.tts.voice_name'),
           'Old WinRT voice');

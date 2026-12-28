@@ -13,10 +13,13 @@ import 'package:neuro_companion/services/voice_journal_service.dart';
 import 'package:neuro_companion/startup/neura_prefs_cache.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/fake_secure_storage.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() async {
+    installFakeSecureStorage();
     SharedPreferences.setMockInitialValues({});
     await NeuraPrefsCache.init();
   });

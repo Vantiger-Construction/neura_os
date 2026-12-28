@@ -1,15 +1,21 @@
+import '../core/memory/record_migration_authority.dart';
+import '../teaching/teach_neura_screen.dart';
+import '../companion_tools/companion_privacy_shell.dart';
 import 'package:flutter/material.dart';
 import '../profiles/local_profile_gate.dart';
 import '../profiles/local_profile_service.dart';
 
 import '../avatar/avatar_route_observer.dart';
+import '../care/services/clinic_contact_route_observer.dart';
 import '../core/neura_event_bus.dart';
+import '../wearables/wearable_route_observer.dart';
 import '../modules/core/error_handler.dart';
 import '../modules/vault/vault_restore_route_observer.dart';
 import '../modules/human/human_prefs.dart';
 import '../modules/human/human_prefs_controller.dart';
 import '../modules/human/human_media_query.dart';
 import '../startup/neura_boot_screen.dart';
+import '../startup/startup_access_gate.dart';
 import '../theme/app_theme.dart';
 import 'shell/neura_shell.dart';
 import '../neura_shell/neura_shell_root.dart';
@@ -23,6 +29,16 @@ class NeuroCompanionApp extends StatelessWidget {
   /// not an ancestor, of that context. This key gives call sites like
   /// NeuraRoomSelectorSheet a context that's actually inside the Navigator.
   static final navigatorKey = GlobalKey<NavigatorState>();
+
+  @override
+  Widget build(BuildContext context) => StartupAccessGate(
+        ownerBuilder: (hasPassword) => _OwnerApp(hasPassword: hasPassword),
+      );
+}
+
+class _OwnerApp extends StatelessWidget {
+  const _OwnerApp({required this.hasPassword});
+  final bool hasPassword;
 
   static ThemeMode _themeModeFor(NeuraThemePref pref) {
     switch (pref) {
@@ -40,23 +56,40 @@ class NeuroCompanionApp extends StatelessWidget {
     return ValueListenableBuilder<HumanPrefs>(
       valueListenable: HumanPrefsController.instance.prefs,
       builder: (context, prefs, _) {
+        final highContrast = prefs.highContrast ||
+            (MediaQuery.maybeOf(context)?.highContrast ?? false);
         return MaterialApp(
-          navigatorKey: navigatorKey,
+          navigatorKey: NeuroCompanionApp.navigatorKey,
           navigatorObservers: [
+            RecordMigrationRouteObserver(),
             AvatarRouteObserver(NeuraEventBus.I),
-            vaultRestoreRouteObserver
+            clinicContactRouteObserver,
+            wearableRouteObserver,
+            vaultRestoreRouteObserver,
+            teachNeuraRouteObserver,
           ],
           title: 'Neura OS',
           themeMode: _themeModeFor(prefs.theme),
-          theme: AppTheme.light(highContrast: prefs.highContrast),
-          darkTheme: AppTheme.dark(highContrast: prefs.highContrast),
+          theme: AppTheme.light(
+            highContrast: highContrast,
+            accent: prefs.accent,
+          ),
+          darkTheme: AppTheme.dark(
+            highContrast: highContrast,
+            accent: prefs.accent,
+          ),
+          highContrastTheme:
+              AppTheme.light(highContrast: true, accent: prefs.accent),
+          highContrastDarkTheme:
+              AppTheme.dark(highContrast: true, accent: prefs.accent),
           scaffoldMessengerKey: ErrorHandler.scaffoldMessengerKey,
           builder: (context, child) {
             final mediaQuery = applyHumanAccessibilityPreferences(
               MediaQuery.of(context),
               prefs,
             );
-            return NeuraShellRoot(
+            return CompanionPrivacyShell(
+                child: NeuraShellRoot(
               child: MediaQuery(
                 data: mediaQuery,
                 child: ListenableBuilder(
@@ -66,10 +99,10 @@ class NeuroCompanionApp extends StatelessWidget {
                           child: child ?? const SizedBox.shrink(),
                         ))),
               ),
-            );
+            ));
           },
           // NeuraBootScreen owns startup sequencing and fades into EnhancedNavigation.
-          home: const NeuraBootScreen(),
+          home: NeuraBootScreen(hasOwnerPassword: hasPassword),
         );
       },
     );

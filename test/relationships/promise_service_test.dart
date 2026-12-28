@@ -1,3 +1,4 @@
+import '../helpers/synthetic_device_key.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -25,8 +26,11 @@ class _RecordingScheduler implements PromiseReminderScheduler {
 }
 
 void main() {
-  setUp(() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    await resetSyntheticDeviceKey();
   });
 
   test('creating a promise with a due date schedules exactly one reminder',
@@ -47,6 +51,20 @@ void main() {
 
     await service.create(description: 'Something open-ended');
 
+    expect(scheduler.scheduled, isEmpty);
+  });
+
+  test('revoked captured-promise approval cannot reach the save queue',
+      () async {
+    final scheduler = _RecordingScheduler();
+    final service = PromiseService.forTesting(scheduler: scheduler);
+    var allowed = true;
+    final pending = service.create(
+        description: 'A fictional walk', stillAllowed: () => allowed);
+    allowed = false;
+    await expectLater(pending, throwsStateError);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.containsKey('neura_promises'), isFalse);
     expect(scheduler.scheduled, isEmpty);
   });
 

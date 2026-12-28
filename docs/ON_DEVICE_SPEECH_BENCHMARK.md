@@ -22,7 +22,9 @@ The Windows runner now contains a prototype implementation of
 supports only the seam's `isAvailable`, `start`, `stop`, and `onSegment`
 contract. The Android runner remains unimplemented. No model binary, runtime
 DLL, dependency download, license acceptance, or claimed accuracy is hidden in
-this change. Production selection continues to use the existing engines.
+this change. Chat voice uses this engine only when it reports available (see
+"Chat voice with the streaming model" below); otherwise it keeps the local
+SAPI recognizer.
 
 ## Explicit Windows prototype setup
 
@@ -58,21 +60,17 @@ $env:NEURA_ON_DEVICE_ASR_MODEL_DIR = 'D:\NeuraModels\zipformer-en'
 $env:NEURA_ON_DEVICE_ASR_MODEL_PROFILE = 'zipformer-en-2023-06-26-int8'
 ```
 
-For packaging readiness, represent the chosen profile with
-`NeuraOnDeviceAsrPackageManifest` before an evaluation build is promoted. The
-manifest records the profile id, exact filename set, SHA-256 for each model
-file, UTC creation time, explicit license evidence, and `networkRequired:
-false`. The validator rejects URL/path-shaped entries, unknown profiles,
-missing files, invalid hashes, and packages that require network access. This
-is only a local evidence contract; it does not download a model, accept a
-license, enable the runtime gate, or prove microphone behavior.
+For an enabled Windows build, the installer and native loader share
+`windows/runner/neura_asr_pins.csv`. The loader checks the local manifest's
+profile, four file digests, local-only flag and license evidence. It hashes
+the actual model files against the compiled pins and holds read handles while
+Sherpa opens them. Licensed files must be installed explicitly. Submitted
+manifests cannot add a trusted profile.
 
-The default/`int4` profile retains the original `encoder.int4.onnx`,
-`decoder.int4.onnx`, `joiner.int4.onnx`, and `tokens.txt` contract. It is only
-a candidate convention; an int4 model has not been validated. The historical
-Dart class and `onnx_int4_experimental` identifier are retained for seam
-compatibility, not as evidence of model precision. Record the actual profile
-and file hashes alongside benchmark metrics. Unknown profiles fail closed.
+The supported pinned profiles are `zipformer-en-2023-06-26-int8`,
+`whisper-base-int8` and `whisper-small-int8`. The historical `int4` model
+has no reviewed pins. An enabled runner refuses to load it. The experimental
+Dart engine retains its existing identifier for callers.
 
 Reference SDK headers checked: Sherpa-ONNX `v1.12.14` C API and PortAudio
 `v19.7.0`. Use matching headers/libraries/DLLs of one architecture, including
@@ -94,11 +92,53 @@ cmake -S windows -B build/windows/x64 `
 cmake --build build/windows/x64 --config Debug
 ```
 
-This enables the native channel, not production engine selection. A deliberate
-developer benchmark must construct `NeuraOnnxInt4SpeechEngine` and invoke
-`NeuraSpeechBenchmarkHarness.run`; ordinary chat/journal microphone routing is
-unchanged. Do not log `segments` or the return from `stop`. Always dispose the
-engine in a `finally` block. No startup/background capture is installed.
+This enables the native channel. A deliberate developer benchmark constructs
+`NeuraOnnxInt4SpeechEngine` and invokes `NeuraSpeechBenchmarkHarness.run`.
+Chat voice selects the engine as described below; journal microphone routing
+is unchanged. Do not log `segments` or the return from `stop`. Always dispose
+the engine in a `finally` block. No startup/background capture is installed.
+
+## Chat voice with the streaming model
+
+`tools/Install-NeuraOfflineSpeech.ps1` is the explicit, person-run setup. It
+refuses to download anything without `-AcceptModelLicense`, fetches the pinned
+Sherpa-ONNX `v1.12.14` Windows x64 shared SDK and the
+`sherpa-onnx-streaming-zipformer-en-2023-06-26` model from the k2-fsa GitHub
+releases, or the selected multilingual Whisper archive and Silero VAD.
+It checks the pinned archive hashes, extracts into a fresh directory, verifies
+each staged model file and writes `neura-asr-manifest.json`. Optional supplied
+hashes must match the reviewed values. `-SetEnvironment` sets the three
+runtime opt-in variables for the Windows user; `-Build` builds the evaluation
+app with `NEURA_ENABLE_WINDOWS_ON_DEVICE_ASR=ON` and copies the runtime DLLs.
+`-Disable` removes the opt-in. Neura itself still never downloads a model.
+
+`NeuraVoiceInputRouter` chooses the recognizer at the start of each chat
+listening turn. Both candidates are on-device: the streaming model
+(`NeuraOnDeviceSpeechInput`) when the engine reports available, otherwise the
+existing SAPI `NeuraLocalSpeechInput`. The choice is logged as a fixed engine
+name (`sherpa` or `sapi`), never with text. `NeuraOnDeviceSpeechInput` adds the
+gates the native prototype lacks: it refuses to start and stops capture in
+Safe Mode, when a restart is required, in a profile session, and whenever the
+app leaves the foreground. It ends a turn in which nothing was heard after 20
+seconds, like the SAPI recognition window. Data wipe and profile boundaries stop
+it through `shutdownOnDeviceForDataWipe`. The streaming model emits upper-case
+words; `NeuraSpokenText.normalize` turns them into sentence case.
+
+## Understanding what was meant
+
+Recognition errors are handled in two local, bounded ways
+(`lib/services/neura_spoken_meaning.dart`):
+
+- **Spoken-turn cue.** When the newest offline chat message came straight from
+  the recognizer, the per-turn cue (never the system prompt) tells the local
+  model the words may be misheard, to answer the likely meaning from the
+  conversation, and to ask one short question when two meanings are plausible
+  and the choice matters. It shares the 512-byte cue limit with the emotion cue.
+- **Remembered corrections.** The person can approve a short heard/meant
+  pair after editing a draft. Entries use OS-key-backed encryption and can be
+  disabled, forgotten individually or cleared in Voice settings. Literal
+  commands and note-taking use the recognition result. A correction that
+  changes the draft requires an explicit Send. Wipe drains pending writes.
 
 `isAvailable` returns true only when the backend was explicitly compiled, the
 runtime opt-in is exactly `1`, all four model files resolve inside that local

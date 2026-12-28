@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../widgets/owner_record_view.dart';
+
 import '../services/dream_theme_service.dart';
 import '../models/dream_entry.dart';
 
@@ -10,7 +12,8 @@ class DreamShow2Screen extends StatefulWidget {
   State<DreamShow2Screen> createState() => _DreamShow2ScreenState();
 }
 
-class _DreamShow2ScreenState extends State<DreamShow2Screen> {
+class _DreamShow2ScreenState extends State<DreamShow2Screen>
+    with OwnerRecordView<DreamShow2Screen> {
   final _service = DreamThemeService.instance;
   bool _loading = true;
   List<DreamEntry> _entries = [];
@@ -22,11 +25,14 @@ class _DreamShow2ScreenState extends State<DreamShow2Screen> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load() => loadOwnerRecords(_readRecords);
+
+  Future<void> _readRecords() async {
     await _service.load();
     final entries = _service.entries;
+    if (!recordsAccessible) return;
     final counts = await _service.themeCounts();
-    if (!mounted) return;
+    if (!recordsAccessible) return;
     setState(() {
       _entries = entries;
       _themeCounts = counts;
@@ -36,6 +42,7 @@ class _DreamShow2ScreenState extends State<DreamShow2Screen> {
 
   @override
   Widget build(BuildContext context) {
+    if (!recordsAccessible) return recordsUnavailableView('Dream Show 2.0');
     final sortedThemes = _themeCounts.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
 

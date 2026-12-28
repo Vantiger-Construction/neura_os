@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neuro_companion/reliability/safe_boot.dart';
 import 'package:neuro_companion/services/sleep_listener_service.dart';
@@ -17,15 +18,28 @@ class _SyntheticRecorder extends Fake
   final live = <String>{};
   final stopCalls = <String>[];
   final failedStops = <String>{};
+  final _states = <String, StreamController<RecordState>>{};
+  final _stops = <String, StreamController<RecordStop>>{};
   int starts = 0;
   int disposals = 0;
   final disposed = Completer<void>();
 
   @override
-  Future<void> create(String recorderId) async {}
+  Future<void> create(String recorderId) async {
+    _states[recorderId] = StreamController<RecordState>.broadcast();
+    _stops[recorderId] = StreamController<RecordStop>.broadcast();
+  }
 
   @override
-  Stream<RecordState> onStateChanged(String recorderId) => const Stream.empty();
+  Stream<RecordState> onStateChanged(String recorderId) =>
+      _states[recorderId]!.stream;
+
+  @override
+  Stream<RecordStop> onStopped(String recorderId) => _stops[recorderId]!.stream;
+
+  @override
+  Future<bool> isRecording(String recorderId) async =>
+      live.contains(recorderId);
 
   @override
   Future<bool> hasPermission(String recorderId, {bool request = true}) async =>
@@ -39,6 +53,7 @@ class _SyntheticRecorder extends Fake
     live.add(recorderId);
     // Synthetic bytes, written only within the fixture's guarded documents.
     await File(path).writeAsString('synthetic recording');
+    _states[recorderId]!.add(RecordState.record);
   }
 
   @override
@@ -47,13 +62,20 @@ class _SyntheticRecorder extends Fake
     if (failedStops.contains(recorderId)) {
       throw StateError('synthetic recorder stop failure');
     }
-    live.remove(recorderId);
+    if (live.remove(recorderId)) {
+      _states[recorderId]!.add(RecordState.stop);
+      _stops[recorderId]!.add(
+        RecordStop(reason: RecordStopReason.stop, path: paths[recorderId]),
+      );
+    }
     return paths[recorderId];
   }
 
   @override
   Future<void> dispose(String recorderId) async {
-    live.remove(recorderId);
+    if (live.contains(recorderId)) await stop(recorderId);
+    await _states.remove(recorderId)!.close();
+    await _stops.remove(recorderId)!.close();
     disposals += 1;
     if (disposals == 2) disposed.complete();
   }
@@ -71,11 +93,14 @@ void main() {
     RecordPlatform.instance = recorder;
     await f.run(() async {
       SafeBoot.instance.safeMode.value = false;
+      SafeBoot.instance.restartRequired.value = false;
+      WidgetsBinding.instance
+          .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       final first = SleepListenerService();
       final second = SleepListenerService();
       addTearDown(() async {
-        first.dispose();
-        second.dispose();
+        await first.dispose();
+        await second.dispose();
         try {
           await recorder.disposed.future.timeout(const Duration(seconds: 5));
         } finally {
@@ -90,6 +115,10 @@ void main() {
       final firstId = recorder.paths.keys.first;
       final secondId = recorder.paths.keys.last;
       recorder.failedStops.add(firstId);
+      // A failure during an ordinary Stop must remain owned by wipe/retry.
+      await expectLater(first.stopRecording(), throwsStateError);
+      await first.startRecording();
+      expect(recorder.starts, 2);
       await expectLater(
         NeuraDataWipeService.wipeAllLocalData(),
         throwsA(isA<NeuraDataWipeException>().having((e) => e.failedSteps,
@@ -102,10 +131,12 @@ void main() {
       for (final path in recorder.paths.values) {
         expect(await File(path).exists(), isFalse);
       }
+      final attempts = recorder.stopCalls.where((id) => id == firstId).length;
       recorder.failedStops.clear();
       await NeuraDataWipeService.wipeAllLocalData();
       expect(recorder.live, isEmpty);
-      expect(recorder.stopCalls.where((id) => id == firstId), hasLength(2));
+      expect(recorder.stopCalls.where((id) => id == firstId),
+          hasLength(attempts + 1));
       await NeuraDataWipeService.wipeAllLocalData();
       await first.startRecording();
       await second.startRecording();

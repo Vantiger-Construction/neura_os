@@ -1,5 +1,6 @@
 #include "flutter_window.h"
 
+#include <cstdlib>
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -81,7 +82,14 @@ bool FlutterWindow::OnCreate() {
   flutter_controller_->engine()->SetNextFrameCallback([this]() {
     RecordNeuraNativeBreadcrumb(is_mascot_ ? "mascot_first_frame"
                                            : "primary_first_frame");
-    this->Show();
+    if (is_mascot_) {
+      this->Show();
+    } else {
+      // Use the available desktop area for the main app, while retaining the
+      // normal title bar and Restore control. The floating companion keeps
+      // its separate compact size.
+      ::ShowWindow(GetHandle(), SW_SHOWMAXIMIZED);
+    }
   });
 
   // Flutter can complete the first frame before the show callback is
@@ -104,6 +112,19 @@ void FlutterWindow::OnDestroy() {
   // queued segments before the engine or window can disappear.
   on_device_asr_.reset();
   speech_recognizer_.reset();
+
+  if (!is_mascot_ && flutter_controller_) {
+    // Closing the main window ends Neura. Every native resource Neura owns
+    // (speech, voice, offline engine, recorder) has been released above.
+    // Destroying the engine now would also run window_manager_plus 1.0.5's
+    // plugin teardown, which unregisters its channel after the engine has
+    // detached the messenger and dereferences a null engine in
+    // FlutterDesktopMessengerSetCallback (0xC0000005, flutter_windows.dll
+    // +0x1551f) on every close. That package has no newer release, so end the
+    // process here instead of destroying the engine.
+    RecordNeuraNativeBreadcrumb("primary_window_closed");
+    ::TerminateProcess(::GetCurrentProcess(), EXIT_SUCCESS);
+  }
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -117,16 +138,27 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               LPARAM const lparam) noexcept {
   // Enforce host lifecycle before plugins can consume the window message.
   // Returning to the foreground never restarts a synthetic session.
-  if ((message == WM_ACTIVATEAPP && !wparam) ||
-       (message == WM_ACTIVATE && LOWORD(wparam) == WA_INACTIVE) ||
-       (message == WM_SIZE && wparam == SIZE_MINIMIZED) ||
-       (message == WM_SHOWWINDOW && !wparam) ||
-       (message == WM_POWERBROADCAST && wparam == PBT_APMSUSPEND) ||
-       message == WM_CLOSE) {
+  // Losing focus stops voice and capture; only leaving the screen also stops a
+  // written reply.
+  const bool deactivated =
+      (message == WM_ACTIVATEAPP && !wparam) ||
+      (message == WM_ACTIVATE && LOWORD(wparam) == WA_INACTIVE);
+  const bool off_screen =
+      (message == WM_SIZE && wparam == SIZE_MINIMIZED) ||
+      (message == WM_SHOWWINDOW && !wparam) ||
+      (message == WM_POWERBROADCAST && wparam == PBT_APMSUSPEND) ||
+      message == WM_CLOSE;
+  if (deactivated || off_screen) {
     if (local_tts_) local_tts_->Background();
     if (local_speech_input_) local_speech_input_->Background();
     if (local_conversation_) local_conversation_->Background();
-    if (engine_session_) engine_session_->Background();
+    if (engine_session_) {
+      if (off_screen) {
+        engine_session_->Background();
+      } else {
+        engine_session_->Deactivate();
+      }
+    }
   }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {

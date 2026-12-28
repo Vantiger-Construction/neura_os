@@ -82,6 +82,13 @@ class NeuraCompanionHealthSnapshot {
                 ? NeuraCompanionHealthLevel.information
                 : NeuraCompanionHealthLevel.healthy),
       ),
+      NeuraCompanionHealthCheck(
+        id: 'cloud_usage',
+        title: 'Cloud usage',
+        // Token counts and a price estimate only; never prompt or reply text.
+        detail: NeuraLlmDiagnostics.instance.usageSummary(),
+        level: NeuraCompanionHealthLevel.information,
+      ),
       const NeuraCompanionHealthCheck(
         id: 'memory',
         title: 'Consent-scoped memory',

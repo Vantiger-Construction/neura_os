@@ -10,7 +10,11 @@ class NeuraGenerationCancel {
   bool _cancelled = false;
   final Completer<void> _cancelledCompleter = Completer<void>();
 
-  NeuraGenerationCancel(this.generationId);
+  /// A written reply in the main chat may finish while another window has
+  /// focus. Everything else stops as soon as Neura loses focus.
+  final bool finishWhenUnfocused;
+
+  NeuraGenerationCancel(this.generationId, {this.finishWhenUnfocused = false});
 
   bool get isCancelled => _cancelled;
   Future<void> get whenCancelled => _cancelledCompleter.future;

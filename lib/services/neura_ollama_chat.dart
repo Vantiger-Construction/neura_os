@@ -1,3 +1,4 @@
+import '../companion_tools/companion_privacy.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -39,6 +40,59 @@ class NeuraOllamaReadiness {
       versionSupported == true &&
       model == NeuraOllamaModelReadiness.verified &&
       memory?.admitted == true;
+
+  /// Why a reply that just failed may have failed: a fixed code for the log
+  /// and a plain next step for the person. Low memory is only a possibility,
+  /// because a loaded model uses that memory itself.
+  ({String code, String advice}) get failureHint {
+    if (!daemonAvailable) {
+      return (
+        code: 'ollama_not_running',
+        advice: "Ollama isn't running. Open Ollama, then try again.",
+      );
+    }
+    if (versionSupported != true) {
+      // The check reports old and unreadable versions alike.
+      return (
+        code: 'ollama_version_unconfirmed',
+        advice: "I couldn't confirm that this version of Ollama works with "
+            'me. If it is old, update it, then try again.',
+      );
+    }
+    if (model == NeuraOllamaModelReadiness.notInstalled) {
+      return (
+        code: 'model_not_installed',
+        advice: "The model qwen3:4b-instruct isn't installed in Ollama.",
+      );
+    }
+    if (model != NeuraOllamaModelReadiness.verified) {
+      return (
+        code: 'model_unverified',
+        advice: "I couldn't confirm that Ollama has the right copy of "
+            'qwen3:4b-instruct.',
+      );
+    }
+    final memory = this.memory;
+    if (memory == null) {
+      return (
+        code: 'memory_unknown',
+        advice: "Ollama and my model look fine, but I couldn't check this "
+            "PC's memory. Please try again.",
+      );
+    }
+    if (!memory.admitted) {
+      return (
+        code: 'memory_low',
+        advice: 'Ollama and my model are fine, but this PC may be low on '
+            'memory. Close some apps, then try again.',
+      );
+    }
+    return (
+      code: 'prerequisites_ok',
+      advice: 'Ollama and my model are fine, but this reply did not finish. '
+          'Please try again.',
+    );
+  }
 
   static NeuraOllamaReadiness? fromNative(Map<String, dynamic> values) {
     const keys = {
@@ -119,6 +173,68 @@ class _LatencyTurn {
   NeuraOllamaLatencyOutcome outcome = NeuraOllamaLatencyOutcome.running;
 }
 
+/// One tool call the local model requested. Running it still requires the
+/// room policy check and the user's confirmation in the AI service.
+class NeuraOllamaToolCall {
+  const NeuraOllamaToolCall(this.name, this.arguments);
+  final String name;
+  final Map<String, dynamic> arguments;
+
+  Map<String, dynamic> toJson() => {'name': name, 'arguments': arguments};
+}
+
+/// A reply to a request that advertised tools: text plus any tool calls.
+class NeuraOllamaTurn {
+  const NeuraOllamaTurn(this.text, this.toolCalls);
+  final String text;
+  final List<NeuraOllamaToolCall> toolCalls;
+
+  static final _toolName = RegExp(r'^[a-z_]{1,40}$');
+
+  /// Tool results enter the small offline context: keep the newest whole
+  /// lines within [maxBytes] (mood history lists oldest first).
+  static String boundToolResult(String result, {int maxBytes = 1500}) {
+    if (utf8.encode(result).length <= maxBytes) return result;
+    final kept = <String>[];
+    var bytes = 0;
+    for (final line in result.split('\n').reversed) {
+      final size = utf8.encode(line).length + 1;
+      if (bytes + size > maxBytes) break;
+      bytes += size;
+      kept.insert(0, line);
+    }
+    return kept.isEmpty
+        ? 'Tool result was too long to share.'
+        : kept.join('\n');
+  }
+
+  /// Strict schema; anything unexpected is a failed reply, never guessed.
+  static NeuraOllamaTurn parse(String envelope) {
+    final value = jsonDecode(envelope);
+    if (value is! Map ||
+        value.length != 2 ||
+        value['text'] is! String ||
+        value['tool_calls'] is! List) {
+      throw const FormatException('Invalid offline tool reply.');
+    }
+    final calls = <NeuraOllamaToolCall>[];
+    for (final call in value['tool_calls'] as List) {
+      if (call is! Map ||
+          call.length != 2 ||
+          call['name'] is! String ||
+          !_toolName.hasMatch(call['name'] as String) ||
+          call['arguments'] is! Map) {
+        throw const FormatException('Invalid offline tool call.');
+      }
+      calls.add(NeuraOllamaToolCall(
+        call['name'] as String,
+        Map<String, dynamic>.from(call['arguments'] as Map),
+      ));
+    }
+    return NeuraOllamaTurn(value['text'] as String, calls);
+  }
+}
+
 /// Reject an oversized paste before it enters the offline editor/undo history.
 class NeuraOllamaTextInputFormatter extends TextInputFormatter {
   const NeuraOllamaTextInputFormatter();
@@ -136,8 +252,21 @@ class NeuraOllamaTextInputFormatter extends TextInputFormatter {
 /// Windows native owner forwards text to Rust; no Dart HTTP or cloud fallback.
 class NeuraOllamaChat with WidgetsBindingObserver {
   static const maxInputBytes = 1500;
-  static const maxVisibleMessages = 8;
+
+  /// Offline history is drawn from the visible transcript, so this matches
+  /// NeuraOfflineBudget.maxTurns.
+  static const maxVisibleMessages = 16;
   static const maxVisibleBytes = 16384;
+
+  /// Largest request accepted natively (charter, history, tools).
+  static const maxRequestBytes = 24576;
+
+  /// Largest per-turn cue accepted natively.
+  static const maxCueBytes = 512;
+
+  /// Poll cadence for the native worker. Short enough that streamed text and
+  /// the final reply reach Dart promptly; each poll is a cheap in-process copy.
+  static const pollInterval = Duration(milliseconds: 20);
 
   /// Drop whole oldest messages; keep the newest bounded reply visible.
   /// The model's separate 1500-byte context limit remains enforced in Rust.
@@ -173,8 +302,11 @@ class NeuraOllamaChat with WidgetsBindingObserver {
             (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
     _foreground = WidgetsBinding.instance.lifecycleState == null ||
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    _open = _foreground ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.inactive;
     WidgetsBinding.instance.addObserver(this);
     _safeMode.addListener(_onSafetyChanged);
+    CompanionPrivacy.active.addListener(_onPrivacyChanged);
     _restartRequired.addListener(_onSafetyChanged);
     _recovery.addListener(_onSafetyChanged);
     _onSafetyChanged();
@@ -190,11 +322,24 @@ class NeuraOllamaChat with WidgetsBindingObserver {
   _LatencyTurn? _latestLatency;
   Duration get _now => _monotonicNow?.call() ?? _latencyClock.elapsed;
   bool _foreground = true;
+
+  /// The window is open, with or without keyboard focus. Windows reports
+  /// `inactive` as soon as another window is clicked.
+  bool _open = true;
   bool _blocked = false;
   bool _disposed = false;
   NeuraGenerationCancel? _active;
 
-  bool get _allowed => _supported && !_blocked && !_disposed && _foreground;
+  bool get _allowed => _openAllowed && _foreground;
+
+  /// For requests marked [NeuraGenerationCancel.finishWhenUnfocused]: the
+  /// window must be open. Minimizing, hiding or closing it still stops them.
+  bool get _openAllowed =>
+      _supported &&
+      !_blocked &&
+      !_disposed &&
+      _open &&
+      !CompanionPrivacy.active.value;
 
   /// User-triggered metadata only. Reuses the Rust model verifier and worker;
   /// never sends conversation text, loads weights or starts a voice session.
@@ -211,6 +356,12 @@ class NeuraOllamaChat with WidgetsBindingObserver {
         'Readiness check is blocked. Keep Neura in the foreground; '
         'Safe Mode and recovery require an app restart.',
       );
+    }
+    if (_warming != null) {
+      // The person asked for this check; a silent warm-up must not block it.
+      await Future.any<Object?>([_stopWarming(), cancel.whenCancelled]);
+      cancel.throwIfCancelled();
+      if (!_allowed) throw NeuraGenerationCancelled(cancel.generationId);
     }
     if (_active != null) {
       throw StateError(
@@ -335,22 +486,140 @@ class NeuraOllamaChat with WidgetsBindingObserver {
     }
   }
 
+  /// Returns the complete, natively verified reply. With [onPartial], the text
+  /// streamed so far is also reported as it grows (each call a longer prefix),
+  /// so callers can display and speak a reply before generation finishes.
+  /// Partial text is unverified until this future completes.
+  ///
+  /// [cue] is a short per-turn note (at most [maxCueBytes]). It is sent after
+  /// the newest turn rather than inside [system], so the charter and earlier
+  /// turns stay identical between turns and Ollama reuses their cached prompt
+  /// evaluation instead of re-reading the whole conversation every turn.
+  ///
+  /// [maxTokens] caps a reply below the native 512-token default (Rust accepts
+  /// 32 to 512); spoken replies use [spokenMaxTokens].
+  ///
+  /// A reply requested while [warm] is still running waits for it: the warm-up
+  /// is already doing the load and charter evaluation this reply needs, and
+  /// cancelling it would waste that work.
   Future<String> reply({
     required String system,
     required List<Map<String, dynamic>> messages,
     required NeuraGenerationCancel cancel,
+    void Function(String textSoFar)? onPartial,
+    List<Map<String, dynamic>> tools = const [],
+    String cue = '',
+    int? maxTokens,
   }) async {
-    if (!_allowed) throw StateError('Offline chat is unavailable.');
+    final warming = _warming;
+    if (warming != null) {
+      await Future.any<Object?>([
+        // Reading another room's prompt would only delay this reply.
+        warming.key == _warmKey(system, tools) ? warming.done : _stopWarming(),
+        cancel.whenCancelled,
+      ]);
+      cancel.throwIfCancelled();
+    }
+    return _run(
+      system: system,
+      messages: messages,
+      cancel: cancel,
+      onPartial: onPartial,
+      tools: tools,
+      cue: cue,
+      maxTokens: maxTokens,
+    );
+  }
+
+  /// Reply cap for replies that will be spoken. At ~2 tokens/s on a laptop
+  /// CPU, the 512-token default can keep generating for four minutes.
+  static const spokenMaxTokens = 200;
+
+  /// The warm-up running in this app. Shared because the native worker is too:
+  /// offline controls check readiness through their own instance.
+  static _WarmUp? _warming;
+
+  static String _warmKey(String system, List<Map<String, dynamic>> tools) =>
+      jsonEncode([system, tools]);
+
+  /// Stops a running warm-up, for example when its chat is left.
+  static void cancelWarmUp() => _warming?.cancel.cancel();
+
+  /// Stops a running warm-up and waits until it has let go of the native
+  /// worker. Bounded: a platform call that never answers cannot settle.
+  static Future<void> _stopWarming() async {
+    final warming = _warming;
+    if (warming == null) return;
+    warming.cancel.cancel();
+    await warming.done
+        .timeout(const Duration(seconds: 5), onTimeout: () => false);
+  }
+
+  /// Loads the local model and pre-evaluates [system] and [tools] without any
+  /// conversation text (one output token, discarded). The next [reply] with
+  /// the same system prompt and tools skips the cold load and the charter's
+  /// prompt evaluation: measured on a 4-core laptop, the first reply drops
+  /// from about 190 s to about 20 s. Uses the same native admission checks,
+  /// foreground/Safe Mode gates and cancellation as a reply. Never throws.
+  ///
+  /// True once the model has read this prompt; false when it was skipped,
+  /// cancelled or failed. A warm-up for another prompt is replaced.
+  Future<bool> warm({
+    required String system,
+    List<Map<String, dynamic>> tools = const [],
+  }) async {
+    final key = _warmKey(system, tools);
+    final running = _warming;
+    if (running != null) {
+      if (running.key == key && !running.cancel.isCancelled) {
+        return running.done;
+      }
+      await _stopWarming();
+    }
+    if (!_allowed || _active != null || _warming != null) return false;
+    final cancel = NeuraGenerationCancel('offline-warm');
+    final done = _run(
+      system: system,
+      messages: const [],
+      cancel: cancel,
+      tools: tools,
+      warm: true,
+    ).then<bool>((_) => true, onError: (Object _) => false);
+    final warming = _warming = _WarmUp(key, cancel, done);
+    final ready = await done;
+    if (identical(_warming, warming)) _warming = null;
+    return ready;
+  }
+
+  Future<String> _run({
+    required String system,
+    required List<Map<String, dynamic>> messages,
+    required NeuraGenerationCancel cancel,
+    void Function(String textSoFar)? onPartial,
+    List<Map<String, dynamic>> tools = const [],
+    String cue = '',
+    int? maxTokens,
+    bool warm = false,
+  }) async {
+    bool allowed() => cancel.finishWhenUnfocused ? _openAllowed : _allowed;
+    if (!allowed()) throw StateError('Offline chat is unavailable.');
     cancel.throwIfCancelled();
     final started = _now;
-    final payload = jsonEncode({'system': system, 'messages': messages});
-    if (utf8.encode(payload).length > 16384) {
+    final payload = jsonEncode({
+      'system': system,
+      if (warm) 'warm': true else 'messages': messages,
+      if (tools.isNotEmpty) 'tools': tools,
+      if (cue.trim().isNotEmpty) 'cue': cue,
+      if (maxTokens != null) 'max_tokens': maxTokens,
+    });
+    if (utf8.encode(payload).length > maxRequestBytes) {
       throw StateError('This conversation is too large for offline chat.');
     }
     _active?.cancel();
     _active = cancel;
     final timing = _LatencyTurn(started);
-    _latestLatency = timing;
+    // The latency readout describes the last conversational reply only.
+    if (!warm) _latestLatency = timing;
     int? nativeId;
     var finished = false;
     var delivered = false;
@@ -375,17 +644,36 @@ class NeuraOllamaChat with WidgetsBindingObserver {
       );
       cancel.throwIfCancelled();
       final clock = Stopwatch()..start();
-      while (clock.elapsed < const Duration(seconds: 95)) {
-        if (!_allowed) cancel.cancel();
+      var peeking = onPartial != null;
+      var reported = 0;
+      // Longer than the native 900 s deadline plus its 5 s check for a loaded
+      // model, so the native owner reports the outcome. It also bounds the wait for the first word and
+      // any later silence separately.
+      while (clock.elapsed < const Duration(seconds: 915)) {
+        if (!allowed()) cancel.cancel();
         cancel.throwIfCancelled();
         final text = await _channel.invokeMethod<String>('pollOllama', id);
         cancel.throwIfCancelled();
-        if (!_allowed) throw NeuraGenerationCancelled(cancel.generationId);
+        if (!allowed()) throw NeuraGenerationCancelled(cancel.generationId);
         if (text != null) {
           delivered = true;
           return text;
         }
-        await cancel.delay(const Duration(milliseconds: 100));
+        if (peeking) {
+          String? partial;
+          try {
+            partial = await _channel.invokeMethod<String>('peekOllama', id);
+          } on MissingPluginException {
+            peeking = false; // Older runner: complete replies only.
+          }
+          cancel.throwIfCancelled();
+          if (!allowed()) throw NeuraGenerationCancelled(cancel.generationId);
+          if (partial != null && partial.length > reported) {
+            reported = partial.length;
+            onPartial!(partial);
+          }
+        }
+        await cancel.delay(pollInterval);
       }
       throw StateError('Offline reply timed out.');
     } on NeuraGenerationCancelled {
@@ -402,7 +690,7 @@ class NeuraOllamaChat with WidgetsBindingObserver {
       final now = _now;
       timing.total = now - timing.started;
       if (timing.cancelAt != null) timing.cancellation = now - timing.cancelAt!;
-      timing.outcome = cancel.isCancelled || !_allowed
+      timing.outcome = cancel.isCancelled || !allowed()
           ? NeuraOllamaLatencyOutcome.cancelled
           : delivered
               ? NeuraOllamaLatencyOutcome.delivered
@@ -412,7 +700,7 @@ class NeuraOllamaChat with WidgetsBindingObserver {
       // suppress a previously polled reply before returning it to the caller.
       if (delivered) {
         cancel.throwIfCancelled();
-        if (!_allowed) throw NeuraGenerationCancelled(cancel.generationId);
+        if (!allowed()) throw NeuraGenerationCancelled(cancel.generationId);
       }
     }
   }
@@ -423,6 +711,10 @@ class NeuraOllamaChat with WidgetsBindingObserver {
     } catch (_) {
       // Window destruction/background also invalidates the native generation.
     }
+  }
+
+  void _onPrivacyChanged() {
+    if (CompanionPrivacy.active.value) _active?.cancel();
   }
 
   void _onSafetyChanged() {
@@ -442,10 +734,10 @@ class NeuraOllamaChat with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
-    if (!_foreground) {
-      _active?.cancel();
-      clearLatency();
-    }
+    _open = _foreground || state == AppLifecycleState.inactive;
+    if (_foreground) return;
+    if (!_open || _active?.finishWhenUnfocused != true) _active?.cancel();
+    clearLatency();
   }
 
   void dispose() {
@@ -455,7 +747,15 @@ class NeuraOllamaChat with WidgetsBindingObserver {
     _active?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _safeMode.removeListener(_onSafetyChanged);
+    CompanionPrivacy.active.removeListener(_onPrivacyChanged);
     _restartRequired.removeListener(_onSafetyChanged);
     _recovery.removeListener(_onSafetyChanged);
   }
+}
+
+class _WarmUp {
+  const _WarmUp(this.key, this.cancel, this.done);
+  final String key;
+  final NeuraGenerationCancel cancel;
+  final Future<bool> done;
 }

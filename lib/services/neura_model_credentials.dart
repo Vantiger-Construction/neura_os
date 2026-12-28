@@ -1,3 +1,4 @@
+import '../core/neura_offline_only.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -63,12 +64,15 @@ class NeuraModelCredentials {
         if (value.isNotEmpty) available.add(provider);
       }
       _requireReadable();
-      configured.value = Set.unmodifiable(available);
+      configured.value = NeuraOfflineOnly.enforced
+          ? const <NeuraModelProvider>{}
+          : Set.unmodifiable(available);
     });
   }
 
   Future<String?> read(NeuraModelProvider provider) async {
     _requireReadable();
+    if (NeuraOfflineOnly.enforced) return null;
     final value = (await _storage.read(key: _keys[provider]!) ?? '').trim();
     // Recheck after the platform await: an already-started read may return
     // stale bytes after a concurrent wipe revoked credential access.

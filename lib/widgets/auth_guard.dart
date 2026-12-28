@@ -1,3 +1,4 @@
+import '../core/memory/record_migration_revocation.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
@@ -13,6 +14,14 @@ import '../services/app_lock_prefs.dart';
 class AuthGuard extends StatefulWidget {
   final Widget child;
 
+  /// A recovery bypass is never evidence of actual device authentication.
+  static bool migrationUnlockedOf(BuildContext context,
+      {required bool lockRequired}) {
+    final guard = context.findAncestorStateOfType<_AuthGuardState>();
+    if (guard == null) return !lockRequired;
+    return !guard._bypassed && guard._verified;
+  }
+
   const AuthGuard({super.key, required this.child});
 
   @override
@@ -23,6 +32,8 @@ class _AuthGuardState extends State<AuthGuard> {
   final LocalAuthentication _auth = LocalAuthentication();
   late Future<bool> _authFuture;
   bool _bypassed = false;
+  bool _verified = false;
+  int _attempt = 0;
 
   @override
   void initState() {
@@ -31,13 +42,19 @@ class _AuthGuardState extends State<AuthGuard> {
   }
 
   Future<bool> _authenticate() async {
+    RecordMigrationRevocation.revoke();
+    _verified = false;
+    final attempt = ++_attempt;
     try {
       final biometricOnly =
           !kIsWeb && defaultTargetPlatform != TargetPlatform.windows;
-      return await _auth.authenticate(
+      final verified = await _auth.authenticate(
         localizedReason: 'Please authenticate to open Neura',
         biometricOnly: biometricOnly,
       );
+      if (!mounted || attempt != _attempt || _bypassed) return false;
+      _verified = verified;
+      return verified;
     } catch (e) {
       return false;
     }
@@ -79,9 +96,20 @@ class _AuthGuardState extends State<AuthGuard> {
       ),
     );
     if (confirmed != true) return;
+    RecordMigrationRevocation.revoke();
+    _verified = false;
+    ++_attempt;
     await AppLockPrefsController.instance.setEnabled(false);
     if (!mounted) return;
     setState(() => _bypassed = true);
+  }
+
+  @override
+  void dispose() {
+    _verified = false;
+    ++_attempt;
+    RecordMigrationRevocation.revoke();
+    super.dispose();
   }
 
   @override

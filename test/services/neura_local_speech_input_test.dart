@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neuro_companion/reliability/safe_boot.dart';
+import 'package:neuro_companion/services/neura_language.dart';
 import 'package:neuro_companion/services/neura_local_speech_input.dart';
 
 void main() {
@@ -49,6 +51,57 @@ void main() {
     });
   }
 
+  localTest('a late native Stop cannot lift the capture quarantine', () async {
+    final ack = Completer<void>();
+    handler = (call) async {
+      if (call.method == 'stop') {
+        await ack.future;
+        return null;
+      }
+      return true;
+    };
+    expect(await input.startRecording(), isTrue);
+    expect(await input.stopRecording(), isEmpty);
+    expect(input.shutdownUnconfirmed, isTrue);
+    ack.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(await input.startRecording(), isFalse);
+    expect(calls.where((c) => c.method == 'start'), hasLength(1));
+  });
+
+  localTest('a late failed poll cannot stop or starve a newer session',
+      () async {
+    final pending = Completer<Map<String, Object?>>();
+    final firstPoll = Completer<void>();
+    final freshPoll = Completer<void>();
+    int? previous;
+    handler = (call) async {
+      if (call.method == 'isAvailable' || call.method == 'start') return true;
+      if (call.method != 'poll') return null;
+      final session = (call.arguments as Map)['session'] as int;
+      previous ??= session;
+      if (previous == session) {
+        if (!firstPoll.isCompleted) firstPoll.complete();
+        return pending.future;
+      }
+      if (!freshPoll.isCompleted) freshPoll.complete();
+      return {
+        'session': session,
+        'listening': true,
+        'text': 'synthetic current phrase'
+      };
+    };
+    expect(await input.startRecording(), isTrue);
+    await firstPoll.future.timeout(const Duration(seconds: 3));
+    await input.stopRecording();
+    expect(await input.startRecording(), isTrue);
+    await freshPoll.future.timeout(const Duration(seconds: 3));
+    pending.completeError(PlatformException(code: 'synthetic-retired-session'));
+    await Future<void>.delayed(Duration.zero);
+    expect(input.isListening, isTrue);
+    expect(calls.where((c) => c.method == 'stop'), hasLength(1));
+  });
+
   localTest('permission denial never starts the native microphone', () async {
     granted = false;
     expect(await input.startRecording(), isFalse);
@@ -61,6 +114,67 @@ void main() {
     handler = (call) async => false;
     expect(await input.startRecording(), isFalse);
     expect(calls.map((c) => c.method), ['isAvailable']);
+  });
+
+  localTest('reports a content-free reason when the mic cannot start',
+      () async {
+    granted = false;
+    expect(await input.startRecording(), isFalse);
+    expect(input.lastFailure, 'permission_denied');
+
+    granted = true;
+    handler = (call) async => call.method == 'isAvailable' ? false : null;
+    expect(await input.startRecording(), isFalse);
+    expect(input.lastFailure, 'no_local_engine');
+
+    handler = (call) async {
+      if (call.method == 'start') {
+        throw PlatformException(
+            code: 'local_speech_unavailable', details: 'not_foreground');
+      }
+      return call.method == 'isAvailable' ? true : null;
+    };
+    expect(await input.startRecording(), isFalse);
+    expect(input.lastFailure, 'native_not_foreground');
+
+    handler = (call) async {
+      if (call.method == 'start') {
+        throw PlatformException(
+            code: 'local_speech_unavailable', details: 'C:/private/path');
+      }
+      return call.method == 'isAvailable' ? true : null;
+    };
+    expect(await input.startRecording(), isFalse);
+    expect(input.lastFailure, 'native_error',
+        reason: 'Unknown native details are never copied into the log.');
+
+    handler = null;
+    foreground = false;
+    expect(await input.startRecording(), isFalse);
+    expect(input.lastFailure, 'background');
+
+    foreground = true;
+    expect(await input.startRecording(), isTrue);
+    expect(input.lastFailure, isNull);
+  });
+
+  test('an unreported lifecycle state does not block the microphone', () async {
+    // Windows can leave the lifecycle unreported until focus first changes.
+    // Only an explicit non-resumed state counts as background here; the
+    // native host still enforces the real foreground window.
+    final plain = NeuraLocalSpeechInput(requestPermission: () async => true);
+    try {
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      expect(await plain.startRecording(), isTrue);
+      await plain.stopRecording();
+
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      expect(await plain.startRecording(), isFalse);
+      expect(plain.lastFailure, 'background');
+    } finally {
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await plain.dispose();
+    }
   });
 
   localTest('focus loss during availability check cancels before mic start',
@@ -138,6 +252,36 @@ void main() {
     await sub.cancel();
   });
 
+  localTest('a phrase the recognizer doubts is shown but never sent', () async {
+    final heard = <String>[];
+    final shown = <String>[];
+    final subs = [
+      input.finalPhraseStream.listen(heard.add),
+      input.transcriptStream.listen(shown.add),
+    ];
+    handler = (call) async {
+      if (call.method != 'poll') return true;
+      return {
+        'session': (call.arguments as Map)['session'],
+        'listening': true,
+        'text': 'Synthetic misheard phrase',
+        'final': true,
+        'unsure': true,
+      };
+    };
+    final status = input.statusStream.first;
+    expect(await input.startRecording(), isTrue);
+    expect(await status.timeout(const Duration(seconds: 5)),
+        NeuraLocalSpeechInput.unsureHeard);
+    expect(shown, ['Synthetic misheard phrase']);
+    expect(heard, isEmpty);
+    expect(input.isListening, isFalse);
+    expect(calls.last.method, 'stop');
+    for (final sub in subs) {
+      await sub.cancel();
+    }
+  });
+
   localTest('background polling stops capture and discards pending words',
       () async {
     expect(await input.startRecording(), isTrue);
@@ -147,6 +291,23 @@ void main() {
     expect(await input.stopRecording(), isEmpty);
     expect(calls.any((c) => c.method == 'poll'), isFalse);
     expect(calls.any((c) => c.method == 'stop'), isTrue);
+  });
+
+  localTest('only a clean silence end emits the on-device renewal signal',
+      () async {
+    handler = (call) async => call.method == 'poll'
+        ? {
+            'session': (call.arguments as Map)['session'],
+            'listening': false,
+            'silenceEnded': true,
+          }
+        : true;
+    final status = input.statusStream.first;
+    expect(await input.startRecording(), isTrue);
+    expect(await status.timeout(const Duration(seconds: 5)),
+        NeuraLocalSpeechInput.silenceEnded);
+    expect(input.isListening, isFalse);
+    expect(calls.last.method, 'stop');
   });
 
   localTest('unconfirmed native stop withholds text and blocks another capture',
@@ -171,5 +332,97 @@ void main() {
     expect(await input.startRecording(), isFalse);
     await expectLater(
         input.shutdownForDataWipe(), throwsA(isA<PlatformException>()));
+  });
+
+  group('listening language', () {
+    late String? language;
+    late NeuraLocalSpeechInput spoken;
+
+    setUp(() {
+      language = 'es';
+      spoken = NeuraLocalSpeechInput(
+        foreground: () => foreground,
+        requestPermission: () async => granted,
+        language: () => language,
+      );
+    });
+
+    tearDown(() async => spoken.dispose());
+
+    test('asks the engine for the chosen language and reports it', () async {
+      final received = spoken.finalPhraseStream.first;
+      handler = (call) async {
+        if (call.method != 'poll') return true;
+        return {
+          'session': (call.arguments as Map)['session'],
+          'listening': true,
+          'text': 'Hola, ¿cómo estás?',
+          'final': true,
+          'language': 'es',
+        };
+      };
+      expect(await spoken.startRecording(), isTrue);
+      expect(calls[0].arguments, {'language': 'es'});
+      expect((calls[1].arguments as Map)['language'], 'es');
+      expect(await received.timeout(const Duration(seconds: 5)),
+          'Hola, ¿cómo estás?');
+      expect(spoken.heardLanguage, 'es');
+      await spoken.stopRecording();
+    });
+
+    test('automatic keeps the original argument-free calls', () async {
+      language = null;
+      expect(await spoken.startRecording(), isTrue);
+      expect(calls[0].arguments, isNull);
+      expect((calls[1].arguments as Map).containsKey('language'), isFalse);
+      await spoken.stopRecording();
+    });
+
+    test('a missing language engine is named, never widened', () async {
+      language = 'it';
+      handler = (call) async => call.method == 'isAvailable' ? false : null;
+      expect(await spoken.startRecording(), isFalse);
+      expect(spoken.lastFailure, 'no_language_engine');
+      expect(spoken.requestedLanguage, NeuraLanguage.it);
+      expect(calls.map((c) => c.method), ['isAvailable']);
+    });
+
+    test('a missing on-device language pack says so', () async {
+      handler = (call) async {
+        if (call.method != 'poll') return true;
+        return {
+          'session': (call.arguments as Map)['session'],
+          'listening': false,
+          'text': '',
+          'final': false,
+          'languageUnavailable': true,
+        };
+      };
+      final status = spoken.statusStream.first;
+      expect(await spoken.startRecording(), isTrue);
+      expect(
+        await status.timeout(const Duration(seconds: 5)),
+        NeuraLocalSpeechInput.languageUnavailable(NeuraLanguage.es),
+      );
+      expect(spoken.isListening, isFalse);
+    });
+
+    test('an unknown reported language is ignored', () async {
+      final received = spoken.finalPhraseStream.first;
+      handler = (call) async {
+        if (call.method != 'poll') return true;
+        return {
+          'session': (call.arguments as Map)['session'],
+          'listening': true,
+          'text': 'Konnichiwa',
+          'final': true,
+          'language': 'ja',
+        };
+      };
+      expect(await spoken.startRecording(), isTrue);
+      await received.timeout(const Duration(seconds: 5));
+      expect(spoken.heardLanguage, isNull);
+      await spoken.stopRecording();
+    });
   });
 }

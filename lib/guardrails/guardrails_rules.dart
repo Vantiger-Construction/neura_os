@@ -1,6 +1,10 @@
 import 'guardrails_types.dart';
 
 class GuardrailRules {
+  /// Fixed opening of the support response to high distress.
+  static const supportModeMessage =
+      'I’m here. Want grounding, or would you prefer to reach out to someone you trust?';
+
   GuardrailDecision? hardBlock(NeuraContextSnapshot ctx, NeuraProposal p) {
     if (ctx.isMinor && (p.payload['adult_only'] == true)) {
       return GuardrailDecision.block(
@@ -21,8 +25,7 @@ class GuardrailRules {
         safeAlternative: NeuraProposal(
           type: ProposalType.suggestion,
           id: 'support_mode',
-          message:
-              'I’m here. Want grounding, or would you prefer to reach out to someone you trust?',
+          message: supportModeMessage,
           options: const [
             'grounding',
             'contact_someone',

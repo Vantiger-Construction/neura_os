@@ -1,3 +1,6 @@
+import 'neura_model_stream.dart';
+import 'neura_model_types.dart';
+
 /// Shared health counters for Neura's primary LLM responder.
 ///
 /// Counters are intentionally process-local and contain no conversation text.
@@ -22,6 +25,63 @@ class NeuraLlmDiagnostics {
   int? lastFirstTokenMs;
   int? lastCompletionMs;
 
+  /// Token totals since Neura started, per cloud provider. Counts only.
+  final Map<NeuraModelProvider, NeuraTokenUsage> usageByProvider = {};
+
+  /// Estimated spend since Neura started (USD), from published prices.
+  double estimatedCostUsd = 0;
+
+  /// Replies that ended early (token ceiling, refusal, pause, context full).
+  int incompleteReplies = 0;
+
+  NeuraTokenUsage get totalUsage => usageByProvider.values
+      .fold(NeuraTokenUsage.zero, (sum, usage) => sum + usage);
+
+  /// Share of input tokens served from the provider's prompt cache (0..1).
+  double get cacheHitRatio {
+    final usage = totalUsage;
+    final input =
+        usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
+    return input == 0 ? 0 : usage.cacheReadTokens / input;
+  }
+
+  void recordUsage(
+    NeuraModelProvider provider,
+    NeuraTokenUsage usage, {
+    String? model,
+  }) {
+    if (usage.isEmpty) return;
+    usageByProvider[provider] =
+        (usageByProvider[provider] ?? NeuraTokenUsage.zero) + usage;
+    final pricing = NeuraModelPricing.forModel(
+      model ?? NeuraModelProfiles.defaultFor(provider).model,
+    );
+    if (pricing != null) estimatedCostUsd += pricing.estimateUsd(usage);
+  }
+
+  void recordIncompleteReply() => incompleteReplies += 1;
+
+  /// One readable line for the diagnostics card, e.g.
+  /// "12.4k tokens · ≈ \$0.06 · 71% from cache".
+  String usageSummary() {
+    final usage = totalUsage;
+    if (usage.isEmpty) return 'No cloud tokens used since Neura started.';
+    final parts = <String>['${_compact(usage.totalTokens)} tokens'];
+    if (estimatedCostUsd > 0) {
+      parts.add(
+          '≈ \$${estimatedCostUsd.toStringAsFixed(estimatedCostUsd < 1 ? 3 : 2)}');
+    }
+    final ratio = cacheHitRatio;
+    if (ratio > 0) parts.add('${(ratio * 100).round()}% from cache');
+    return '${parts.join(' · ')} since Neura started.';
+  }
+
+  static String _compact(int value) {
+    if (value < 1000) return '$value';
+    if (value < 1000000) return '${(value / 1000).toStringAsFixed(1)}k';
+    return '${(value / 1000000).toStringAsFixed(2)}M';
+  }
+
   bool get healthy =>
       failures == 0 ||
       (lastSuccessAt != null &&
@@ -43,7 +103,17 @@ class NeuraLlmDiagnostics {
     lastFailureAt = DateTime.now();
     // Provider exceptions may echo prompts, credentials, URLs, or local
     // paths. Diagnostics only needs a stable classification; arbitrary
-    // exception text must never cross into logs or the UI.
+    // exception text must never cross into logs or the UI. A model failure's
+    // kind and provider error type are fixed vocabularies, so they are kept.
+    if (error is NeuraStreamFailure) {
+      final type = error.errorType;
+      final safeType = type != null && RegExp(r'^[a-z_]{1,40}$').hasMatch(type)
+          ? type
+          : null;
+      lastError = 'NeuraStreamFailure ${error.kind.name}'
+          '${safeType == null ? '' : ' ($safeType)'}.';
+      return;
+    }
     lastError = '${error.runtimeType} details withheld.';
   }
 
@@ -84,6 +154,13 @@ class NeuraLlmDiagnostics {
       'last_success_at': lastSuccessAt?.toIso8601String(),
       'last_failure_at': lastFailureAt?.toIso8601String(),
       'last_error': lastError,
+      'usage': {
+        for (final entry in usageByProvider.entries)
+          entry.key.name: entry.value.toJson(),
+      },
+      'estimated_cost_usd': double.parse(estimatedCostUsd.toStringAsFixed(4)),
+      'cache_hit_ratio': double.parse(cacheHitRatio.toStringAsFixed(3)),
+      'incomplete_replies': incompleteReplies,
       'remedy': isHealthy
           ? 'LLM responder is healthy.'
           : 'Check network access and configured model credentials, then retry.',
@@ -112,5 +189,8 @@ class NeuraLlmDiagnostics {
     lastError = null;
     lastFirstTokenMs = null;
     lastCompletionMs = null;
+    usageByProvider.clear();
+    estimatedCostUsd = 0;
+    incompleteReplies = 0;
   }
 }

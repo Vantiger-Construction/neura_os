@@ -1,3 +1,6 @@
+import '../../companion_tools/companion_privacy.dart';
+import '../../day_companion/day_companion_screen.dart';
+import '../../companion_tools/companion_tools_screen.dart';
 import '../../planning/neura_daily_plan_screen.dart';
 
 import 'dart:async';
@@ -6,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../config/supabase_config.dart';
+import '../../neura_shell/app_map/neura_app_map.dart';
 import '../../neura_shell/neura_shell.dart';
 import '../../neura_shell/neura_shell_state.dart';
 import '../../neura_shell/models/neura_room.dart';
@@ -19,6 +23,7 @@ import '../../avatar/presence_relay/neura_presence_relay.dart';
 import '../../src/shell/shell_prefs.dart';
 
 import '../../care/screens/neura_care_loop_screen.dart';
+import '../../care/screens/personal_safety_plan_screen.dart';
 import '../../dreams/screens/dream_show2_screen.dart';
 import '../../insights/screens/weekly_snapshot_screen.dart';
 import '../../modules/humor/joke_screen.dart';
@@ -29,10 +34,14 @@ import '../../modules/mood/mood_history_screen.dart';
 import '../../modules/pay_it_forward/pay_it_forward_screen.dart';
 import '../../modules/quests/quest_mode_screen.dart';
 import '../../modules/support/support_center_screen.dart';
+import '../../modules/support/wellbeing_home_card.dart';
+import '../../modules/support/human_support_screen.dart';
+import '../../modules/support/get_help_frame.dart';
 import '../../modules/timeline/life_timeline_screen.dart';
 import '../../modules/vault/memory_vault_screen.dart';
 import '../../os_shell/screens/os_shell_home_screen.dart';
 import '../review/weekly_review_screen.dart';
+import '../../planner/neura_planner_screen.dart';
 import '../../screens/dream_journal_calendar_screen.dart';
 import '../../screens/monthly_dream_show_screen.dart';
 import '../../screens/dream_visualizer_screen.dart';
@@ -50,8 +59,13 @@ import '../../reliability/safe_boot.dart';
 import '../../services/ambient_listening_service.dart';
 import '../../services/wake_word_listener_service.dart';
 import '../../services/neura_startup_voice_prefs.dart';
+import '../../services/neura_startup_voice_setup.dart';
 import '../../src/modules/legacy/legacy_deadman_service.dart';
 import '../../widgets/ambient_recording_badge.dart';
+import '../../wellness/neura_notices_card.dart';
+import '../../wellness/wellness_practices_screen.dart';
+import '../../wellness/wellness_today_card.dart';
+import '../../care/screens/care_check_in_later_card.dart';
 import '../../src/modules/legacy/legacy_home_screen.dart';
 import '../../src/modules/settings/settings.dart';
 import '../chat/neura_chat_screen.dart';
@@ -69,13 +83,7 @@ class EnhancedNavigation extends StatefulWidget {
 class _EnhancedNavigationState extends State<EnhancedNavigation> {
   static bool _startupVoiceOpened = false;
   Timer? _voiceStartupTimer;
-  static const List<Widget> _destinationPages = <Widget>[
-    SizedBox.shrink(),
-    OsShellHomeScreen(),
-    NeuraCareLoopScreen(),
-    _MemoryHub(),
-    SettingsScreen(),
-  ];
+  late final List<Widget> _destinationPages;
 
   int _index = 0;
   NeuraShellState? _shellState;
@@ -83,12 +91,14 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
   Stream<dynamic>? _authStateChanges;
   late final List<PresenceCommand> _commandCatalog;
 
-  bool get _optionalHooksAllowed => !SafeBoot.instance.safeMode.value;
+  bool get _optionalHooksAllowed =>
+      !SafeBoot.instance.safeMode.value && !CompanionPrivacy.active.value;
 
   @override
   void initState() {
     super.initState();
     _commandCatalog = _buildCommandCatalog();
+    _destinationPages = buildNeuraTabPages(_commandCatalog);
     NeuraCompanionPresence.instance.state.addListener(_publishAvatarState);
     ShellPrefsController.instance.prefs.addListener(_publishAvatarState);
     // Legacy Guard (dead-man's-switch) can be enabled from Legacy Vault ->
@@ -263,6 +273,43 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
     _openRoute('/chat', (_) => const NeuraChatScreen());
   }
 
+  /// One tap from Neura's corner: the chat opens already listening.
+  void _openVoice() {
+    if (SafeBoot.instance.safeMode.value ||
+        SafeBoot.instance.restartRequired.value) {
+      return;
+    }
+    _openRoute(
+      '/chat-voice',
+      (_) => const NeuraChatScreen(listenNow: true),
+    );
+  }
+
+  Future<void> _setListenOnOpen(bool value) async {
+    try {
+      await NeuraStartupVoiceSetup.setEnabled(
+        value,
+        stillWanted: () => mounted,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(error is StateError
+            ? error.message.toString()
+            : 'Could not change the listening setting. You can still type.'),
+      ));
+    }
+  }
+
+  /// "Get help now": the offline crisis contacts for where the person is.
+  /// Works in Safe Mode and without a network.
+  void _openUrgentSupport() {
+    _openRoute(
+      NeuraAppMap.byId('urgent-human-support').route!,
+      (_) => const HumanSupportScreen(urgentOnly: true),
+    );
+  }
+
   void _openDiagnostics() {
     _openRoute('/diagnostics', (_) => const DiagnosticsScreen());
   }
@@ -272,9 +319,14 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
     if (room != null && shell != null && shell.isLoaded) {
       unawaited(shell.setRoom(room));
     }
+    final urgent = routeName == NeuraAppMap.byId('urgent-human-support').route;
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: builder,
+        // Every screen opened from the tabs keeps "Get help now" in reach,
+        // except urgent support itself.
+        builder: urgent
+            ? builder
+            : (context) => GetHelpFrame(child: builder(context)),
         settings: RouteSettings(name: routeName),
       ),
     );
@@ -299,9 +351,9 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
       case 1:
         return NeuraRoom.penthouse;
       case 2:
-        return NeuraRoom.moodDen;
-      case 3:
         return NeuraRoom.reflectionBay;
+      case 3:
+        return NeuraRoom.moodDen;
       case 4:
         return NeuraRoom.moodDen;
       default:
@@ -340,269 +392,13 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
     );
   }
 
-  List<PresenceCommand> _buildCommandCatalog() => <PresenceCommand>[
-        PresenceCommand(
-          id: 'camera-hawk',
-          title: 'Camera Hawk',
-          subtitle: 'Your private camera center on this Windows PC.',
-          icon: Icons.videocam_outlined,
-          keywords: const <String>['camera', 'security', 'hawk', 'nvr'],
-          onSelected: () =>
-              _openRoute('/camera-hawk', (_) => const CameraHawkScreen()),
-        ),
-        PresenceCommand(
-          id: 'talk',
-          title: 'Talk to Neura',
-          subtitle: 'Plan, reflect, or reset with Neura.',
-          icon: Icons.chat_bubble_outline,
-          keywords: const <String>['chat', 'companion', 'assistant'],
-          onSelected: _openChat,
-        ),
-        PresenceCommand(
-          id: 'care-loop',
-          title: 'Neura Care Loop',
-          subtitle: 'Notice, steady, and choose one next step.',
-          icon: Icons.spa_outlined,
-          keywords: const <String>['care', 'grounding', 'wellbeing'],
-          pinned: true,
-          onSelected: () => _onTab(2),
-        ),
-        PresenceCommand(
-          id: 'journal-prompt',
-          title: 'Journal Prompt',
-          subtitle: 'Write privately with a time-aware prompt.',
-          icon: Icons.edit_note,
-          keywords: const <String>['journal', 'write', 'reflection'],
-          pinned: true,
-          onSelected: () => _openRoute(
-            '/memory/journal-prompt',
-            (_) => JournalPromptScreen(),
-            room: NeuraRoom.reflectionBay,
-          ),
-        ),
-        PresenceCommand(
-          id: 'mood-check-in',
-          title: 'Mood Check-In',
-          subtitle: 'Save a private emotional snapshot.',
-          icon: Icons.favorite_border,
-          keywords: const <String>['mood', 'feeling', 'check in'],
-          pinned: true,
-          onSelected: () => _openRoute(
-            '/care/mood-check-in',
-            (_) => const MoodCheckInScreen(),
-            room: NeuraRoom.moodDen,
-          ),
-        ),
-        PresenceCommand(
-          id: 'rooms',
-          title: 'Explore Spaces',
-          subtitle: 'Reflection, Care, Dreams, Mirror, Persona, and Kids.',
-          icon: Icons.holiday_village_outlined,
-          keywords: const <String>['rooms', 'spaces', 'world'],
-          pinned: true,
-          onSelected: () => _onTab(1),
-        ),
-        PresenceCommand(
-          id: 'daily-plan',
-          title: 'Plan my day',
-          subtitle: 'Preview a private checklist and track your progress.',
-          icon: Icons.checklist,
-          keywords: const <String>['daily', 'goal', 'steps', 'plan'],
-          pinned: true,
-          onSelected: () => _openRoute(
-              '/care/daily-plan', (_) => const NeuraDailyPlanScreen()),
-        ),
-        PresenceCommand(
-          id: 'intelligence',
-          title: 'Neura Intelligence',
-          subtitle: 'Signals, decision receipts, and consent controls.',
-          icon: Icons.hub_outlined,
-          keywords: const <String>['signals', 'consent', 'receipts'],
-          onSelected: () => _openRoute(
-            '/intelligence',
-            (_) => const NeuraIntelligenceCenterScreen(),
-          ),
-        ),
-        PresenceCommand(
-          id: 'mood-history',
-          title: 'Mood History',
-          subtitle: 'Review your on-device emotional weather.',
-          icon: Icons.timeline,
-          keywords: const <String>['mood', 'history', 'trend'],
-          onSelected: () => _openRoute(
-              '/care/mood-history', (_) => const MoodHistoryScreen()),
-        ),
-        PresenceCommand(
-          id: 'weekly-snapshot',
-          title: 'Weekly Snapshot',
-          subtitle: 'Mood trends, rituals, and export.',
-          icon: Icons.insights,
-          keywords: const <String>['week', 'trend', 'export'],
-          onSelected: () => _openRoute(
-            '/memory/weekly-snapshot',
-            (_) => const WeeklySnapshotScreen(),
-          ),
-        ),
-        PresenceCommand(
-          id: 'weekly-review',
-          title: 'Weekly Review',
-          subtitle: 'Past weeks, notes, and coach commentary.',
-          icon: Icons.auto_awesome_outlined,
-          keywords: const <String>['week', 'review', 'coach'],
-          onSelected: () => _openRoute(
-            '/memory/weekly-review',
-            (_) => const WeeklyReviewScreen(),
-          ),
-        ),
-        PresenceCommand(
-          id: 'voice-journal',
-          title: 'Voice Journal',
-          subtitle: 'Speak only after opening its visible recording UI.',
-          icon: Icons.mic_none,
-          keywords: const <String>['voice', 'journal', 'record'],
-          onSelected: () => _openRoute(
-            '/memory/voice-journal',
-            (_) => const VoiceJournalScreen(),
-            room: NeuraRoom.reflectionBay,
-          ),
-        ),
-        PresenceCommand(
-          id: 'dreams',
-          title: 'Dreams',
-          subtitle: 'Visualizer, calendar, monthly show, and themes.',
-          icon: Icons.auto_awesome,
-          keywords: const <String>['dream', 'sleep', 'calendar'],
-          onSelected: () => _openRoute(
-            '/spaces/dreams',
-            (_) => const _DreamHub(),
-            room: NeuraRoom.dreamAtrium,
-          ),
-        ),
-        PresenceCommand(
-          id: 'legacy',
-          title: 'Legacy Vault',
-          subtitle: 'Messages for future-you.',
-          icon: Icons.auto_stories,
-          keywords: const <String>['legacy', 'future', 'vault'],
-          onSelected: () => _openRoute(
-            '/memory/legacy',
-            (_) => const LegacyHomeScreen(),
-            room: NeuraRoom.legacyVault,
-          ),
-        ),
-        PresenceCommand(
-          id: 'memory-vault',
-          title: 'Memory Vault',
-          subtitle: 'Encrypted notes for what matters.',
-          icon: Icons.lock_outline,
-          keywords: const <String>['memory', 'encrypted', 'vault'],
-          onSelected: () =>
-              _openRoute('/memory/vault', (_) => const MemoryVaultScreen()),
-        ),
-        PresenceCommand(
-          id: 'timeline',
-          title: 'Life Timeline',
-          subtitle: 'Your life, one event at a time.',
-          icon: Icons.history_edu_outlined,
-          keywords: const <String>['life', 'timeline', 'memory'],
-          onSelected: () =>
-              _openRoute('/memory/timeline', (_) => const LifeTimelineScreen()),
-        ),
-        PresenceCommand(
-          id: 'support',
-          title: 'Support Center',
-          subtitle: 'Grounding tools and people to reach out to.',
-          icon: Icons.health_and_safety_outlined,
-          keywords: const <String>['support', 'grounding', 'safety'],
-          onSelected: () =>
-              _openRoute('/care/support', (_) => const SupportCenterScreen()),
-        ),
-        PresenceCommand(
-          id: 'pay-it-forward',
-          title: 'Pay It Forward',
-          subtitle: 'Track kind acts and build a streak.',
-          icon: Icons.volunteer_activism_outlined,
-          keywords: const <String>['kindness', 'social', 'streak'],
-          onSelected: () => _openRoute(
-            '/spaces/pay-it-forward',
-            (_) => const PayItForwardScreen(),
-          ),
-        ),
-        PresenceCommand(
-          id: 'quests',
-          title: 'Quest Mode',
-          subtitle: 'Tiny missions to build momentum.',
-          icon: Icons.flag_outlined,
-          keywords: const <String>['quest', 'goal', 'momentum'],
-          onSelected: () =>
-              _openRoute('/spaces/quests', (_) => const QuestModeScreen()),
-        ),
-        PresenceCommand(
-          id: 'jokes',
-          title: 'Neura Jokes',
-          subtitle: 'Open an optional moment of humor.',
-          icon: Icons.mood_outlined,
-          keywords: const <String>['joke', 'humor', 'laugh'],
-          onSelected: () =>
-              _openRoute('/spaces/jokes', (_) => const JokeScreen()),
-        ),
-        PresenceCommand(
-          id: 'therapy-journal',
-          title: 'Therapy Journal',
-          subtitle: 'Guided CBT, DBT, and ACT reflection prompts.',
-          icon: Icons.self_improvement_outlined,
-          keywords: const <String>['therapy', 'cbt', 'dbt', 'act'],
-          onSelected: () => _openRoute(
-              '/care/therapy-journal', (_) => const TherapyPathScreen()),
-        ),
-        PresenceCommand(
-          id: 'money',
-          title: 'Money Manager',
-          subtitle: 'Track income and expenses on-device.',
-          icon: Icons.account_balance_wallet_outlined,
-          keywords: const <String>['money', 'budget', 'finance'],
-          onSelected: () =>
-              _openRoute('/spaces/money', (_) => const MoneyManagerScreen()),
-        ),
-        PresenceCommand(
-          id: 'decision-path',
-          title: 'Decision Path Helper',
-          subtitle: 'Compare the fastest, safest, and cheapest paths.',
-          icon: Icons.route_outlined,
-          keywords: const <String>['decision', 'plan', 'compare'],
-          onSelected: () => _openRoute(
-            '/intelligence/decision-path',
-            (_) => const DecisionPathScreen(),
-          ),
-        ),
-        PresenceCommand(
-          id: 'trusted-devices',
-          title: 'Trusted Devices',
-          subtitle: 'Review devices Neura is allowed to trust.',
-          icon: Icons.verified_user_outlined,
-          keywords: const <String>['device', 'trust', 'security'],
-          onSelected: () => _openRoute(
-            '/controls/trusted-devices',
-            (_) => const TrustedDevicesScreen(),
-          ),
-        ),
-        PresenceCommand(
-          id: 'diagnostics',
-          title: 'Diagnostics',
-          subtitle: 'Health, logs, recovery, and support evidence.',
-          icon: Icons.monitor_heart_outlined,
-          keywords: const <String>['logs', 'recovery', 'health'],
-          onSelected: _openDiagnostics,
-        ),
-        PresenceCommand(
-          id: 'controls',
-          title: 'Controls',
-          subtitle: 'Privacy, safety, appearance, export, and wipe.',
-          icon: Icons.tune_outlined,
-          keywords: const <String>['settings', 'privacy', 'export', 'wipe'],
-          onSelected: () => _onTab(4),
-        ),
-      ];
+  List<PresenceCommand> _buildCommandCatalog() => buildNeuraPaletteCommands(
+        openRoute: _openRoute,
+        openTab: (tab) => _onTab(tab.index),
+        openChat: _openChat,
+        openVoice: _openVoice,
+        openDiagnostics: _openDiagnostics,
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -632,8 +428,26 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
                 commands: _commandCatalog,
                 status: _presenceStatus(),
                 now: const ProactiveBannerCard(),
+                support: const Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    CareCheckInLaterCard(),
+                    WellnessTodayCard(),
+                    NeuraNoticesCard(),
+                    SizedBox(height: 16),
+                    WellbeingHomeCard(),
+                  ],
+                ),
                 onOpenNeura: _openChat,
+                onListen: _openVoice,
+                listenOnOpen: NeuraStartupVoiceSetup.supported
+                    ? NeuraStartupVoicePrefs.instance.enabled
+                    : null,
+                onListenOnOpenChanged: NeuraStartupVoiceSetup.supported
+                    ? (value) => unawaited(_setListenOnOpen(value))
+                    : null,
                 onOpenDiagnostics: _openDiagnostics,
+                onGetHelp: _openUrgentSupport,
                 room: (_shellState ?? NeuraShell.of(context)).room,
                 preferences: ShellPrefsController.instance.prefs.value,
               ),
@@ -646,100 +460,372 @@ class _EnhancedNavigationState extends State<EnhancedNavigation> {
   }
 }
 
-class _MemoryHub extends StatelessWidget {
-  const _MemoryHub();
+/// Opens [builder] pushed under [route], optionally moving to [room] first.
+typedef NeuraPaletteRouteOpener = void Function(
+  String route,
+  WidgetBuilder builder, {
+  NeuraRoom? room,
+});
+
+/// The command palette, in [NeuraAppMap.palette] order. Titles, subtitles,
+/// keywords and routes come from the app map; this only adds the icon, the
+/// pinned flag and the widget each command opens. Neura's own screen
+/// opener reuses the same widgets (see neura_screen_targets.dart).
+List<PresenceCommand> buildNeuraPaletteCommands({
+  required NeuraPaletteRouteOpener openRoute,
+  required void Function(NeuraAppTab tab) openTab,
+  required VoidCallback openChat,
+  required VoidCallback openVoice,
+  required VoidCallback openDiagnostics,
+}) {
+  PresenceCommand command(
+    String id,
+    IconData icon,
+    VoidCallback onSelected, {
+    bool pinned = false,
+  }) {
+    final screen = NeuraAppMap.byId(id);
+    return PresenceCommand(
+      id: screen.id,
+      title: screen.title,
+      subtitle: screen.purpose,
+      icon: icon,
+      keywords: screen.keywords,
+      pinned: pinned,
+      onSelected: onSelected,
+    );
+  }
+
+  VoidCallback route(String id, WidgetBuilder builder, {NeuraRoom? room}) =>
+      () => openRoute(NeuraAppMap.byId(id).route!, builder, room: room);
+
+  return <PresenceCommand>[
+    command('talk', Icons.chat_bubble_outline, openChat),
+    command('talk-voice', Icons.mic_none_rounded, openVoice),
+    command(
+      'care-loop',
+      Icons.spa_outlined,
+      route('care-loop', (_) => const NeuraCareLoopScreen()),
+      pinned: true,
+    ),
+    command(
+      'mood-check-in',
+      Icons.favorite_border,
+      route(
+        'mood-check-in',
+        (_) => const MoodCheckInScreen(),
+        room: NeuraRoom.moodDen,
+      ),
+      pinned: true,
+    ),
+    command(
+      'journal-prompt',
+      Icons.edit_note,
+      route(
+        'journal-prompt',
+        (_) => JournalPromptScreen(),
+        room: NeuraRoom.reflectionBay,
+      ),
+      pinned: true,
+    ),
+    command(
+      'daily-plan',
+      Icons.checklist,
+      route('daily-plan', (_) => const NeuraDailyPlanScreen()),
+      pinned: true,
+    ),
+    command(
+      'planner',
+      Icons.event_note_outlined,
+      route('planner', (_) => const NeuraPlannerScreen()),
+    ),
+    command(
+      'wellbeing',
+      Icons.spa_outlined,
+      route(
+        'wellbeing',
+        (_) => Scaffold(
+          appBar: AppBar(title: const Text('Everyday wellbeing support')),
+          body: const SafeArea(
+            child: SingleChildScrollView(child: WellbeingHomeCard()),
+          ),
+        ),
+      ),
+    ),
+    command(
+      'practices',
+      Icons.air,
+      route('practices', (_) => const WellnessPracticesScreen()),
+    ),
+    command(
+      'support',
+      Icons.health_and_safety_outlined,
+      route('support', (_) => const SupportCenterScreen()),
+    ),
+    command(
+      'urgent-human-support',
+      Icons.support_agent,
+      route(
+        'urgent-human-support',
+        (_) => const HumanSupportScreen(urgentOnly: true),
+      ),
+    ),
+    command(
+      'safety-plan',
+      Icons.shield_moon_outlined,
+      route('safety-plan', (_) => const PersonalSafetyPlanScreen()),
+    ),
+    command(
+      'therapy-journal',
+      Icons.self_improvement_outlined,
+      route('therapy-journal', (_) => const TherapyPathScreen()),
+    ),
+    command(
+      'voice-journal',
+      Icons.mic_none,
+      route(
+        'voice-journal',
+        (_) => const VoiceJournalScreen(),
+        room: NeuraRoom.reflectionBay,
+      ),
+    ),
+    command(
+      'mood-history',
+      Icons.timeline,
+      route('mood-history', (_) => const MoodHistoryScreen()),
+    ),
+    command(
+      'weekly-snapshot',
+      Icons.insights,
+      route('weekly-snapshot', (_) => const WeeklySnapshotScreen()),
+    ),
+    command(
+      'weekly-review',
+      Icons.auto_awesome_outlined,
+      route('weekly-review', (_) => const WeeklyReviewScreen()),
+    ),
+    command(
+      'dreams',
+      Icons.auto_awesome,
+      route('dreams', (_) => const _DreamHub(), room: NeuraRoom.dreamAtrium),
+    ),
+    command(
+      'memory-vault',
+      Icons.lock_outline,
+      route('memory-vault', (_) => const MemoryVaultScreen()),
+    ),
+    command(
+      'timeline',
+      Icons.history_edu_outlined,
+      route('timeline', (_) => const LifeTimelineScreen()),
+    ),
+    command(
+      'legacy',
+      Icons.auto_stories,
+      route(
+        'legacy',
+        (_) => const LegacyHomeScreen(),
+        room: NeuraRoom.legacyVault,
+      ),
+    ),
+    command(
+      'quests',
+      Icons.flag_outlined,
+      route('quests', (_) => const QuestModeScreen()),
+    ),
+    command(
+      'pay-it-forward',
+      Icons.volunteer_activism_outlined,
+      route('pay-it-forward', (_) => const PayItForwardScreen()),
+    ),
+    command(
+      'jokes',
+      Icons.mood_outlined,
+      route('jokes', (_) => const JokeScreen()),
+    ),
+    command(
+      'companion-tools',
+      Icons.handyman_outlined,
+      route('companion-tools', (_) => const CompanionToolsScreen()),
+    ),
+    command(
+      'rooms',
+      Icons.holiday_village_outlined,
+      route('rooms', (_) => const OsShellHomeScreen()),
+    ),
+    command(
+      'intelligence',
+      Icons.hub_outlined,
+      route('intelligence', (_) => const NeuraIntelligenceCenterScreen()),
+    ),
+    command(
+      'day-companion',
+      Icons.hearing,
+      route('day-companion', (_) => const DayCompanionScreen()),
+    ),
+    command(
+      'camera-hawk',
+      Icons.videocam_outlined,
+      route('camera-hawk', (_) => const CameraHawkScreen()),
+    ),
+    command(
+      'money',
+      Icons.account_balance_wallet_outlined,
+      route('money', (_) => const MoneyManagerScreen()),
+    ),
+    command(
+      'decision-path',
+      Icons.route_outlined,
+      route('decision-path', (_) => const DecisionPathScreen()),
+    ),
+    command(
+      'trusted-devices',
+      Icons.verified_user_outlined,
+      route('trusted-devices', (_) => const TrustedDevicesScreen()),
+    ),
+    command('diagnostics', Icons.monitor_heart_outlined, openDiagnostics),
+    command(
+      'controls',
+      Icons.tune_outlined,
+      route('controls', (_) => const SettingsScreen()),
+    ),
+  ];
+}
+
+/// The pages behind the Talk, Journal, Insights and You tabs, built from
+/// [commands] so each card opens exactly what its palette command opens.
+/// Today, the first tab, is drawn by the navigation shell itself.
+@visibleForTesting
+List<Widget> buildNeuraTabPages(List<PresenceCommand> commands) {
+  final byId = <String, PresenceCommand>{
+    for (final command in commands) command.id: command,
+  };
+  List<PresenceCommand> pick(List<String> ids) =>
+      <PresenceCommand>[for (final id in ids) byId[id]!];
+
+  return <Widget>[
+    const SizedBox.shrink(),
+    _TabHub(
+      tab: NeuraAppTab.talk,
+      intro: 'Chat or speak with Neura. Voice starts only when you choose it.',
+      sections: <(String, List<PresenceCommand>)>[
+        ('Talk with Neura', pick(const <String>['talk', 'talk-voice'])),
+        (
+          'Lighten the moment',
+          pick(const <String>['quests', 'pay-it-forward', 'jokes', 'rooms']),
+        ),
+        (
+          'Get things done',
+          pick(const <String>['planner', 'companion-tools']),
+        ),
+      ],
+    ),
+    _TabHub(
+      tab: NeuraAppTab.journal,
+      intro: 'Your journals and encrypted memories stay local-first. Choose '
+          'what to record, review, export, or preserve.',
+      sections: <(String, List<PresenceCommand>)>[
+        (
+          'Write or speak',
+          pick(const <String>[
+            'journal-prompt',
+            'voice-journal',
+            'therapy-journal',
+            'dreams',
+          ]),
+        ),
+        (
+          'Keep and remember',
+          pick(const <String>['memory-vault', 'timeline', 'legacy']),
+        ),
+      ],
+    ),
+    _TabHub(
+      tab: NeuraAppTab.insights,
+      intro: 'Patterns from your own check-ins, worked out on this device. '
+          'They are observations, not a diagnosis.',
+      sections: <(String, List<PresenceCommand>)>[
+        (
+          'Your weeks',
+          pick(const <String>[
+            'mood-history',
+            'weekly-snapshot',
+            'weekly-review',
+          ]),
+        ),
+        ('What Neura notices', pick(const <String>['intelligence'])),
+      ],
+    ),
+    _TabHub(
+      tab: NeuraAppTab.you,
+      intro: 'Support when you need it, your settings, and Neura\'s other '
+          'tools.',
+      sections: <(String, List<PresenceCommand>)>[
+        (
+          'Support',
+          pick(const <String>[
+            'urgent-human-support',
+            'safety-plan',
+            'support',
+            'wellbeing',
+            'practices',
+          ]),
+        ),
+        ('Settings', pick(const <String>['controls'])),
+        (
+          'More tools',
+          pick(const <String>[
+            'day-companion',
+            'camera-hawk',
+            'money',
+            'decision-path',
+            'trusted-devices',
+            'diagnostics',
+          ]),
+        ),
+      ],
+    ),
+  ];
+}
+
+class _TabHub extends StatelessWidget {
+  const _TabHub({
+    required this.tab,
+    required this.intro,
+    required this.sections,
+  });
+
+  final NeuraAppTab tab;
+  final String intro;
+  final List<(String, List<PresenceCommand>)> sections;
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('Memory')),
+      appBar: AppBar(title: Text(tab.label)),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
-          const Text(
-            'Your journal and encrypted memories stay local-first. Choose what '
-            'to record, review, export, or preserve.',
-          ),
-          const SizedBox(height: 12),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.edit_note),
-              title: const Text('Get a prompt'),
-              subtitle: const Text('Write privately with a time-aware prompt.'),
-              onTap: () {
-                final shell = NeuraShell.of(context);
-                if (shell.isLoaded) shell.setRoom(NeuraRoom.reflectionBay);
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => JournalPromptScreen()),
-                );
-              },
+          Text(intro),
+          for (final (title, commands) in sections) ...<Widget>[
+            const SizedBox(height: 20),
+            Semantics(
+              header: true,
+              child: Text(title, style: textTheme.titleMedium),
             ),
-          ),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.mic_none),
-              title: const Text('Voice journal'),
-              subtitle: const Text(
-                'Record only after opening the visible microphone screen.',
-              ),
-              onTap: () {
-                final shell = NeuraShell.of(context);
-                if (shell.isLoaded) shell.setRoom(NeuraRoom.reflectionBay);
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const VoiceJournalScreen()),
-                );
-              },
-            ),
-          ),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.favorite_border),
-              title: const Text('Mood check‑in'),
-              subtitle: const Text('Quick emotional snapshot.'),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const MoodCheckInScreen()),
-              ),
-            ),
-          ),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.lock_outline),
-              title: const Text('Memory Vault'),
-              subtitle: const Text('Encrypted notes for what matters.'),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const MemoryVaultScreen(),
-                  settings: const RouteSettings(name: '/memory/vault'),
+            const SizedBox(height: 8),
+            for (final command in commands)
+              Card(
+                child: ListTile(
+                  leading: Icon(command.icon),
+                  title: Text(command.title),
+                  subtitle: Text(command.subtitle),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: command.onSelected,
                 ),
               ),
-            ),
-          ),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.history_edu_outlined),
-              title: const Text('Life Timeline'),
-              subtitle: const Text('Your life, one event at a time.'),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const LifeTimelineScreen(),
-                  settings: const RouteSettings(name: '/memory/timeline'),
-                ),
-              ),
-            ),
-          ),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.auto_stories_outlined),
-              title: const Text('Legacy Vault'),
-              subtitle: const Text('Messages and memories for future-you.'),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const LegacyHomeScreen(),
-                  settings: const RouteSettings(name: '/memory/legacy'),
-                ),
-              ),
-            ),
-          ),
+          ],
         ],
       ),
     );

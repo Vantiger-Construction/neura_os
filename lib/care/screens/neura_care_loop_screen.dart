@@ -7,6 +7,9 @@ import '../../modules/support/guided_support_screen.dart';
 import '../../reliability/safe_boot.dart';
 import '../models/neura_care_plan.dart';
 import '../services/neura_care_loop_service.dart';
+import '../../wearables/wearable_wellness_screen.dart';
+import 'care_mode_home_screen.dart';
+import 'clinic_contact_screen.dart';
 
 class NeuraCareLoopScreen extends StatefulWidget {
   const NeuraCareLoopScreen({super.key});
@@ -17,6 +20,11 @@ class NeuraCareLoopScreen extends StatefulWidget {
 
 class _NeuraCareLoopScreenState extends State<NeuraCareLoopScreen> {
   static const _planner = NeuraCareLoopService();
+
+  /// The device locale, not the app's resolved one (which falls back to
+  /// en-US), so crisis lines match where the person actually is.
+  static String get _deviceLocale =>
+      WidgetsBinding.instance.platformDispatcher.locale.toLanguageTag();
 
   final _note = TextEditingController();
   int _mood = 5;
@@ -44,7 +52,7 @@ class _NeuraCareLoopScreenState extends State<NeuraCareLoopScreen> {
 
   void _buildPlan() {
     setState(() {
-      _plan = _planner.buildPlan(_checkIn);
+      _plan = _planner.buildPlan(_checkIn, localeName: _deviceLocale);
       _saved = false;
     });
   }
@@ -97,6 +105,24 @@ class _NeuraCareLoopScreenState extends State<NeuraCareLoopScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          OutlinedButton.icon(
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute<void>(
+                  builder: (_) => const ClinicContactScreen()),
+            ),
+            icon: const Icon(Icons.medical_services_outlined),
+            label: const Text('Doctor & clinic'),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute<void>(
+                  builder: (_) => const WearableWellnessScreen()),
+            ),
+            icon: const Icon(Icons.watch_outlined),
+            label: const Text('Wearable body awareness'),
+          ),
+          const SizedBox(height: 12),
           FilledButton.icon(
             onPressed: () => Navigator.of(context).push<void>(
               MaterialPageRoute<void>(
@@ -104,6 +130,15 @@ class _NeuraCareLoopScreenState extends State<NeuraCareLoopScreen> {
             ),
             icon: const Icon(Icons.spa_outlined),
             label: const Text('Help me through this'),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute<void>(
+                  builder: (_) => const CareModeHomeScreen()),
+            ),
+            icon: const Icon(Icons.menu_book_outlined),
+            label: const Text('Care Mode: playbooks and trusted contacts'),
           ),
           const SizedBox(height: 12),
           ValueListenableBuilder<bool>(
@@ -170,7 +205,9 @@ class _NeuraCareLoopScreenState extends State<NeuraCareLoopScreen> {
               onChanged: (value) {
                 setState(() {
                   _feelsUnsafe = value;
-                  _plan = value ? _planner.buildPlan(_checkIn) : null;
+                  _plan = value
+                      ? _planner.buildPlan(_checkIn, localeName: _deviceLocale)
+                      : null;
                 });
               },
               title: const Text('I may not be safe right now'),

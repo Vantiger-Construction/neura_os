@@ -40,7 +40,7 @@ final class NeuraCloudTransactionEnvelope {
     if (!_sha256.hasMatch(promptDigest)) {
       throw const FormatException('Invalid cloud prompt digest.');
     }
-    if (retryCount < 0 || retryCount > 1) {
+    if (retryCount < 0 || retryCount >= kNeuraMaxModelAttempts) {
       throw const FormatException('Invalid cloud retry count.');
     }
     if (audience != audienceFor(provider)) {

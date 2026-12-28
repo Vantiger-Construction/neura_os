@@ -61,7 +61,8 @@ class _Cloud extends NeuraModelStreamTransport {
       required List<Map<String, dynamic>> tools,
       required NeuraGenerationCancel cancel,
       required NeuraCloudTransactionEnvelope transaction,
-      int maxTokens = 2048}) async* {
+      int maxTokens = 2048,
+      int cacheablePrefixChars = 0}) async* {
     calls++;
     prompts.add(systemPrompt);
     toolCounts.add(tools.length);
@@ -221,6 +222,12 @@ void main() {
     await tester.tap(find.byTooltip('Send'));
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.textContaining('Alex synthetic session text'), findsOneWidget);
+    // Session text can be selected and copied.
+    expect(
+        find.ancestor(
+            of: find.textContaining('Alex synthetic session text'),
+            matching: find.byType(SelectionArea)),
+        findsOneWidget);
     await tester.tap(find.byTooltip('End chat and switch profile'));
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.textContaining('Alex synthetic session text'), findsNothing);

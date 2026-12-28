@@ -3,6 +3,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../widgets/owner_record_view.dart';
+
 import '../dreams/models/dream_entry.dart';
 import '../dreams/services/dream_theme_service.dart';
 
@@ -33,7 +35,7 @@ class MonthlyDreamShowScreen extends StatefulWidget {
 }
 
 class _MonthlyDreamShowScreenState extends State<MonthlyDreamShowScreen>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, OwnerRecordView<MonthlyDreamShowScreen> {
   final _themeService = DreamThemeService.instance;
 
   bool _loading = true;
@@ -65,7 +67,9 @@ class _MonthlyDreamShowScreenState extends State<MonthlyDreamShowScreen>
     _loadData();
   }
 
-  Future<void> _loadData() async {
+  Future<void> _loadData() => loadOwnerRecords(_readRecords);
+
+  Future<void> _readRecords() async {
     await _themeService.load();
     final now = DateTime.now();
     final cutoff = DateTime(now.year, now.month);
@@ -73,9 +77,10 @@ class _MonthlyDreamShowScreenState extends State<MonthlyDreamShowScreen>
         .where((e) => e.date.isAfter(cutoff))
         .toList()
       ..sort((a, b) => a.date.compareTo(b.date));
+    if (!recordsAccessible) return;
     final counts = await _themeService.themeCounts();
 
-    if (!mounted) return;
+    if (!recordsAccessible) return;
     setState(() {
       _monthDreams = entries;
       _themeCounts = counts;
@@ -87,10 +92,13 @@ class _MonthlyDreamShowScreenState extends State<MonthlyDreamShowScreen>
     }
   }
 
+  @override
+  void onRecordsUnavailable() => _autoTimer?.cancel();
+
   void _startAutoPlay() {
     _autoTimer?.cancel();
     _autoTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (!mounted || _monthDreams.isEmpty) return;
+      if (!recordsAccessible || _monthDreams.isEmpty) return;
       _advancePage();
     });
     setState(() => _isPlaying = true);
@@ -106,7 +114,7 @@ class _MonthlyDreamShowScreenState extends State<MonthlyDreamShowScreen>
     final next = (_currentPage + 1) % (_monthDreams.length + 1);
     // +1 for the summary card at the end
     await _fade.reverse();
-    if (!mounted) return;
+    if (!recordsAccessible || !_pageCtrl.hasClients) return;
     _pageCtrl.jumpToPage(next);
     setState(() => _currentPage = next);
     unawaited(_fade.forward());
@@ -125,6 +133,7 @@ class _MonthlyDreamShowScreenState extends State<MonthlyDreamShowScreen>
 
   @override
   Widget build(BuildContext context) {
+    if (!recordsAccessible) return recordsUnavailableView('Monthly Dream Show');
     final theme = Theme.of(context);
 
     return Scaffold(

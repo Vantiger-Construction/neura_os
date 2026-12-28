@@ -1,4 +1,5 @@
 import '../../core/memory/memory_graph_service.dart';
+import '../../dreams/services/dream_theme_service.dart';
 import '../../modules/mood/mood_models.dart';
 import '../../modules/mood/mood_store.dart';
 import '../../modules/review/weekly_review_models.dart';
@@ -16,6 +17,12 @@ class RecapData {
   final int joyMomentsCompleted;
   final int joyMomentsSkipped;
 
+  /// Dreams logged in the range. Only theme tags and the most common mood
+  /// are carried, never words from the dream text.
+  final int dreamCount;
+  final List<String> dreamThemes;
+  final String dreamMood;
+
   const RecapData({
     required this.from,
     required this.to,
@@ -27,6 +34,9 @@ class RecapData {
     required this.questsDoneTotal,
     required this.joyMomentsCompleted,
     required this.joyMomentsSkipped,
+    this.dreamCount = 0,
+    this.dreamThemes = const [],
+    this.dreamMood = 'unknown',
   });
 }
 
@@ -78,6 +88,13 @@ class NeuraRecapService {
       if (outcome == 'skipped') joySkipped++;
     }
 
+    var dreams = const DreamThemeSummary.empty();
+    try {
+      dreams = await DreamThemeService.instance.computeSummaryBetween(from, to);
+    } catch (_) {
+      // Dreams unavailable (for example, waiting for encryption): no section.
+    }
+
     return RecapData(
       from: from,
       to: to,
@@ -89,6 +106,9 @@ class NeuraRecapService {
       questsDoneTotal: questsTotal,
       joyMomentsCompleted: joyCompleted,
       joyMomentsSkipped: joySkipped,
+      dreamCount: dreams.dreamCount,
+      dreamThemes: dreams.topTags.take(3).toList(),
+      dreamMood: dreams.topMood,
     );
   }
 

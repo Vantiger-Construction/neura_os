@@ -54,6 +54,28 @@ class DreamEntry {
     );
   }
 
+  /// Migration must not silently synthesize missing dates/IDs or drop tags.
+  static void validateStoredMap(Map<String, dynamic> row) {
+    final id = row['id'];
+    final date = row['date'];
+    final text = row['description'] ?? row['text'];
+    if (id is! String ||
+        id.trim().isEmpty ||
+        date is! String ||
+        DateTime.tryParse(date) == null ||
+        text is! String) {
+      throw const FormatException('Invalid stored dream.');
+    }
+    for (final key in ['tags', 'themes']) {
+      final tags = row[key];
+      if (tags != null &&
+          (tags is! List || tags.any((tag) => tag is! String))) {
+        throw const FormatException('Invalid stored dream tags.');
+      }
+    }
+    DreamEntry.fromMap(row);
+  }
+
   String toJson() => json.encode(toMap());
 
   factory DreamEntry.fromJson(String source) =>

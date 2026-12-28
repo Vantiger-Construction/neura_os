@@ -12,11 +12,10 @@
 //   NeuraAvatarRuntimeBridge stance (room) for posture bias
 //   ShellPrefs               Still / Subtle / Expressive
 //   SafeBoot                 Safe Mode → frozen, neutral, no gestures
-//
-// The floating mascot runs in its own isolate and owns its own engine; it is
-// fed the same signals through MascotEventBridge.
 
 import 'dart:async';
+import '../../companion_tools/companion_performance.dart';
+import '../../companion_tools/companion_privacy.dart';
 import '../../profiles/local_profile_service.dart';
 
 import 'package:flutter/widgets.dart';
@@ -73,6 +72,9 @@ class NeuraMotion with WidgetsBindingObserver {
   void start() {
     if (_started) return;
     _started = true;
+    CompanionPerformance.instance.start();
+    CompanionPerformance.instance.addListener(_syncSafety);
+    CompanionPrivacy.active.addListener(_syncSafety);
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
@@ -132,6 +134,8 @@ class NeuraMotion with WidgetsBindingObserver {
     NeuraAvatarRuntimeBridge.instance.snapshot.addListener(_syncStance);
     NeuraPersonaService.instance.addListener(_syncPersonality);
     _unsubs.add(() {
+      CompanionPerformance.instance.removeListener(_syncSafety);
+      CompanionPrivacy.active.removeListener(_syncSafety);
       SafeBoot.instance.safeMode.removeListener(_syncSafety);
       SafeBoot.instance.restartRequired.removeListener(_syncSafety);
       NeuraCompanionPresence.instance.state.removeListener(_syncPhase);
@@ -166,6 +170,8 @@ class NeuraMotion with WidgetsBindingObserver {
 
   bool get _blocked =>
       !_started ||
+      CompanionPerformance.instance.reduceEffects ||
+      CompanionPrivacy.active.value ||
       !_foreground ||
       SafeBoot.instance.safeMode.value ||
       SafeBoot.instance.restartRequired.value;

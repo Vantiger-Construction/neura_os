@@ -25,7 +25,7 @@ void main() {
   test(
     'visible offline transcript evicts old text by count and UTF-8 bytes',
     () {
-      final messages = List.generate(12, (index) => 'turn $index');
+      final messages = List.generate(20, (index) => 'turn $index');
       expect(NeuraOllamaChat.firstRetainedVisibleMessage(messages), 4);
       final multibyte = [
         '🧠' * 2000,
@@ -105,6 +105,73 @@ void main() {
       'pollOllama',
       'cancelOllama',
     ]);
+  });
+
+  testWidgets('streamed partials are reported as growing prefixes', (
+    tester,
+  ) async {
+    final snapshots = ['', 'Hi', 'Hi', "Hi, I'm"];
+    var polls = 0;
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      calls.add(call);
+      switch (call.method) {
+        case 'beginOllama':
+          return 3;
+        case 'pollOllama':
+          return polls++ < snapshots.length ? null : "Hi, I'm Neura.";
+        case 'peekOllama':
+          expect(call.arguments, 3);
+          final text = snapshots[polls - 1];
+          return text.isEmpty ? null : text;
+      }
+      return null;
+    });
+    final seen = <String>[];
+    final text = await tester.runAsync(
+      () => chat.reply(
+        system: 'Neura charter',
+        messages: [
+          {'role': 'user', 'content': 'Hello'},
+        ],
+        cancel: NeuraGenerationCancel('stream'),
+        onPartial: seen.add,
+      ),
+    );
+    expect(text, "Hi, I'm Neura.");
+    // Unchanged snapshots are not re-reported.
+    expect(seen, ['Hi', "Hi, I'm"]);
+    expect(calls.last.method, 'cancelOllama');
+  });
+
+  testWidgets('older runner without peek still returns the full reply', (
+    tester,
+  ) async {
+    var polls = 0;
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      calls.add(call);
+      if (call.method == 'beginOllama') return 4;
+      if (call.method == 'pollOllama') return polls++ < 2 ? null : 'Done.';
+      if (call.method == 'peekOllama') throw MissingPluginException();
+      return null;
+    });
+    final seen = <String>[];
+    final text = await tester.runAsync(
+      () => chat.reply(
+        system: 'Neura charter',
+        messages: [
+          {'role': 'user', 'content': 'Hello'},
+        ],
+        cancel: NeuraGenerationCancel('legacy'),
+        onPartial: seen.add,
+      ),
+    );
+    expect(text, 'Done.');
+    expect(seen, isEmpty);
+    expect(calls.where((c) => c.method == 'peekOllama'), hasLength(1));
   });
 
   Map<String, dynamic> nativeTiming({int outcome = 1}) => {
@@ -281,6 +348,108 @@ void main() {
     cleanup.complete();
     await tester.pump();
     await expected;
+  });
+
+  testWidgets('a marked reply survives losing focus but not hiding the window',
+      (tester) async {
+    for (final hide in [false, true]) {
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final poll = Completer<String?>();
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method == 'beginOllama') return 9;
+        if (call.method == 'pollOllama') return poll.future;
+        return null;
+      });
+      final result = reply(
+          NeuraGenerationCancel('focus-$hide', finishWhenUnfocused: true));
+      final expected = expectLater(
+          result,
+          hide
+              ? throwsA(isA<NeuraGenerationCancelled>())
+              : completion('Synthetic answer'));
+      await tester.pump();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      if (hide) {
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      }
+      poll.complete('Synthetic answer');
+      await tester.pump();
+      await expected;
+    }
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  });
+
+  // PR #322 supplemental cases. All native calls use the mocked channel.
+  for (final terminal in ['hidden', 'paused', 'detached', 'safe', 'revoke']) {
+    testWidgets('322 marked reply rejects late start after $terminal',
+        (tester) async {
+      final lateStart322 = Completer<int>();
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(channel,
+          (call) async {
+        calls.add(call);
+        if (call.method == 'beginOllama') return lateStart322.future;
+        return null;
+      });
+      final token =
+          NeuraGenerationCancel('322-$terminal', finishWhenUnfocused: true);
+      final expected =
+          expectLater(reply(token), throwsA(isA<NeuraGenerationCancelled>()));
+      await tester.pump();
+      expect(calls.where((c) => c.method == 'beginOllama'), hasLength(1));
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      switch (terminal) {
+        case 'hidden':
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+          break;
+        case 'paused':
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+          break;
+        case 'detached':
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.detached);
+          break;
+        case 'safe':
+          safe.value = true;
+          break;
+        case 'revoke':
+          // Token-level stand-in; not an actual permission-service test.
+          token.cancel();
+          break;
+      }
+      lateStart322.complete(42);
+      await tester.pump();
+      await expected;
+      expect(calls.where((c) => c.method == 'pollOllama'), isEmpty);
+      expect(
+          calls.where((c) => c.method == 'cancelOllama' && c.arguments == 42),
+          isNotEmpty);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    });
+  }
+
+  testWidgets('322 opted-in late start survives inactive and returns once',
+      (tester) async {
+    final lateStart322 = Completer<int>();
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel,
+        (call) async {
+      calls.add(call);
+      if (call.method == 'beginOllama') return lateStart322.future;
+      if (call.method == 'pollOllama') return 'Synthetic focus answer.';
+      return null;
+    });
+    final token =
+        NeuraGenerationCancel('322-allowed', finishWhenUnfocused: true);
+    final expected =
+        expectLater(reply(token), completion('Synthetic focus answer.'));
+    await tester.pump();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    lateStart322.complete(42);
+    await tester.pump();
+    await expected;
+    expect(calls.where((c) => c.method == 'beginOllama'), hasLength(1));
+    expect(calls.where((c) => c.method == 'pollOllama'), hasLength(1));
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   });
 
   for (final reason in ['cancel', 'background', 'safe', 'dispose']) {
@@ -635,4 +804,181 @@ void main() {
       },
     );
   }
+
+  testWidgets('a warm-up sends only the charter and tools, never turns', (
+    tester,
+  ) async {
+    await tester.runAsync(() => chat.warm(
+          system: 'Neura charter',
+          tools: [
+            {'name': 'log_mood_entry', 'description': 'd', 'parameters': {}},
+          ],
+        ));
+    final request =
+        jsonDecode(calls.first.arguments as String) as Map<String, dynamic>;
+    expect(request.keys.toSet(), {'system', 'warm', 'tools'});
+    expect(request['warm'], true);
+    expect(request['system'], 'Neura charter');
+    // The latency readout keeps describing conversational replies only.
+    expect(await chat.readLatency(), isNull);
+  });
+
+  testWidgets('a readiness check stops a running warm-up instead of failing',
+      (tester) async {
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      calls.add(call);
+      return switch (call.method) {
+        'beginOllama' => 1,
+        'beginOllamaReadiness' => 2,
+        // The warm-up never finishes by itself.
+        _ => null,
+      };
+    });
+    await tester.runAsync(() async {
+      final warming = chat.warm(system: 'Neura charter');
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      final cancel = NeuraGenerationCancel('check');
+      // Offline controls use their own instance.
+      final controls = NeuraOllamaChat(
+        supported: true,
+        safeMode: safe,
+        restartRequired: restart,
+        recovery: recovery,
+      );
+      addTearDown(controls.dispose);
+      final check = controls
+          .checkReadiness(cancel: cancel)
+          .then<Object?>((_) => null, onError: (Object error) => error);
+      expect(await warming.timeout(const Duration(seconds: 2)), isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      cancel.cancel();
+      await check.timeout(const Duration(seconds: 2));
+    });
+    final methods = calls.map((c) => c.method).toList();
+    expect(methods, contains('beginOllamaReadiness'));
+    expect(methods.indexOf('cancelOllama'),
+        lessThan(methods.indexOf('beginOllamaReadiness')));
+  });
+
+  testWidgets('a warm-up for another room replaces the running one',
+      (tester) async {
+    var id = 0;
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      calls.add(call);
+      if (call.method == 'beginOllama') return ++id;
+      // Only the second warm-up ever finishes.
+      if (call.method == 'pollOllama' && call.arguments == 2) return 'Hi';
+      return null;
+    });
+    await tester.runAsync(() async {
+      final first = chat.warm(system: 'First room');
+      final same = chat.warm(system: 'First room');
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(id, 1);
+      final second = chat.warm(system: 'Second room');
+      expect(await first.timeout(const Duration(seconds: 2)), isFalse);
+      expect(await same.timeout(const Duration(seconds: 2)), isFalse);
+      expect(await second.timeout(const Duration(seconds: 2)), isTrue);
+    });
+    expect(id, 2);
+  });
+
+  testWidgets('a failing warm-up is silent', (tester) async {
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      calls.add(call);
+      throw PlatformException(code: 'local_unavailable');
+    });
+    await tester.runAsync(() => chat.warm(system: 'Neura charter'));
+    expect(calls.map((c) => c.method), contains('beginOllama'));
+  });
+
+  testWidgets('a warm-up is skipped in Safe Mode', (tester) async {
+    safe.value = true;
+    await tester.runAsync(() => chat.warm(system: 'Neura charter'));
+    expect(calls.where((c) => c.method == 'beginOllama'), isEmpty);
+  });
+
+  testWidgets('a spoken reply forwards its shorter token cap', (tester) async {
+    await chat.reply(
+      system: 'Neura charter',
+      messages: [
+        {'role': 'user', 'content': 'Hello'},
+      ],
+      cancel: NeuraGenerationCancel('spoken'),
+      maxTokens: NeuraOllamaChat.spokenMaxTokens,
+    );
+    final request =
+        jsonDecode(calls.first.arguments as String) as Map<String, dynamic>;
+    expect(request['max_tokens'], NeuraOllamaChat.spokenMaxTokens);
+    expect(request.containsKey('warm'), isFalse);
+  });
+
+  testWidgets('a reply sent during a warm-up waits instead of cancelling it', (
+    tester,
+  ) async {
+    var nextId = 0;
+    var warmDone = false;
+    final begins = <Map<String, dynamic>>[];
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      calls.add(call);
+      switch (call.method) {
+        case 'beginOllama':
+          begins.add(
+            jsonDecode(call.arguments as String) as Map<String, dynamic>,
+          );
+          return ++nextId;
+        case 'pollOllama':
+          if (call.arguments == 1) return warmDone ? 'Hi' : null;
+          return 'Real reply.';
+      }
+      return null;
+    });
+    await tester.runAsync(() async {
+      final warming = chat.warm(system: 'Neura charter');
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      final answer = reply(NeuraGenerationCancel('real'));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      // The reply has not started a second native request or cancelled the
+      // warm-up while it is still loading.
+      expect(begins, hasLength(1));
+      expect(
+        calls.where((c) => c.method == 'cancelOllama' && c.arguments == 1),
+        isEmpty,
+      );
+      warmDone = true;
+      await warming;
+      expect(await answer, 'Real reply.');
+    });
+    expect(begins, hasLength(2));
+    expect(begins.first['warm'], true);
+    expect(begins.last['messages'], isNotEmpty);
+  });
+
+  testWidgets('cancelling a reply that waits on a warm-up stops waiting', (
+    tester,
+  ) async {
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      calls.add(call);
+      return call.method == 'beginOllama' ? 1 : null;
+    });
+    await tester.runAsync(() async {
+      unawaited(chat.warm(system: 'Neura charter'));
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      final cancel = NeuraGenerationCancel('stopped');
+      final answer = reply(cancel);
+      cancel.cancel();
+      await expectLater(answer, throwsA(isA<NeuraGenerationCancelled>()));
+      chat.dispose();
+    });
+  });
 }

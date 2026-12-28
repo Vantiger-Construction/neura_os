@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:neuro_companion/modules/chat/neura_chat_screen.dart';
 import 'package:neuro_companion/neura_shell/neura_shell_state.dart';
 import 'package:neuro_companion/reliability/safe_boot.dart';
+import 'package:neuro_companion/services/neura_local_speech_input.dart';
 import 'package:neuro_companion/services/neura_speech_input.dart';
 import 'package:neuro_companion/services/neura_startup_voice_prefs.dart';
 import 'package:neuro_companion/services/neura_tts_service.dart';
@@ -45,6 +47,23 @@ class _LocalInput implements NeuraSpeechInput {
     await transcripts.close();
     await finals.close();
     await statuses.close();
+  }
+}
+
+class _BorrowedTts extends FlutterTts {
+  final spoken = <String>[];
+  int stops = 0;
+
+  @override
+  Future<dynamic> speak(String text, {bool focus = false}) async {
+    spoken.add(text);
+    return 1;
+  }
+
+  @override
+  Future<dynamic> stop() async {
+    stops++;
+    return 1;
   }
 }
 
@@ -108,15 +127,21 @@ void main() {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   });
 
-  Future<void> pumpChat(WidgetTester tester, {bool startup = true}) async {
+  Future<void> pumpChat(WidgetTester tester,
+      {bool startup = true,
+      bool listenNow = false,
+      NeuraTtsService? ttsService}) async {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     input = _LocalInput();
     shell = NeuraShellState();
     await tester.pumpWidget(NeuraShellScope(
         notifier: shell,
         child: MaterialApp(
-            home:
-                NeuraChatScreen(startWithVoice: startup, speechInput: input))));
+            home: NeuraChatScreen(
+                startWithVoice: startup,
+                listenNow: listenNow,
+                speechInput: input,
+                ttsService: ttsService))));
     await tester.pumpAndSettle();
     await tester.runAsync(() async {});
     await tester.pump();
@@ -163,38 +188,118 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  for (final reason in [
-    'opt-out',
-    'safe-mode',
-    'restart-required',
-    'background',
-    'dispose',
-    'stop'
-  ]) {
-    startupTest('$reason during the greeting prevents a late microphone start',
-        (tester) async {
-      await pumpChat(tester);
-      expect(spoken, hasLength(1));
-      switch (reason) {
-        case 'opt-out':
-          NeuraStartupVoicePrefs.instance.enabled.value = false;
-        case 'safe-mode':
-          SafeBoot.instance.safeMode.value = true;
-        case 'restart-required':
-          SafeBoot.instance.restartRequired.value = true;
-        case 'background':
-          binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-        case 'dispose':
+  for (final useBorrowed in [false, true]) {
+    for (final reason in [
+      'opt-out',
+      'safe-mode',
+      'restart-required',
+      'background',
+      'dispose',
+      'stop'
+    ]) {
+      startupTest(
+          '${useBorrowed ? 'borrowed TTS: ' : ''}$reason during the greeting prevents a late microphone start',
+          (tester) async {
+        final native = useBorrowed ? _BorrowedTts() : null;
+        final borrowed =
+            native == null ? null : NeuraTtsService.forTesting(native);
+        try {
+          await pumpChat(tester, ttsService: borrowed);
+          expect(native?.spoken ?? spoken, hasLength(1));
+          expect(input.starts, 0);
+          if (native != null) expect(spoken, isEmpty);
+          final stopsBeforeRevocation = native?.stops;
+          switch (reason) {
+            case 'opt-out':
+              NeuraStartupVoicePrefs.instance.enabled.value = false;
+            case 'safe-mode':
+              SafeBoot.instance.safeMode.value = true;
+            case 'restart-required':
+              SafeBoot.instance.restartRequired.value = true;
+            case 'background':
+              binding
+                  .handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+            case 'dispose':
+              await tester.pumpWidget(const SizedBox());
+            case 'stop':
+              await tester.tap(find.byTooltip('Talk freely (hands-free)'));
+          }
+          await tester.pump();
+          if (native == null) {
+            await completeGreeting();
+          } else {
+            expect(native.stops, greaterThan(stopsBeforeRevocation!));
+            // A native completion can arrive after the owner revoked the turn.
+            await native
+                .platformCallHandler(const MethodCall('speak.onComplete'));
+          }
+          await tester.pump();
+          expect(input.starts, 0);
+          expect(input.isListening, isFalse);
+          if (reason == 'background') {
+            binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+            await tester.pump();
+            expect(input.starts, 0,
+                reason: 'Returning cannot revive a revoked greeting.');
+          }
           await tester.pumpWidget(const SizedBox());
-        case 'stop':
-          await tester.tap(find.byTooltip('Talk freely (hands-free)'));
-      }
-      await completeGreeting();
-      await tester.pump();
-      expect(input.starts, 0);
-      await tester.pumpWidget(const SizedBox());
-    });
+        } finally {
+          if (borrowed != null) {
+            final disposing = borrowed.dispose();
+            await tester.pump();
+            await disposing;
+          }
+        }
+      });
+    }
   }
+
+  startupTest(
+      'closing startup chat stops capture and leaves completed borrowed TTS idle',
+      (tester) async {
+    final native = _BorrowedTts();
+    final borrowed = NeuraTtsService.forTesting(native);
+    try {
+      await pumpChat(tester, ttsService: borrowed);
+      expect(native.spoken, hasLength(1));
+      expect(spoken, isEmpty,
+          reason: 'The process TTS service is not this turn owner.');
+      expect(input.starts, 0);
+      await native.platformCallHandler(const MethodCall('speak.onComplete'));
+      await tester.pump();
+      expect(input.starts, 1);
+      final stopsBeforeClose = native.stops;
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      expect(input.isListening, isFalse);
+      expect(native.stops, greaterThan(stopsBeforeClose),
+          reason: 'Route disposal orders an explicit initialized-engine Stop.');
+      expect(borrowed.playbackAllowed, isTrue,
+          reason: 'The caller retains ownership of the injected service.');
+    } finally {
+      final disposing = borrowed.dispose();
+      await tester.pump();
+      await disposing;
+    }
+  });
+
+  startupTest('doubtful words stay in the box for review, never sent',
+      (tester) async {
+    await pumpChat(tester, startup: false, listenNow: true);
+    expect(input.isListening, isTrue);
+    input.transcripts.add('Synthetic misheard words');
+    await tester.pump();
+    input.statuses.add(NeuraLocalSpeechInput.unsureHeard);
+    await tester.pump();
+    final field = tester.widget<TextField>(find.byType(TextField).first);
+    expect(field.controller!.text, 'Synthetic misheard words');
+    expect(find.text(NeuraLocalSpeechInput.unsureHeard), findsOneWidget);
+    // A late final for the abandoned capture cannot send the draft.
+    input.finals.add('Synthetic misheard words');
+    await tester.pump();
+    expect(field.controller!.text, 'Synthetic misheard words');
+    await tester.pumpWidget(const SizedBox());
+  });
 
   startupTest('ordinary chat stays silent even with startup opt-in',
       (tester) async {
@@ -248,6 +353,33 @@ void main() {
         reason: 'A disposed route must not respond to consent changes.');
     expect(tester.takeException(), isNull);
   });
+
+  startupTest('a mic tap opens the microphone at once, without a greeting',
+      (tester) async {
+    NeuraStartupVoicePrefs.instance.enabled.value = false;
+    await pumpChat(tester, startup: false, listenNow: true);
+    expect(spoken, isEmpty, reason: 'The user is waiting to speak.');
+    expect(input.starts, 1);
+    expect(input.isListening, isTrue);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    expect(input.isListening, isFalse);
+  });
+
+  for (final reason in ['safe-mode', 'restart-required']) {
+    startupTest('a mic tap never opens the microphone in $reason',
+        (tester) async {
+      if (reason == 'safe-mode') {
+        SafeBoot.instance.safeMode.value = true;
+      } else {
+        SafeBoot.instance.restartRequired.value = true;
+      }
+      await pumpChat(tester, startup: false, listenNow: true);
+      expect(input.starts, 0);
+      expect(input.isListening, isFalse);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   startupTest('startup route without a saved opt-in never activates audio',
       (tester) async {

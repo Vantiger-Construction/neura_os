@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../modules/chat/neura_reply_text.dart';
 import '../../persona/agents/agent_persona_catalog.dart';
-import '../../persona/models/neura_audience.dart';
 import '../../persona/services/neura_audience_service.dart';
 import '../../services/neura_ai_service.dart';
 import '../../services/neura_tts_service.dart';
@@ -27,7 +27,10 @@ import '../../widgets/neura_cloud_request_preview.dart';
 /// silently feed the same long-term memory/profile summary built from the
 /// adult's own chats.
 class KidsNeuraChatScreen extends StatefulWidget {
-  const KidsNeuraChatScreen({super.key});
+  const KidsNeuraChatScreen({super.key, this.aiService});
+
+  /// Defaults to [NeuraAiService.instance]; tests pass their own.
+  final NeuraAiService? aiService;
 
   @override
   State<KidsNeuraChatScreen> createState() => _KidsNeuraChatScreenState();
@@ -41,27 +44,29 @@ class _KidsNeuraChatScreenState extends State<KidsNeuraChatScreen> {
   ];
 
   bool _busy = false;
-  NeuraAudience? _previousAudience;
+  late final void Function() _leaveChild;
+
+  NeuraAiService get _ai => widget.aiService ?? NeuraAiService.instance;
+
+  StreamSubscription<String>? _reply;
+  Completer<void>? _replyDone;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_forceChildAudience());
-  }
-
-  Future<void> _forceChildAudience() async {
-    await NeuraAudienceService.instance.load();
-    _previousAudience = NeuraAudienceService.instance.currentAudience;
-    await NeuraAudienceService.instance.setAudience(NeuraAudience.child);
+    // A temporary child view: the saved audience is never rewritten, so
+    // leaving cannot restore a stale adult preference over a newer choice.
+    _leaveChild = NeuraAudienceService.instance.enterChildView();
   }
 
   @override
   void dispose() {
-    final previous = _previousAudience;
-    if (previous != null) {
-      unawaited(NeuraAudienceService.instance.setAudience(previous));
-    }
-    unawaited(NeuraTtsService.instance.stop());
+    _leaveChild();
+    unawaited(NeuraTtsService.instance.stop().catchError((_) {}));
+    // Leaving mid-reply stops the reply now, not at its next chunk.
+    unawaited(_reply?.cancel());
+    final done = _replyDone;
+    if (done != null && !done.isCompleted) done.complete();
     _controller.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -82,8 +87,9 @@ class _KidsNeuraChatScreenState extends State<KidsNeuraChatScreen> {
     final text = _controller.text.trim();
     if (text.isEmpty || _busy) return;
 
+    final question = _ChatLine.user(text);
     setState(() {
-      _lines.add(_ChatLine.user(text));
+      _lines.add(question);
       _controller.clear();
       _busy = true;
     });
@@ -91,13 +97,14 @@ class _KidsNeuraChatScreenState extends State<KidsNeuraChatScreen> {
 
     final history = _lines
         .skip(1)
-        .where((l) => l.text.isNotEmpty)
+        .where((l) => !l.failed && l.text.isNotEmpty)
         .map((l) => NeuraChatTurn(isUser: l.isUser, text: l.text))
         .toList();
 
-    if (!NeuraAiService.instance.isConfigured) {
+    if (!_ai.isConfigured) {
       setState(() {
-        _lines.add(_ChatLine.bot(
+        question.failed = true;
+        _lines.add(_ChatLine.notice(
             "I can't chat for real right now -- ask a grown-up to check the app setup."));
         _busy = false;
       });
@@ -109,25 +116,49 @@ class _KidsNeuraChatScreenState extends State<KidsNeuraChatScreen> {
     setState(() => _lines.add(botLine));
     _scrollToEnd();
 
-    try {
-      await for (final delta in NeuraAiService.instance.streamReply(
-        history,
-        agentId: AgentPersonaCatalog.generalId,
-        requestCloudApproval: (preview) =>
-            showNeuraCloudRequestPreview(context, preview),
-      )) {
+    // Held so dispose can cancel it; dispose also completes [done].
+    final done = _replyDone = Completer<void>();
+    _reply = _ai
+        .streamReply(
+      history,
+      agentId: AgentPersonaCatalog.generalId,
+      requestCloudApproval: (preview) =>
+          showNeuraCloudRequestPreview(context, preview),
+    )
+        .listen(
+      (delta) {
+        if (!mounted) return;
         setState(() => botLine.text += delta);
         _scrollToEnd();
+      },
+      onError: (Object error, StackTrace stack) {
+        if (!done.isCompleted) done.completeError(error, stack);
+      },
+      onDone: () {
+        if (!done.isCompleted) done.complete();
+      },
+      cancelOnError: true,
+    );
+    try {
+      await done.future;
+      if (!mounted) return;
+      try {
+        await NeuraTtsService.instance.speak(botLine.text);
+      } catch (_) {
+        // A failed playback must not discard the completed text reply.
       }
-      await NeuraTtsService.instance.speak(botLine.text);
     } catch (_) {
+      if (!mounted) return;
       setState(() {
+        question.failed = true;
         _lines.remove(botLine);
-        _lines.add(_ChatLine.bot(
+        _lines.add(_ChatLine.notice(
             "Hmm, I couldn't think of a reply just then. Try again?"));
       });
       _scrollToEnd();
     } finally {
+      _reply = null;
+      _replyDone = null;
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -139,29 +170,37 @@ class _KidsNeuraChatScreenState extends State<KidsNeuraChatScreen> {
       body: Column(
         children: [
           Expanded(
-            child: ListView.builder(
-              controller: _scrollController,
-              padding: const EdgeInsets.all(12),
-              itemCount: _lines.length,
-              itemBuilder: (context, i) {
-                final line = _lines[i];
-                final align =
-                    line.isUser ? Alignment.centerRight : Alignment.centerLeft;
-                final color = line.isUser
-                    ? Colors.blueGrey.shade700
-                    : Colors.grey.shade900;
-                return Align(
-                  alignment: align,
-                  child: Container(
-                    margin: const EdgeInsets.symmetric(vertical: 6),
-                    padding: const EdgeInsets.all(12),
-                    constraints: const BoxConstraints(maxWidth: 560),
-                    decoration: BoxDecoration(
-                        color: color, borderRadius: BorderRadius.circular(14)),
-                    child: Text(line.text.isEmpty ? '…' : line.text),
-                  ),
-                );
-              },
+            // Lets a reply (a plan, a recipe, a helpline number) be selected
+            // and copied: drag with a mouse, or long-press on touch screens.
+            child: SelectionArea(
+              child: ListView.builder(
+                controller: _scrollController,
+                padding: const EdgeInsets.all(12),
+                itemCount: _lines.length,
+                itemBuilder: (context, i) {
+                  final line = _lines[i];
+                  final align = line.isUser
+                      ? Alignment.centerRight
+                      : Alignment.centerLeft;
+                  final color = line.isUser
+                      ? Colors.blueGrey.shade700
+                      : Colors.grey.shade900;
+                  return Align(
+                    alignment: align,
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(vertical: 6),
+                      padding: const EdgeInsets.all(12),
+                      constraints: const BoxConstraints(maxWidth: 560),
+                      decoration: BoxDecoration(
+                          color: color,
+                          borderRadius: BorderRadius.circular(14)),
+                      child: line.isUser || line.text.isEmpty
+                          ? Text(line.text.isEmpty ? '…' : line.text)
+                          : NeuraReplyText.widget(line.text),
+                    ),
+                  );
+                },
+              ),
             ),
           ),
           SafeArea(
@@ -199,7 +238,12 @@ class _KidsNeuraChatScreenState extends State<KidsNeuraChatScreen> {
 class _ChatLine {
   final bool isUser;
   String text;
-  _ChatLine(this.isUser, this.text);
+
+  /// Shown but never sent to the model: an app-written notice in Neura's
+  /// place, or a question whose reply never arrived (the child asks again).
+  bool failed;
+  _ChatLine(this.isUser, this.text, {this.failed = false});
   factory _ChatLine.user(String t) => _ChatLine(true, t);
   factory _ChatLine.bot(String t) => _ChatLine(false, t);
+  factory _ChatLine.notice(String t) => _ChatLine(false, t, failed: true);
 }

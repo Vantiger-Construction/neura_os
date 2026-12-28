@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../constitution/neura_personal_constitution.dart';
 import 'capability_registry.dart';
 import 'models.dart';
 
@@ -40,9 +41,14 @@ class NeuraOpportunityRadar {
   /// result deterministic and making stale-signal behavior straightforward to
   /// test. Candidate ids depend only on their rule, evidence ids, and subject;
   /// rescanning the same snapshot therefore produces stable dedupe keys.
+  ///
+  /// With a [constitution], focus sprints and quest steps are suggested only
+  /// inside its work hours, so Neura does not push tasks late at night.
+  /// [now] should then be local time.
   List<NeuraIntelligenceCandidate> scan({
     required NeuraIntelligenceSnapshot snapshot,
     required DateTime now,
+    NeuraPersonalConstitution? constitution,
   }) {
     if (!_snapshotIsCurrent(snapshot, now)) {
       return const <NeuraIntelligenceCandidate>[];
@@ -81,6 +87,7 @@ class NeuraOpportunityRadar {
 
     final candidates = <NeuraIntelligenceCandidate>[];
     final protectedFocus = focus != null && _isProtectedFocus(focus.signal);
+    final workTime = constitution?.insideWorkHours(now) ?? true;
 
     if (mood != null) {
       final severity = _lowMoodSeverity(mood.signal.numericValue);
@@ -172,7 +179,8 @@ class NeuraOpportunityRadar {
     // support remains eligible and the autonomy kernel still owns the final
     // attention-policy decision.
     if (!protectedFocus) {
-      if (activeQuest != null &&
+      if (workTime &&
+          activeQuest != null &&
           questMomentum != null &&
           _hasActiveQuest(activeQuest.signal)) {
         final momentum = _normaliseUnitValue(questMomentum.signal.numericValue);
@@ -210,7 +218,7 @@ class NeuraOpportunityRadar {
         }
       }
 
-      if (focus != null && _isLowFocus(focus.signal)) {
+      if (workTime && focus != null && _isLowFocus(focus.signal)) {
         candidates.add(
           _candidate(
             rule: 'focus_sprint',

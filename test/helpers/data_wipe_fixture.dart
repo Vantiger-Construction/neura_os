@@ -1,3 +1,14 @@
+import 'package:neuro_companion/care/services/care_check_in_later_store.dart';
+import 'package:neuro_companion/care/services/personal_safety_plan_store.dart';
+import 'package:neuro_companion/services/neura_spoken_lexicon_store.dart';
+import 'package:neuro_companion/companion_tools/companion_locale.dart';
+import 'package:neuro_companion/companion_tools/companion_followup_notifications.dart';
+import 'package:neuro_companion/companion_tools/companion_tools_service.dart';
+import 'package:neuro_companion/services/neura_quick_notes.dart';
+import 'package:neuro_companion/teaching/neura_teaching_service.dart';
+import 'package:neuro_companion/insights/services/wellbeing_check_service.dart';
+import 'package:neuro_companion/insights/services/weekly_summarist_service.dart';
+import 'package:neuro_companion/relationships/services/promise_service.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -9,6 +20,7 @@ import 'package:neuro_companion/startup/neura_prefs_cache.dart';
 import 'package:neuro_companion/services/portable_vault_backup_service.dart';
 import 'package:neuro_companion/services/scheduled_backup_settings.dart';
 import 'package:neuro_companion/modules/vault/memory_vault_store.dart';
+import 'package:neuro_companion/src/modules/legacy/legacy_vault_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
@@ -49,6 +61,7 @@ class DataWipeFixture {
   int networkAttempts = 0;
   PausedWipeFile? pausedFile;
   Future<void> Function(String key)? beforeSecretDelete;
+  Future<void> Function(String key)? beforeSecretWrite;
 
   Directory get documents => Directory('${root.path}/documents');
   Directory get support => Directory('${root.path}/support');
@@ -57,7 +70,20 @@ class DataWipeFixture {
   String get bootstrapPath => '${root.path}/bootstrap/bootstrap_crash.ndjson';
 
   static Future<DataWipeFixture> create() async {
+    WellbeingCheckService.resetWipeGateForTesting();
+    WellbeingCheckService.fullWipeDrainTimeout = const Duration(seconds: 30);
+    WeeklySummaristService.resetWipeGateForTesting();
+    PromiseService.resetWipeGateForTesting();
+    NeuraQuickNotes.resetWipeGateForTesting();
+    NeuraSpokenLexiconStore.instance.resetForTest();
+    NeuraTeachingService.resetWipeGateForTesting();
+    CompanionToolsService.resetWipeForTesting();
+    PersonalSafetyPlanStore.instance.resetWipeForTesting();
+    CareCheckInLaterStore.instance.resetWipeForTesting();
+    CompanionLocale.resetWipeForTesting();
+    CompanionFollowupNotifications.resetWipeForTesting();
     PortableVaultBackupService.resetWipeGateForTesting();
+    LegacyVaultService.resetWipeGateForTesting();
     ScheduledBackupSettings.resetWipeGateForTesting();
     MemoryVaultStore.fullWipeDrainTimeout = const Duration(seconds: 30);
     final root = await Directory.systemTemp.createTemp('neura-full-wipe-test-');
@@ -103,6 +129,7 @@ class DataWipeFixture {
         case 'read':
           return fixture.secrets[key];
         case 'write':
+          await fixture.beforeSecretWrite?.call(key);
           fixture.secrets[key] = args['value'] as String;
           return null;
         case 'delete':
@@ -218,6 +245,7 @@ class WipePreferencesStore extends SharedPreferencesStorePlatform {
   bool ignoreClear = false;
   final refusedWrites = <String>{};
   final misreportedWrites = <String>{};
+  final ignoredWrites = <String>{};
   final refusedRemovals = <String>{};
   final ignoredRemovals = <String>{};
   Future<void> Function(String key)? beforeSet;
@@ -257,7 +285,7 @@ class WipePreferencesStore extends SharedPreferencesStorePlatform {
     await beforeSet?.call(key);
     await beforeSetValue?.call(key);
     if (refusedWrites.contains(key)) return false;
-    data[key] = value;
+    if (!ignoredWrites.contains(key)) data[key] = value;
     return !misreportedWrites.contains(key);
   }
 }

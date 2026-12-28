@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import '../support/crisis_support_prompt.dart';
 import 'package:flutter/material.dart';
 
 import 'therapy_models.dart';
@@ -52,6 +55,7 @@ class _TherapyReflectionScreenState extends State<TherapyReflectionScreen> {
         _past = [saved, ..._past];
         _controller.clear();
       });
+      unawaited(CrisisSupportPrompt.afterSave(context, text));
     } finally {
       if (mounted) setState(() => _saving = false);
     }

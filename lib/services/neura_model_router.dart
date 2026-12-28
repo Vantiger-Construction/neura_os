@@ -27,6 +27,9 @@ class NeuraCloudRequestPreview {
   final bool includesPrivateContext;
   final String textPreview;
 
+  /// The provider will also run one web search with the request's words.
+  final bool webSearch;
+
   const NeuraCloudRequestPreview({
     required this.provider,
     required this.transaction,
@@ -38,6 +41,7 @@ class NeuraCloudRequestPreview {
     required this.includesImage,
     required this.includesPrivateContext,
     this.textPreview = '',
+    this.webSearch = false,
   });
 
   NeuraCloudApprovalState get approvalState => transaction.approvalState;
@@ -61,6 +65,15 @@ class NeuraModelRequest {
   final int omittedMessageCount;
   final NeuraCloudTransactionEnvelope? transaction;
 
+  /// Length of the stable leading part of [systemPrompt] (Neura's charter and
+  /// personality) that may be prompt-cached by the provider. Zero disables
+  /// caching. Content after it (mood, room, memory, chat) is never cached.
+  final int cacheablePrefixChars;
+
+  /// Lets the provider run one web search of its own for this request. Only
+  /// a web look-up the person approved sets it; no chat request does.
+  final bool webSearch;
+
   const NeuraModelRequest({
     required this.systemPrompt,
     required this.messages,
@@ -69,6 +82,8 @@ class NeuraModelRequest {
     this.maxTokens = 2048,
     this.omittedMessageCount = 0,
     this.transaction,
+    this.cacheablePrefixChars = 0,
+    this.webSearch = false,
   });
 
   NeuraCloudRequestPreview previewFor(
@@ -90,6 +105,7 @@ class NeuraModelRequest {
       includesImage: hasTypedImage || hasImageUrl,
       includesPrivateContext: includesPrivateContext,
       textPreview: _previewText(systemPrompt, messages),
+      webSearch: webSearch,
     );
   }
 
@@ -102,6 +118,8 @@ class NeuraModelRequest {
       maxTokens: maxTokens,
       omittedMessageCount: omittedMessageCount,
       transaction: envelope,
+      cacheablePrefixChars: cacheablePrefixChars,
+      webSearch: webSearch,
     );
   }
 }
@@ -141,6 +159,8 @@ class NeuraModelRequestBudget {
         maxTokens: source.maxTokens,
         omittedMessageCount: source.omittedMessageCount,
         transaction: source.transaction,
+        cacheablePrefixChars: source.cacheablePrefixChars,
+        webSearch: source.webSearch,
       );
     }
 
@@ -182,6 +202,8 @@ class NeuraModelRequestBudget {
       omittedMessageCount:
           source.omittedMessageCount + historyLength - kept.length,
       transaction: source.transaction,
+      cacheablePrefixChars: source.cacheablePrefixChars,
+      webSearch: source.webSearch,
     );
   }
 
@@ -274,6 +296,26 @@ abstract interface class NeuraModelTransport {
   });
 }
 
+/// The provider's basic web search tool: one direct search, no code
+/// execution or dynamic filtering.
+const String kNeuraAnthropicWebSearchTool = 'web_search_20250305';
+
+/// [text] followed by its distinct cited sources, so a web look-up always
+/// carries where its facts came from.
+String neuraWithSources(
+  String text,
+  List<({String title, String url})> sources,
+) {
+  final seen = <String>{};
+  final lines = <String>[
+    for (final source in sources)
+      if (seen.add(source.url))
+        '- ${source.title.trim().isEmpty ? source.url : '${source.title.trim()}: ${source.url}'}',
+  ];
+  if (lines.isEmpty) return text;
+  return '$text\n\nSources:\n${lines.take(8).join('\n')}';
+}
+
 class NeuraOpenAiTransport implements NeuraModelTransport {
   NeuraOpenAiTransport({
     http.Client? client,
@@ -326,9 +368,15 @@ class NeuraOpenAiTransport implements NeuraModelTransport {
             'input': input,
             'max_output_tokens': request.maxTokens,
             'reasoning': {'effort': _profile.reasoningEffort},
+            if (request.webSearch) ...{
+              'tools': [
+                {'type': 'web_search'},
+              ],
+              'max_tool_calls': 1,
+            },
           }),
         )
-        .timeout(const Duration(seconds: 30));
+        .timeout(NeuraModelTimeouts.completion);
     if (response.statusCode != 200) {
       throw NeuraModelTransportException(
         provider,
@@ -347,21 +395,35 @@ class NeuraOpenAiTransport implements NeuraModelTransport {
       );
     }
     final body = jsonDecode(response.body) as Map<String, dynamic>;
-    final direct = body['output_text'];
-    if (direct is String && direct.isNotEmpty) return direct;
+    final sources = <({String title, String url})>[];
     final output = body['output'];
+    final parts = <String>[];
     if (output is List) {
-      final parts = <String>[];
       for (final item in output.whereType<Map>()) {
         final content = item['content'];
         if (content is! List) continue;
         for (final part in content.whereType<Map>()) {
           if (part['type'] == 'output_text' && part['text'] is String) {
             parts.add(part['text'] as String);
+            final annotations = part['annotations'];
+            if (annotations is List) {
+              for (final a in annotations.whereType<Map>()) {
+                if (a['type'] == 'url_citation' && a['url'] is String) {
+                  sources.add((
+                    title: a['title']?.toString() ?? '',
+                    url: a['url'] as String,
+                  ));
+                }
+              }
+            }
           }
         }
       }
-      if (parts.isNotEmpty) return parts.join();
+    }
+    final direct = body['output_text'];
+    final text = direct is String && direct.isNotEmpty ? direct : parts.join();
+    if (text.isNotEmpty) {
+      return request.webSearch ? neuraWithSources(text, sources) : text;
     }
     throw NeuraModelTransportException(
       provider,
@@ -410,19 +472,32 @@ class NeuraAnthropicTransport implements NeuraModelTransport {
           endpoint,
           headers: {
             'x-api-key': apiKey,
-            'anthropic-version': '2023-06-01',
+            'anthropic-version': kNeuraAnthropicApiVersion,
+            'anthropic-beta': kNeuraAnthropicFallbackBeta,
             'content-type': 'application/json',
             ...transaction.requestHeaders(),
           },
           body: jsonEncode({
             'model': kNeuraAnthropicModel,
             'max_tokens': request.maxTokens,
-            'system': request.systemPrompt,
+            'system': NeuraModelStreamTransport.anthropicSystem(
+              request.systemPrompt,
+              request.cacheablePrefixChars,
+            ),
             'messages': request.messages,
             'output_config': {'effort': kNeuraAnthropicEffort},
+            'fallbacks': kNeuraAnthropicFallbacks,
+            if (request.webSearch)
+              'tools': [
+                {
+                  'type': kNeuraAnthropicWebSearchTool,
+                  'name': 'web_search',
+                  'max_uses': 1,
+                },
+              ],
           }),
         )
-        .timeout(const Duration(seconds: 30));
+        .timeout(NeuraModelTimeouts.completion);
     if (response.statusCode != 200) {
       throw NeuraModelTransportException(
         provider,
@@ -442,13 +517,26 @@ class NeuraAnthropicTransport implements NeuraModelTransport {
     }
     final body = jsonDecode(response.body) as Map<String, dynamic>;
     final blocks = body['content'];
-    if (blocks is List) {
-      final text = blocks
-          .whereType<Map>()
-          .where((part) => part['type'] == 'text')
-          .map((part) => part['text']?.toString() ?? '')
-          .join();
-      if (text.isNotEmpty) return text;
+    // A paused search turn is unfinished: never pass on part of it.
+    if (blocks is List && body['stop_reason'] != 'pause_turn') {
+      final textBlocks =
+          blocks.whereType<Map>().where((part) => part['type'] == 'text');
+      final text =
+          textBlocks.map((part) => part['text']?.toString() ?? '').join();
+      if (text.isNotEmpty) {
+        if (!request.webSearch) return text;
+        final sources = <({String title, String url})>[
+          for (final part in textBlocks)
+            if (part['citations'] is List)
+              for (final c in (part['citations'] as List).whereType<Map>())
+                if (c['url'] is String)
+                  (
+                    title: c['title']?.toString() ?? '',
+                    url: c['url'] as String
+                  ),
+        ];
+        return neuraWithSources(text, sources);
+      }
     }
     throw NeuraModelTransportException(
       provider,
@@ -578,7 +666,7 @@ class NeuraSecureModelRouter {
         }
         final idempotencyKey = _transactionFactory.newIdempotencyKey();
         var failed = false;
-        for (var attempt = 0; attempt < 2; attempt++) {
+        for (var attempt = 0; attempt < kNeuraMaxModelAttempts; attempt++) {
           final transaction = await _transactionFactory.create(
             provider: candidate,
             canonicalPayload: canonicalPayload,
@@ -614,6 +702,7 @@ class NeuraSecureModelRouter {
               cancel: cancel,
               maxTokens: request.maxTokens,
               transaction: transaction,
+              cacheablePrefixChars: request.cacheablePrefixChars,
             )) {
               check();
               emitted = true;
@@ -636,10 +725,11 @@ class NeuraSecureModelRouter {
             // A continuation follows tool execution and must never replay.
             // Visible output also makes any retry or provider switch unsafe.
             if (emitted || provider != null) rethrow;
-            final retry = attempt == 0 && failure.retryable;
+            final retry =
+                attempt + 1 < kNeuraMaxModelAttempts && failure.retryable;
             if (!retry) break;
             _diagnostics.recordRetry();
-            await _sleep(_retryDelay(failure), cancel);
+            await _sleep(_retryDelay(failure, attempt), cancel);
             check();
             // The loop obtains a new visible approval before retrying.
           }
@@ -705,7 +795,7 @@ class NeuraSecureModelRouter {
 
       final idempotencyKey = _transactionFactory.newIdempotencyKey();
       var failed = false;
-      for (var attempt = 0; attempt < 2; attempt++) {
+      for (var attempt = 0; attempt < kNeuraMaxModelAttempts; attempt++) {
         // Every outbound attempt, including an exact retry or fallback,
         // receives a new preview and a new decision.
         final transaction = await _transactionFactory.create(
@@ -751,9 +841,11 @@ class NeuraSecureModelRouter {
           circuit.recordFailure(failure.kind, _now());
           lastError = failure;
           failed = true;
-          if (attempt != 0 || !failure.retryable) break;
+          if (attempt + 1 >= kNeuraMaxModelAttempts || !failure.retryable) {
+            break;
+          }
           _diagnostics.recordRetry();
-          await _sleep(_retryDelay(failure), null);
+          await _sleep(_retryDelay(failure, attempt), null);
           _throwIfSafeMode();
           _throwIfConstitutionBlocks(request);
         }
@@ -765,7 +857,17 @@ class NeuraSecureModelRouter {
     throw StateError('No securely configured model provider is available.');
   }
 
-  Duration _retryDelay(Object failure) {
+  /// Base delay before retry number `attempt + 1`; doubles each time.
+  static const retryBaseDelay = Duration(milliseconds: 500);
+
+  /// Ceiling for a computed (not provider-supplied) retry delay.
+  static const retryMaxDelay = Duration(seconds: 8);
+
+  /// A provider `retry-after` wins (capped at 30 s). Otherwise exponential
+  /// backoff with full jitter: a random delay in [base*2^attempt / 2,
+  /// base*2^attempt], capped at [retryMaxDelay], so simultaneous clients
+  /// do not retry in lockstep.
+  Duration _retryDelay(Object failure, int attempt) {
     final supplied = switch (failure) {
       NeuraStreamFailure value => value.retryAfter,
       NeuraModelTransportException value => value.retryAfter,
@@ -776,7 +878,15 @@ class NeuraSecureModelRouter {
           ? const Duration(seconds: 30)
           : supplied;
     }
-    return Duration(milliseconds: 250 + _random.nextInt(251));
+    final exponent = attempt.clamp(0, 10).toInt();
+    final ceilingMs = min(
+      retryBaseDelay.inMilliseconds * (1 << exponent),
+      retryMaxDelay.inMilliseconds,
+    );
+    final floorMs = ceilingMs ~/ 2;
+    return Duration(
+      milliseconds: floorMs + _random.nextInt(ceilingMs - floorMs + 1),
+    );
   }
 
   String _canonicalPayload(
@@ -792,6 +902,7 @@ class NeuraSecureModelRouter {
       'purpose': request.purpose,
       'includes_private_context': request.includesPrivateContext,
       'max_tokens': request.maxTokens,
+      if (request.webSearch) 'web_search': true,
     });
   }
 

@@ -1,3 +1,4 @@
+import '../companion_tools/companion_performance.dart';
 import 'package:flutter/material.dart';
 
 import 'asset_guard.dart';
@@ -8,11 +9,15 @@ import 'motion/neura_animated_body.dart';
 import 'motion/neura_motion.dart';
 import 'renderers/flutter_mouth_avatar_view.dart';
 import 'renderers/lottie_avatar_view.dart';
+import 'renderers/nebula_avatar_view.dart';
+import 'renderers/neura_live_view.dart';
+import 'renderers/realistic_nebula_view.dart';
 import 'renderers/rive_avatar_view.dart';
 import 'renderers/sprite_avatar_view.dart';
 
 /// Neura's full-body artwork. Used whenever no animated asset (Rive/Lottie)
 /// is installed, so she always renders as herself — never a generic icon.
+/// This is her standing pose; [NeuraLiveView] moves her while motion is on.
 const String kNeuraBodyArt = 'assets/images/neura_fullbody.png';
 
 class AvatarView extends StatefulWidget {
@@ -100,6 +105,12 @@ class _AvatarViewState extends State<AvatarView> {
     if (spec.format == AvatarFormat.flutterFace) {
       return const _Resolved(AvatarFormat.flutterFace, '');
     }
+    if (spec.format == AvatarFormat.nebula) {
+      return const _Resolved(AvatarFormat.nebula, '');
+    }
+    if (spec.format == AvatarFormat.realisticNebula) {
+      return const _Resolved(AvatarFormat.realisticNebula, '');
+    }
     // Primary
     if (await AssetGuard.exists(spec.assetPath)) {
       return _Resolved(spec.format, spec.assetPath);
@@ -128,7 +139,13 @@ class _AvatarViewState extends State<AvatarView> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+      listenable: CompanionPerformance.instance,
+      builder: (_, __) => TickerMode(
+          enabled: !CompanionPerformance.instance.reduceEffects,
+          child: _buildAvatar(context)));
+
+  Widget _buildAvatar(BuildContext context) {
     final fallback = _placeholder(context);
 
     return FutureBuilder<_Resolved>(
@@ -183,6 +200,24 @@ class _AvatarViewState extends State<AvatarView> {
             enabled: live,
           ),
         );
+      case AvatarFormat.nebula:
+        return ValueListenableBuilder<bool>(
+          valueListenable: NeuraMotion.instance.live,
+          builder: (_, live, __) => NebulaAvatarView(
+            controller: controller,
+            size: size,
+            enabled: live,
+          ),
+        );
+      case AvatarFormat.realisticNebula:
+        return ValueListenableBuilder<bool>(
+          valueListenable: NeuraMotion.instance.live,
+          builder: (_, live, __) => RealisticNebulaView(
+            controller: controller,
+            size: size,
+            enabled: live,
+          ),
+        );
       case AvatarFormat.rive:
         final adjusted = (path == spec.assetPath)
             ? spec
@@ -231,18 +266,30 @@ class _AvatarViewState extends State<AvatarView> {
           fallback: fallback,
         );
       case AvatarFormat.image:
+        final still = Image.asset(
+          path,
+          fit: fit,
+          // Height-only decode keeps the art's aspect ratio (setting both
+          // cache dimensions squashed tall art into a square).
+          cacheHeight: (size * MediaQuery.devicePixelRatioOf(context)).round(),
+          errorBuilder: (_, __, ___) => fallback,
+        );
         return SizedBox(
           width: size,
           height: size,
-          child: Image.asset(
-            path,
-            fit: fit,
-            // Height-only decode keeps the art's aspect ratio (setting both
-            // cache dimensions squashed tall art into a square).
-            cacheHeight:
-                (size * MediaQuery.devicePixelRatioOf(context)).round(),
-            errorBuilder: (_, __, ___) => fallback,
-          ),
+          // Her rig is cut from this art and drawn at its contained size.
+          child: path == kNeuraBodyArt &&
+                  fit == BoxFit.contain &&
+                  widget.animateBody
+              ? ValueListenableBuilder<bool>(
+                  valueListenable: NeuraMotion.instance.live,
+                  builder: (_, live, __) => NeuraLiveView(
+                    controller: controller,
+                    enabled: live,
+                    standing: still,
+                  ),
+                )
+              : still,
         );
     }
   }

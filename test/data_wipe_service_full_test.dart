@@ -1,3 +1,4 @@
+import 'package:neuro_companion/services/local_owner_login.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -129,6 +130,8 @@ void main() {
       for (final name in [
         'neura_memory',
         'neura_therapy',
+        'neura_safety_plan',
+        'neura_care_check_in',
         'neura_ambient_audio',
         'neura_legacy_vault'
       ]) {
@@ -154,7 +157,9 @@ void main() {
         'neura_weekly_snapshot_123.pdf',
         'neura_recap_123.pdf',
         'neura_legacy_vault_export_123.zip',
+        'neura_legacy_vault_export_123.zip.partial',
         'legacy_packet_fixture_123.zip',
+        'legacy_packet_fixture_123.zip.partial',
         'legacy_fixture_123.pdf',
         'neura_life_timeline_fixture.json',
         'amb_playback_123.wav',
@@ -201,6 +206,7 @@ void main() {
         DataWipeFixture.providerKey: 'synthetic-provider-secret',
         DataWipeFixture.modelKey: 'synthetic-model-secret',
         DataWipeFixture.backupKey: 'synthetic-backup-secret',
+        LocalOwnerLogin.storageKey: 'synthetic-owner-record',
         'unrelated-fixture-secret': 'keep',
       });
       await NeuraDataWipeService.wipeAllLocalData();
@@ -369,6 +375,7 @@ void main() {
     DataWipeFixture.memoryKey: 'device encryption key deletion',
     DataWipeFixture.modelKey: 'model credential deletion',
     DataWipeFixture.backupKey: 'scheduled backup settings deletion',
+    LocalOwnerLogin.storageKey: 'owner login deletion',
   }.entries) {
     test('ignored ${entry.value} cannot report success', () async {
       final f = await DataWipeFixture.create();

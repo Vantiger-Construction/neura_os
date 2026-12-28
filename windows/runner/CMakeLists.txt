@@ -5,6 +5,24 @@ if(POLICY CMP0153)
   cmake_policy(SET CMP0153 NEW)
 endif()
 
+# This target deliberately contains no production startup, generated plugin
+# registrant, diagnostics vault, speech/model channels, Rust engine or exporters.
+if(NEURA_ISOLATED_DEMO)
+  add_executable(${BINARY_NAME} WIN32
+    "neura_demo_main.cpp" "utils.cpp" "win32_window.cpp"
+    "Runner.rc" "runner.exe.manifest")
+  apply_standard_settings(${BINARY_NAME})
+  target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
+  target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION=\"${FLUTTER_VERSION}\"")
+  foreach(part IN ITEMS MAJOR MINOR PATCH BUILD)
+    target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_${part}=${FLUTTER_VERSION_${part}}")
+  endforeach()
+  target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}" "${FLUTTER_MANAGED_DIR}")
+  target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app "dwmapi.lib" "ole32.lib")
+  add_dependencies(${BINARY_NAME} flutter_assemble)
+  return()
+endif()
+
 # neura_speech_recognizer.cpp uses WinRT (Windows.Media.SpeechRecognition),
 # which needs the C++/WinRT projection headers. Fetched the same way
 # flutter_tts's own windows plugin fetches them for SpeechSynthesis.
@@ -32,6 +50,7 @@ add_executable(${BINARY_NAME} WIN32
   "neura_native_diagnostics.cpp"
   "neura_on_device_asr.cpp"
   "neura_engine_session.cpp"
+  "neura_kokoro_player.cpp"
   "neura_local_conversation.cpp"
   "neura_local_speech_input.cpp"
   "neura_speech_recognizer.cpp"
@@ -72,7 +91,7 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
-target_link_libraries(${BINARY_NAME} PRIVATE "sapi.lib" "ole32.lib")
+target_link_libraries(${BINARY_NAME} PRIVATE "sapi.lib" "ole32.lib" "winmm.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}" "${FLUTTER_MANAGED_DIR}")
 
 # --- Optional verified-local Windows ASR prototype -------------------------
@@ -110,6 +129,12 @@ if(NEURA_ENABLE_WINDOWS_ON_DEVICE_ASR)
     endif()
   endforeach()
 
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/NeuraSpeechPins.cmake")
+  set(_pins_file "${CMAKE_CURRENT_SOURCE_DIR}/neura_asr_pins.csv")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_pins_file}")
+  neura_generate_speech_pins("${_pins_file}" "${CMAKE_CURRENT_BINARY_DIR}/neura_asr_pins.inc")
+  target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+  target_link_libraries(${BINARY_NAME} PRIVATE advapi32 windowsapp)
   target_compile_definitions(${BINARY_NAME} PRIVATE
       NEURA_WINDOWS_ON_DEVICE_ASR=1)
   target_include_directories(${BINARY_NAME} PRIVATE

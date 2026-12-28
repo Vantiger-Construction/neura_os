@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 
+import 'neura_accent.dart';
+
+export 'neura_accent.dart';
+
 /// Centralized theme for Neura.
 ///
 /// Replaces the previous bare `ThemeData.dark()`, whose Material 3 tonal
@@ -16,17 +20,26 @@ class AppTheme {
   // and the rest of the app read as one consistent surface.
   static const _darkBg = Color(0xFF0D0D14);
   static const _darkSurface = Color(0xFF1A1A24);
-  static const _accent = Color(0xFFFFC94D);
 
-  static ThemeData dark({bool highContrast = false}) {
+  static ThemeData dark({
+    bool highContrast = false,
+    NeuraAccent accent = NeuraAccent.gold,
+  }) {
+    final surface = highContrast ? const Color(0xFF1E1E29) : _darkSurface;
+    final onSurface = highContrast ? Colors.white : const Color(0xFFF5F5F7);
     final colorScheme = ColorScheme(
       brightness: Brightness.dark,
-      primary: _accent,
+      primary: accent.onDark,
       onPrimary: const Color(0xFF1A1200),
-      secondary: _accent,
+      secondary: accent.onDark,
       onSecondary: const Color(0xFF1A1200),
-      surface: highContrast ? const Color(0xFF1E1E29) : _darkSurface,
-      onSurface: highContrast ? Colors.white : const Color(0xFFF5F5F7),
+      primaryContainer:
+          accent.containerOver(surface, highContrast: highContrast),
+      onPrimaryContainer: onSurface,
+      surface: surface,
+      onSurface: onSurface,
+      surfaceContainerHigh:
+          highContrast ? const Color(0xFF2E2E3C) : const Color(0xFF262633),
       surfaceContainerHighest:
           highContrast ? const Color(0xFF2A2A38) : const Color(0xFF232330),
       onSurfaceVariant:
@@ -41,15 +54,24 @@ class AppTheme {
     return _themeFrom(colorScheme, _darkBg);
   }
 
-  static ThemeData light({bool highContrast = false}) {
+  static ThemeData light({
+    bool highContrast = false,
+    NeuraAccent accent = NeuraAccent.gold,
+  }) {
+    final onSurface = highContrast ? Colors.black : const Color(0xFF1A1A1F);
     final colorScheme = ColorScheme(
       brightness: Brightness.light,
-      primary: const Color(0xFF8A5A00),
+      primary: accent.onLight,
       onPrimary: Colors.white,
-      secondary: const Color(0xFF8A5A00),
+      secondary: accent.onLight,
       onSecondary: Colors.white,
+      primaryContainer:
+          accent.containerOver(Colors.white, highContrast: highContrast),
+      onPrimaryContainer: onSurface,
       surface: Colors.white,
-      onSurface: highContrast ? Colors.black : const Color(0xFF1A1A1F),
+      onSurface: onSurface,
+      surfaceContainerHigh:
+          highContrast ? const Color(0xFFE2E2E8) : const Color(0xFFEFEFF4),
       surfaceContainerHighest: const Color(0xFFEDEDF2),
       onSurfaceVariant:
           highContrast ? const Color(0xFF1A1A1F) : const Color(0xFF44444C),

@@ -1,3 +1,5 @@
+import '../core/neura_offline_only.dart';
+import '../companion_tools/companion_privacy.dart';
 import 'dart:async';
 import '../profiles/local_profile_service.dart';
 
@@ -63,11 +65,13 @@ class NeuraSpeechToTextService implements NeuraSpeechInput {
   bool get isListening => _listening;
   bool get listeningAllowed =>
       !SafeBoot.instance.safeMode.value &&
+      !CompanionPrivacy.active.value &&
       !LocalProfileService.instance.enabled;
 
   NeuraSpeechToTextService._() {
     _channel.setMethodCallHandler(_handleNativeCall);
     SafeBoot.instance.safeMode.addListener(_onSafeModeChanged);
+    CompanionPrivacy.active.addListener(_onSafeModeChanged);
   }
 
   Future<void> _handleNativeCall(MethodCall call) async {
@@ -141,7 +145,8 @@ class NeuraSpeechToTextService implements NeuraSpeechInput {
   }
 
   Future<bool> isAvailable() async {
-    if (!listeningAllowed) return false;
+    // Windows dictation is an online service.
+    if (NeuraOfflineOnly.enforced || !listeningAllowed) return false;
     try {
       return await _channel.invokeMethod<bool>('isAvailable') == true;
     } on MissingPluginException {
@@ -176,7 +181,7 @@ class NeuraSpeechToTextService implements NeuraSpeechInput {
   }
 
   Future<bool> _startRecording() async {
-    if (!listeningAllowed) return false;
+    if (NeuraOfflineOnly.enforced || !listeningAllowed) return false;
     final stopping = _stopInFlight;
     if (stopping != null) await stopping;
     if (!listeningAllowed) return false;
